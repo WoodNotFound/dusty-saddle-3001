@@ -26,7 +26,10 @@ export const PLUGIN_LANGUAGES = [
 
 export interface StoreIndex {
   schemaVersion: 1;
-  /** One more with every list that is published. */
+  /**
+   * The time the list was made, in seconds since 1970 for a published one, so a
+   * newer list has a higher number.
+   */
   serial: number;
   publishedAt: string;
   /** In the order they are shown. */
