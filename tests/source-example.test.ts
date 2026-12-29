@@ -67,12 +67,29 @@ test("the package of the example is installed and starts", async (t) => {
       name,
       effect,
       reachesOthers,
-      investigated: investigation !== undefined,
+      investigation,
     })),
     [
-      { name: "find_tasks", effect: "read", reachesOthers: undefined, investigated: true },
-      { name: "add_task", effect: "write", reachesOthers: false, investigated: false },
-      { name: "complete_task", effect: "write", reachesOthers: undefined, investigated: false },
+      {
+        name: "find_tasks",
+        effect: "read",
+        reachesOthers: undefined,
+        // Todoist has both a project and a person for each task, so nothing is `absent`.
+        investigation: {
+          records: "tasks",
+          objectId: ["id"],
+          link: ["url"],
+          thread: ["projectId"],
+          actor: ["addedBy"],
+        },
+      },
+      { name: "add_task", effect: "write", reachesOthers: false, investigation: undefined },
+      {
+        name: "complete_task",
+        effect: "write",
+        reachesOthers: undefined,
+        investigation: undefined,
+      },
     ],
   );
 

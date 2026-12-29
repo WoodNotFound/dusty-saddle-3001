@@ -28,7 +28,7 @@ export const plugin: AthenaPlugin = {
     // `revoke`: only the person can withdraw a personal token, in Todoist.
     api.sources.register("todoist", {
       async identify(account, { signal }) {
-        const me = await (await ask(account, "/user", { signal })).json();
+        const me = await ask(account, "/user", { signal });
         return { id: me.id, name: me.email };
       },
       actions: {
@@ -36,17 +36,21 @@ export const plugin: AthenaPlugin = {
           { filter, cursor }: { filter: string; cursor?: string },
           { account, signal },
         ) {
-          const query = new URLSearchParams({ query: filter, limit: "50" });
+          const query = new URLSearchParams({ query: filter, limit: "20" });
           if (cursor) query.set("cursor", cursor);
-          const response = await ask(account, `/tasks/filter?${query}`, { signal });
-          const page: { results: Task[]; next_cursor: string | null } = await response.json();
+          const page: { results: Task[]; next_cursor: string | null } = await ask(
+            account,
+            `/tasks/filter?${query}`,
+            { signal },
+          );
           // One task without an actor, and Athena would withhold them all.
           const tasks = page.results.filter((task) => task.added_by_uid).map(shown);
+          // The tasks come last: a long answer is cut at its end.
           return {
             data: {
-              tasks,
-              leftOut: page.results.length - tasks.length,
               nextCursor: page.next_cursor,
+              leftOut: page.results.length - tasks.length,
+              tasks,
             },
           };
         },
@@ -60,12 +64,12 @@ export const plugin: AthenaPlugin = {
             ...(due && { due_string: due, due_lang: "en" }),
           };
           // Without a project it goes to the Inbox. So `reachesOthers` is false.
-          const response = await ask(account, "/tasks", {
+          const added = await ask(account, "/tasks", {
             method: "POST",
             body: JSON.stringify(task),
             signal,
           });
-          return { data: shown(await response.json()) };
+          return { data: shown(added) };
         },
         async complete_task({ taskId }: { taskId: string }, { account, signal }) {
           await ask(account, `/tasks/${taskId}/close`, { method: "POST", signal });
@@ -88,7 +92,16 @@ const shown = (task: Task) => ({
   repeats: task.due?.is_recurring ?? false,
 });
 
-async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<Response> {
+/** What Todoist answers, or nothing when it only says that it is done. */
+async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
+  const mayBeDone = init.method
+    ? " It may have been done all the same: look before trying again."
+    : "";
+  // Without the error itself: one of `json()` repeats what was answered.
+  const lost = (): never => {
+    init.signal?.throwIfAborted();
+    throw new Error(`Todoist could not be reached, or its answer could not be read.${mayBeDone}`);
+  };
   const response = await fetch(API + path, {
     ...init,
     headers: {
@@ -97,13 +110,11 @@ async function ask(account: SourceAccount, path: string, init: RequestInit): Pro
     },
     // The token is for this address alone.
     redirect: "error",
-  }).catch((cause) => {
-    init.signal?.throwIfAborted();
-    throw new Error("Todoist could not be reached, or its answer was lost.", { cause });
-  });
+  }).catch(lost);
   if (response.status === 401) throw new SourceSignInNeeded();
-  if (!response.ok) throw new Error(await refusal(response));
-  return response;
+  if (!response.ok)
+    throw new Error((await refusal(response)) + (response.status < 500 ? "" : mayBeDone));
+  return response.status === 204 ? undefined : response.json().catch(lost);
 }
 
 /** Why Todoist refused, for the model to pass on. */

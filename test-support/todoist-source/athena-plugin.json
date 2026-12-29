@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "engines": { "athenaPluginApi": "^1.2.0" },
   "meta": {
-    "name": { "en": "Tasks for Todoist", "zh_CN": "Todoist 待办" },
+    "name": { "en": "Tasks for Todoist", "zh_CN": "待办 for Todoist" },
     "summary": {
       "en": "Find, add and complete your Todoist tasks.",
       "zh_CN": "查找、添加和完成 Todoist 里的待办。"
@@ -24,7 +24,7 @@
             "apiToken": {
               "type": "secret",
               "required": true,
-              "label": { "en": "API token", "zh_CN": "API 令牌" },
+              "label": { "en": "API token", "zh_CN": "API 口令" },
               "description": {
                 "en": "In Todoist on the web: Settings → Integrations → Developer.",
                 "zh_CN": "在 Todoist 网页版的“设置 → 关联应用 → 开发者”里。"
@@ -37,7 +37,7 @@
           {
             "name": "find_tasks",
             "title": { "en": "Find tasks", "zh_CN": "查找待办" },
-            "description": "Returns the open tasks that match a Todoist filter, 50 at a time. When there are more, nextCursor is not null: ask again with it and the same filter. leftOut counts the tasks of this page that are not shown because Todoist does not say who added them. Completed tasks are not found.",
+            "description": "Returns the open tasks that match a Todoist filter, 20 at a time. When there are more, nextCursor is not null: ask again with it and the same filter. leftOut counts the tasks of this page that are not shown because Todoist does not say who added them. Completed tasks are not found.",
             "effect": "read",
             "investigation": {
               "records": "tasks",
@@ -53,7 +53,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 1024,
-                  "description": "In Todoist's filter language, such as: search: report | today | overdue | no date | #Work | assigned to: me. Combine with & (and), | (or), ! (not) and parentheses, never with a comma."
+                  "description": "In Todoist's filter language, such as: search: report | today | overdue | no date | #Work | assigned to: me. In shared projects, today also finds what others have to do: today & !assigned to: others leaves that out. Combine with & (and), | (or), ! (not) and parentheses, never with a comma."
                 },
                 "cursor": {
                   "type": "string",
@@ -68,7 +68,7 @@
           {
             "name": "add_task",
             "title": { "en": "Add a task to the Inbox", "zh_CN": "在收件箱里添加待办" },
-            "description": "Adds a task to the person's own Inbox, which nobody else sees. It cannot add one to a project or assign it to somebody.",
+            "description": "Adds a task to the person's own Inbox, which nobody else sees. It cannot add one to a project or assign it to somebody. A word with @ before it in the title becomes a label.",
             "effect": "write",
             "reachesOthers": false,
             "inputSchema": {

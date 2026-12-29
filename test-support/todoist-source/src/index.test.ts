@@ -15,6 +15,7 @@ interface Asked {
   path: string;
   query: Record<string, string>;
   authorization?: string;
+  contentType?: string;
   body: unknown;
 }
 
@@ -30,6 +31,7 @@ async function connect(t: TestContext, answer: (response: ServerResponse, asked:
       path: pathname,
       query: Object.fromEntries(searchParams),
       authorization: request.headers.authorization,
+      contentType: request.headers["content-type"],
       body: body ? JSON.parse(body) : undefined,
     };
     requests.push(asked);
@@ -139,6 +141,7 @@ test("an account is known by the id that Todoist gave the person", async (t) => 
       path: "/api/v1/user",
       query: {},
       authorization: `Bearer ${TOKEN}`,
+      contentType: undefined,
       body: undefined,
     },
   ]);
@@ -166,7 +169,9 @@ test("tasks are found with a filter, a page at a time", async (t) => {
   );
   const filter = "search: milk & #Home";
   const first = await run("find_tasks", { filter });
-  assert.deepEqual(first, { tasks: [milk], leftOut: 0, nextCursor: "page2.X9DBH8ya" });
+  assert.deepEqual(first, { nextCursor: "page2.X9DBH8ya", leftOut: 0, tasks: [milk] });
+  // A long answer is cut at its end.
+  assert.equal(Object.keys(first).at(-1), "tasks");
   assertMarked("find_tasks", first);
 
   const second = await run("find_tasks", { filter, cursor: first.nextCursor });
@@ -176,11 +181,11 @@ test("tasks are found with a filter, a page at a time", async (t) => {
   assert.deepEqual(
     requests.map(({ method, path, query }) => ({ method, path, query })),
     [
-      { method: "GET", path: "/api/v1/tasks/filter", query: { query: filter, limit: "50" } },
+      { method: "GET", path: "/api/v1/tasks/filter", query: { query: filter, limit: "20" } },
       {
         method: "GET",
         path: "/api/v1/tasks/filter",
-        query: { query: filter, limit: "50", cursor: "page2.X9DBH8ya" },
+        query: { query: filter, limit: "20", cursor: "page2.X9DBH8ya" },
       },
     ],
   );
@@ -191,7 +196,7 @@ test("nothing found is an answer too", async (t) => {
     json(response, { results: [], next_cursor: null }),
   );
   const data = await run("find_tasks", { filter: "overdue" });
-  assert.deepEqual(data, { tasks: [], leftOut: 0, nextCursor: null });
+  assert.deepEqual(data, { nextCursor: null, leftOut: 0, tasks: [] });
   assertMarked("find_tasks", data);
 });
 
@@ -203,7 +208,7 @@ test("a task of which Todoist does not say who added it is left out and counted"
     }),
   );
   const data = await run("find_tasks", { filter: "today" });
-  assert.deepEqual(data, { tasks: [milk], leftOut: 1, nextCursor: null });
+  assert.deepEqual(data, { nextCursor: null, leftOut: 1, tasks: [milk] });
   assertMarked("find_tasks", data);
 });
 
@@ -216,11 +221,12 @@ test("a task is added to the Inbox, where nobody else sees it", async (t) => {
   await run("add_task", { title: "Buy milk" });
   // `reachesOthers: false` depends on this: no project, and nobody it is assigned to.
   assert.deepEqual(
-    requests.map(({ method, path, body }) => ({ method, path, body })),
+    requests.map(({ method, path, contentType, body }) => ({ method, path, contentType, body })),
     [
       {
         method: "POST",
         path: "/api/v1/tasks",
+        contentType: "application/json",
         body: {
           content: "Buy milk",
           description: "Two bottles",
@@ -228,7 +234,12 @@ test("a task is added to the Inbox, where nobody else sees it", async (t) => {
           due_lang: "en",
         },
       },
-      { method: "POST", path: "/api/v1/tasks", body: { content: "Buy milk" } },
+      {
+        method: "POST",
+        path: "/api/v1/tasks",
+        contentType: "application/json",
+        body: { content: "Buy milk" },
+      },
     ],
   );
 });
@@ -245,40 +256,84 @@ test("a task is completed", async (t) => {
   );
 });
 
-test("a failure is thrown in words the model can pass on, and a write is not tried again", async (t) => {
+test("only an id gets into the address of a task", () => {
+  const { inputSchema } = ownSourceOf(plugin.manifest)!.actions.find(
+    ({ name }) => name === "complete_task",
+  )!;
+  const { taskId } = inputSchema.properties as Record<string, { pattern: string }>;
+  const pattern = new RegExp(taskId!.pattern, "u");
+  assert.match("6XGgmFVcrG5RRjVr", pattern);
+  for (const wrong of ["../user", "6XGg/reopen?", "6XGg#", ""]) assert.doesNotMatch(wrong, pattern);
+});
+
+const MAY_BE_DONE = " It may have been done all the same: look before trying again.";
+
+test("a refusal is thrown in words the model can pass on", async (t) => {
   const answers: ((response: ServerResponse) => void)[] = [
     (response) => refuse(response, 400, "Invalid argument value", { argument: "due_string" }),
     (response) => refuse(response, 429, "Too many requests", { retry_after: 30 }),
     (response) => refuse(response, 429, "Too many requests"),
     (response) => response.writeHead(503).end("<h1>Unavailable</h1>"),
-    (response) => response.destroy(),
-    // The token does not go along to another address.
-    (response) => response.writeHead(302, { location: "/elsewhere" }).end(),
   ];
   const { run, requests } = await connect(t, (response) => answers[requests.length - 1]!(response));
   for (const message of [
     "Todoist answered with status 400 (Invalid argument value: due_string).",
     "Todoist was asked too often. Try again in 30 seconds.",
     "Todoist was asked too often. Try again later.",
-    "Todoist answered with status 503.",
-    "Todoist could not be reached, or its answer was lost.",
-    "Todoist could not be reached, or its answer was lost.",
+    `Todoist answered with status 503.${MAY_BE_DONE}`,
   ])
     await assert.rejects(run("add_task", { title: "Buy milk", due: "soonish" }), {
       name: "Error",
       message,
     });
-  assert.equal(requests.length, answers.length);
+  assert.equal(requests.length, answers.length, "a write is not tried again");
 });
 
-test("a request ends when the person stops", { timeout: 10_000 }, async (t) => {
-  const asked = Promise.withResolvers<ServerResponse>();
-  const { run } = await connect(t, (response) => asked.resolve(response));
-  const stop = new AbortController();
-  const stopped = assert.rejects(run("find_tasks", { filter: "today" }, stop.signal), /stopped/);
-  const response = await asked.promise;
-  const closed = once(response, "close");
-  stop.abort(new Error("stopped"));
-  await stopped;
-  await closed;
-});
+/** What goes wrong with an answer -> how the server does it. */
+const LOST: Record<string, (response: ServerResponse) => void> = {
+  "the connection ends before the answer": (response) => response.destroy(),
+  "the connection ends within the answer": (response) => {
+    response.writeHead(200, { "content-length": 1000 });
+    response.write('{"id": "a-private-thing', () => setTimeout(() => response.destroy(), 20));
+  },
+  "the answer is no JSON": (response) => response.writeHead(200).end("a-private-thing"),
+  // The token does not go along to another address.
+  "the answer leads elsewhere": (response) =>
+    response.writeHead(302, { location: "/a-private-thing" }).end(),
+};
+
+for (const [what, answer] of Object.entries(LOST))
+  test(`${what}: a write is said to be done perhaps, and is not tried again`, async (t) => {
+    const { run, requests } = await connect(t, answer);
+    const message = "Todoist could not be reached, or its answer could not be read.";
+    // The whole error: nothing of the answer is in it, nor in a cause.
+    const thrown = (expected: string) => (error: Error) => {
+      assert.equal(error.message, expected);
+      assert.equal(error.cause, undefined);
+      return true;
+    };
+    await assert.rejects(run("find_tasks", { filter: "today" }), thrown(message));
+    await assert.rejects(run("add_task", { title: "Buy milk" }), thrown(message + MAY_BE_DONE));
+    assert.equal(requests.length, 2);
+  });
+
+type Connected = Awaited<ReturnType<typeof connect>>;
+const CALLS: Record<string, (plugin: Connected, signal: AbortSignal) => Promise<unknown>> = {
+  identify: ({ identify }, signal) => identify(signal),
+  find_tasks: ({ run }, signal) => run("find_tasks", { filter: "today" }, signal),
+  add_task: ({ run }, signal) => run("add_task", { title: "Buy milk" }, signal),
+  complete_task: ({ run }, signal) => run("complete_task", { taskId: "6XGgmFVcrG5RRjVr" }, signal),
+};
+
+for (const [name, call] of Object.entries(CALLS))
+  test(`${name} ends its request when the person stops`, { timeout: 5_000 }, async (t) => {
+    const asked = Promise.withResolvers<ServerResponse>();
+    const connected = await connect(t, (response) => asked.resolve(response));
+    const stop = new AbortController();
+    const stopped = assert.rejects(call(connected, stop.signal), /^Error: stopped$/);
+    const response = await asked.promise;
+    const closed = once(response, "close");
+    stop.abort(new Error("stopped"));
+    await stopped;
+    await closed;
+  });
