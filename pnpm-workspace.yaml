@@ -1,0 +1,14 @@
+packages:
+  - sdk
+  - shared
+  - tools
+
+# package.json names exact versions.
+saveExact: true
+
+# Nothing a dependency brings runs while it is installed.
+allowBuilds:
+  esbuild: false
+
+catalog:
+  typescript: 5.9.3
