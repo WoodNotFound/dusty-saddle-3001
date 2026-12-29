@@ -6,7 +6,7 @@ import type {
   RequestKind,
   TestReport,
 } from "./model-provider";
-import { SPEECH_JOBS, type SpeechMethods } from "./speech";
+import type { SpeechMethods } from "./speech";
 import type { ModelCategory } from "./model-category";
 import type { ImChannelDriver } from "./im-channel";
 import {
@@ -26,20 +26,20 @@ import {
   object,
   parseFields,
   strings,
-  type LocalizedText,
   type PluginField,
 } from "./manifest-fields";
+import type { LocalizedText } from "./localized-text";
 import { compatibleApi } from "./version";
 
+export { PLUGIN_SETTINGS_ERRORS, PluginSettingsError } from "./errors";
+export { localizedText, type LocalizedText } from "./localized-text";
 export { PLACEHOLDER_KEY } from "./socket-request";
 export {
   fieldOrigin,
-  localizedText,
   ManifestError,
   savesValue,
   selectOptions,
   sendToOrigin,
-  type LocalizedText,
   type PluginField,
   type SelectOption,
   type SourceField,
@@ -239,21 +239,25 @@ const ID = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/;
 const CONTRIBUTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-const PROVIDER_ABILITIES = new Set<ProviderAbility>([
-  "responses",
-  "chat",
-  "embeddings",
-  "decisions",
-  "images",
-  "images.edit",
-  "image",
-  "speech",
-  "transcribe",
-  ...SPEECH_JOBS,
-  "videos.submit",
-  "videos.status",
-  "videos.content",
-]);
+// No set made with a spread: a bundler would keep it in a plugin that uses nothing
+// of this file.
+const PROVIDER_ABILITIES: Record<ProviderAbility, true> = {
+  responses: true,
+  chat: true,
+  embeddings: true,
+  decisions: true,
+  images: true,
+  "images.edit": true,
+  image: true,
+  speech: true,
+  transcribe: true,
+  hearLive: true,
+  hearFile: true,
+  speak: true,
+  "videos.submit": true,
+  "videos.status": true,
+  "videos.content": true,
+};
 /** A relative .svg or .png path that cannot leave the package or be a URL. */
 function iconPath(value: string): boolean {
   return (
@@ -388,7 +392,7 @@ export function parseManifest(
         if (
           !localeMap(provider.name) ||
           !strings(provider.supports) ||
-          provider.supports.some((ability) => !PROVIDER_ABILITIES.has(ability as ProviderAbility))
+          provider.supports.some((ability) => !Object.hasOwn(PROVIDER_ABILITIES, ability))
         )
           throw new ManifestError("invalid_supports");
         const instances = provider.instances === undefined ? undefined : object(provider.instances);
@@ -619,26 +623,6 @@ export interface PluginProvider extends SpeechMethods<{
 
 /** Like `account.secrets.get`, for a key that is about to be saved. */
 export type DraftSecret = (key: string) => Promise<string | undefined>;
-
-export const PLUGIN_SETTINGS_ERRORS = [
-  "key_rejected",
-  "address_unreachable",
-  "vendor_unavailable",
-  "vendor_refused",
-] as const;
-
-/** Why settings were not saved. The host knows it by its `code`. */
-export class PluginSettingsError extends Error {
-  readonly code: (typeof PLUGIN_SETTINGS_ERRORS)[number];
-  /** The vendor's own words. The host shortens them and takes any key out. */
-  readonly detail?: string;
-  constructor(code: PluginSettingsError["code"], detail?: string) {
-    super(code);
-    this.name = "PluginSettingsError";
-    this.code = code;
-    if (detail) this.detail = detail;
-  }
-}
 
 /**
  * A public https address, or one from the settings with a path of it: `field`

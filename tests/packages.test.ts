@@ -51,6 +51,13 @@ for (const folder of folders)
       assert.deepEqual(code, [], "a data source brings code");
       return;
     }
+    // Athena parses the manifest itself. With anything of the parser in it, each
+    // package would change, and need a new version, with every change of the parser.
+    assert.doesNotMatch(
+      await readFile(path.join(target, manifest.main), "utf8"),
+      /\bparseManifest\b|\/sdk\/src\/(?:athena-plugin|manifest-|tool-schema|version)/,
+      "the package contains the manifest parser",
+    );
     const { activate } = (await import(
       pathToFileURL(path.join(target, manifest.main)).href
     )) as Pick<AthenaPlugin, "activate">;

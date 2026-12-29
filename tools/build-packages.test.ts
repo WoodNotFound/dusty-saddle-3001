@@ -277,6 +277,9 @@ describe("the three packages", { concurrency: true }, () => {
     assert.deepEqual([...tool!.started.tools.keys()], ["look_up_word"]);
     assert.deepEqual([...bot!.started.channels.keys()], ["community.me.im-bot"]);
     assert.deepEqual([...model!.started.providers.keys()], ["example"]);
+    // The parser of the manifest stays in the SDK.
+    const code = await readFile(path.join(model!.folder, "index.mjs"), "utf8");
+    assert.doesNotMatch(code, /\bparseManifest\b|invalid_contribution_id/);
     assert.equal(mail!.manifest.id, "ai.phi.mail");
     assert.equal((await readdir(mail!.folder)).includes("index.mjs"), false);
     // The tools bring the license that this package does not have itself.

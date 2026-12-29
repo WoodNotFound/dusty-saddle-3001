@@ -602,9 +602,6 @@ function unzipSync(data, opts) {
   return files;
 }
 
-// sdk/src/speech.ts
-var SPEECH_JOBS = ["hearLive", "hearFile", "speak"];
-
 // sdk/src/address-class.ts
 import { BlockList, isIP } from "node:net";
 var nonPublic = new BlockList();
@@ -1486,21 +1483,23 @@ function secretsGivenToPlugin({
 var ID = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/;
 var CONTRIBUTION_ID2 = /^[a-z0-9][a-z0-9-]{0,63}$/;
 var SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-var PROVIDER_ABILITIES = /* @__PURE__ */ new Set([
-  "responses",
-  "chat",
-  "embeddings",
-  "decisions",
-  "images",
-  "images.edit",
-  "image",
-  "speech",
-  "transcribe",
-  ...SPEECH_JOBS,
-  "videos.submit",
-  "videos.status",
-  "videos.content"
-]);
+var PROVIDER_ABILITIES = {
+  responses: true,
+  chat: true,
+  embeddings: true,
+  decisions: true,
+  images: true,
+  "images.edit": true,
+  image: true,
+  speech: true,
+  transcribe: true,
+  hearLive: true,
+  hearFile: true,
+  speak: true,
+  "videos.submit": true,
+  "videos.status": true,
+  "videos.content": true
+};
 function iconPath(value) {
   return /\.(svg|png)$/.test(value) && !/[\\:\0]/.test(value) && value.split("/").every((segment) => segment && segment !== "." && segment !== "..");
 }
@@ -1594,7 +1593,7 @@ function parseManifest(json, options = {}) {
         const provider = object(raw);
         if (!provider || typeof provider.id !== "string" || !CONTRIBUTION_ID2.test(provider.id))
           throw new ManifestError("invalid_contribution_id");
-        if (!localeMap(provider.name) || !strings(provider.supports) || provider.supports.some((ability) => !PROVIDER_ABILITIES.has(ability)))
+        if (!localeMap(provider.name) || !strings(provider.supports) || provider.supports.some((ability) => !Object.hasOwn(PROVIDER_ABILITIES, ability)))
           throw new ManifestError("invalid_supports");
         const instances = provider.instances === void 0 ? void 0 : object(provider.instances);
         if (instances && (instances.fields === void 0 || !object(instances.fields)))

@@ -6,10 +6,10 @@ import {
   parseFields,
   parseSourceFields,
   strings,
-  type LocalizedText,
   type PluginField,
   type SourceField,
 } from "./manifest-fields";
+import type { LocalizedText } from "./localized-text";
 import { schemaProblem } from "./tool-schema";
 
 /**

@@ -16,6 +16,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./address-class": "./src/address-class.ts",
     "./athena-plugin": "./src/athena-plugin.ts",
