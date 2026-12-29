@@ -1,22 +1,35 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  type KeyObject,
+} from "node:crypto";
 import { once } from "node:events";
-import { mkdir, readdir } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { checkPackage, openIndex } from "@phi-ai/athena-plugin-sdk/package-format";
+import {
+  checkPackage,
+  openIndex,
+  publicKeyText,
+  type PublicKeys,
+} from "@phi-ai/athena-plugin-sdk/package-format";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
-import { ICON, manifestOf, workspace, writePlugin } from "./fixtures";
+import { ICON, manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { sha256 } from "./index.mts";
-import { openLocalStore } from "./local-store.mts";
+import { localKey, openLocalStore } from "./local-store.mts";
 
-/** A plugin with code and one without. */
+const { primary: privateKey } = testKeys().privateKeys;
+
+/** A checkout that has a plugin with code and one without. */
 async function plugins(t: TestContext) {
   const root = await workspace(t);
-  await writePlugin(root, "one", manifestOf("ai.phi.one", "1.2.0"));
+  await writePlugin(root, "plugins/one", manifestOf("ai.phi.one", "1.2.0"));
   await writePlugin(
     root,
-    "mail",
+    "plugins/mail",
     manifestOf("ai.phi.mail", "1.0.0", {
       main: undefined,
       engines: { athenaPluginApi: "^1.1.0" },
@@ -24,7 +37,7 @@ async function plugins(t: TestContext) {
     }),
     { "src/index.ts": undefined },
   );
-  return { root, folders: ["one", "mail"].map((name) => path.join(root, name)) };
+  return { root, folders: ["one", "mail"].map((name) => path.join(root, "plugins", name)) };
 }
 
 const bytesOf = async (url: string | URL) => {
@@ -35,7 +48,7 @@ const bytesOf = async (url: string | URL) => {
 
 test("Athena's own reader takes the local list and its packages", async (t) => {
   const { folders } = await plugins(t);
-  const store = await openLocalStore({ folders, port: 0 });
+  const store = await openLocalStore({ folders, port: 0, privateKey });
   t.after(() => store.close());
   assert.match(store.url, /^http:\/\/127\.0\.0\.1:\d+\/v1\/index\.json$/);
   const envelope = await (await fetch(store.url)).text();
@@ -73,61 +86,276 @@ test("a plugin that cannot be packed is named, and that is the end", async (t) =
     "src/index.ts": 'import "./missing";',
   });
   await assert.rejects(
-    openLocalStore({ folders: [...folders, path.join(root, "bad")], port: 0 }),
+    openLocalStore({ folders: [...folders, path.join(root, "bad")], port: 0, privateKey }),
     /bad cannot be packed: [^]*Could not resolve "\.\/missing"/,
   );
 });
 
 test("a port that is in use is said to be", async (t) => {
-  const store = await openLocalStore({ folders: [], port: 0 });
+  const store = await openLocalStore({ folders: [], port: 0, privateKey });
   t.after(() => store.close());
   const port = Number(new URL(store.url).port);
-  await assert.rejects(openLocalStore({ folders: [], port }), /port \d+ is in use: .* --port/);
+  await assert.rejects(
+    openLocalStore({ folders: [], port, privateKey }),
+    /port \d+ is in use: .* --port/,
+  );
 });
 
-/** The command as a person runs it, with a temporary folder of its own. */
-async function start(t: TestContext, root: string, folders: readonly string[]) {
+const pemOf = (key: KeyObject) => key.export({ type: "pkcs8", format: "pem" }) as string;
+const publicOf = (key: KeyObject) => publicKeyText(createPublicKey(key));
+
+/** Where the key of a checkout is. */
+async function keyFile(t: TestContext) {
+  const folder = path.join(await workspace(t), ".cache");
+  return { folder, file: path.join(folder, "local-store-key.pem") };
+}
+
+test("the key is made once, for its owner alone", async (t) => {
+  const { folder, file } = await keyFile(t);
+  const made = await localKey(file);
+  assert.equal(made.replaced, false);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal(publicOf(createPrivateKey(await readFile(file))), publicOf(made.key));
+  const again = await localKey(file);
+  assert.deepEqual([publicOf(again.key), again.replaced], [publicOf(made.key), false]);
+  assert.deepEqual(await readdir(folder), ["local-store-key.pem"]);
+});
+
+test("a key that somebody put there is used, and closed to others", async (t) => {
+  const { folder, file } = await keyFile(t);
+  await mkdir(folder);
+  await writeFile(file, pemOf(privateKey));
+  for (const [before, after] of [
+    [0o644, 0o600],
+    [0o660, 0o600],
+    [0o400, 0o400],
+  ] as const) {
+    await chmod(file, before);
+    const { key, replaced } = await localKey(file);
+    assert.deepEqual([publicOf(key), replaced], [publicOf(privateKey), false]);
+    assert.equal((await stat(file)).mode & 0o777, after);
+    assert.equal(await readFile(file, "utf8"), pemOf(privateKey));
+  }
+});
+
+for (const [what, content] of [
+  ["is empty", ""],
+  ["was cut off", pemOf(privateKey).slice(0, 60)],
+  ["has a key of another kind", pemOf(generateKeyPairSync("x25519").privateKey)],
+] as const)
+  test(`a key file that ${what} is replaced`, async (t) => {
+    const { folder, file } = await keyFile(t);
+    await mkdir(folder);
+    await writeFile(file, content);
+    const { key, replaced } = await localKey(file);
+    assert.equal(replaced, true);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    const again = await localKey(file);
+    assert.deepEqual([publicOf(again.key), again.replaced], [publicOf(key), false]);
+    assert.deepEqual(await readdir(folder), ["local-store-key.pem"]);
+  });
+
+for (const [what, content] of [
+  ["without a key", undefined],
+  ["with a broken one", "broken"],
+] as const)
+  test(`many starts at once ${what} end up with the same one`, async (t) => {
+    for (let round = 0; round < 20; round += 1) {
+      const { folder, file } = await keyFile(t);
+      await mkdir(folder);
+      if (content) await writeFile(file, content);
+      const made = await Promise.all(Array.from({ length: 12 }, () => localKey(file)));
+      const kept = publicOf(createPrivateKey(await readFile(file)));
+      assert.deepEqual([...new Set(made.map(({ key }) => publicOf(key)))], [kept]);
+      assert.deepEqual(await readdir(folder), ["local-store-key.pem"]);
+    }
+  });
+
+test("what cannot be a key file ends the start", async (t) => {
+  const { file } = await keyFile(t);
+  await mkdir(file, { recursive: true });
+  await assert.rejects(localKey(file), /EISDIR/);
+});
+
+/** The command as a person runs it in a checkout, with a temporary folder of its own. */
+async function start(
+  t: TestContext,
+  root: string,
+  { args = [], stdin = "ignore" }: { args?: readonly string[]; stdin?: "ignore" | "pipe" } = {},
+) {
   const temporary = path.join(root, "temporary");
-  await mkdir(temporary);
+  await mkdir(temporary, { recursive: true });
   const command = spawn(
     process.execPath,
-    ["--import", "tsx", "tools/local-store.mts", "--port", "0", ...folders],
+    [
+      "--import",
+      import.meta.resolve("tsx"),
+      path.join(import.meta.dirname, "local-store.mts"),
+      ...(args.includes("--port") ? args : ["--port", "0", ...args]),
+    ],
     {
-      cwd: path.resolve(import.meta.dirname, ".."),
-      env: { ...process.env, TMPDIR: temporary },
-      stdio: ["ignore", "pipe", "pipe"],
+      cwd: root,
+      // All that Athena's own script gives it.
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: temporary },
+      stdio: [stdin, "pipe", "pipe"],
     },
   );
   t.after(() => command.kill("SIGKILL"));
   const printed = { out: "", errors: "" };
-  command.stdout.setEncoding("utf8").on("data", (text) => (printed.out += text));
-  command.stderr.setEncoding("utf8").on("data", (text) => (printed.errors += text));
+  command.stdout!.setEncoding("utf8").on("data", (text) => (printed.out += text));
+  command.stderr!.setEncoding("utf8").on("data", (text) => (printed.errors += text));
+  const end = once(command, "close");
   return {
     command,
     printed,
-    end: once(command, "close"),
+    end,
+    /** Waits until it has printed all it prints. */
+    ready: async () => {
+      while (!(printed.out + printed.errors).includes("Ctrl+C"))
+        await Promise.race([
+          once(command.stdout!, "data"),
+          once(command.stderr!, "data"),
+          end.then(() => assert.fail(`it ended: ${printed.errors}`)),
+        ]);
+    },
     /** But for what tsx and Node keep there themselves. */
     left: async () =>
       (await readdir(temporary)).filter((name) => !/^(?:tsx-|node-compile-cache)/.test(name)),
   };
 }
 
-test("the command prints what Athena needs, and leaves nothing behind", async (t) => {
-  const { root, folders } = await plugins(t);
-  const { command, printed, end, left } = await start(t, root, folders);
-  while (!printed.out.includes("Ctrl+C"))
-    await Promise.race([
-      once(command.stdout, "data"),
-      end.then(() => assert.fail(`it ended: ${printed.errors}`)),
-    ]);
-  const [, url] = /^PHI_PLUGIN_STORE_URL=(\S+)$/m.exec(printed.out)!;
-  const [, keys] = /^PHI_PLUGIN_STORE_KEYS='(.+)'$/m.exec(printed.out)!;
-  openIndex(await (await fetch(url!)).text(), JSON.parse(keys!));
-  assert.doesNotMatch(printed.out, /PRIVATE/);
+/** What the command tells a person to give to Athena. */
+function settingsIn(text: string): { url: string; keys: PublicKeys } {
+  const [, url] = /^PHI_PLUGIN_STORE_URL=(\S+)$/m.exec(text)!;
+  const [, keys] = /^PHI_PLUGIN_STORE_KEYS='(.+)'$/m.exec(text)!;
+  return { url: url!, keys: JSON.parse(keys!) };
+}
+
+const listOf = async ({ url, keys }: { url: string; keys: PublicKeys }) =>
+  parseStoreIndex(openIndex(await (await fetch(url)).text(), keys).index);
+
+test("the command prints what Athena needs, and leaves nothing behind but its key", async (t) => {
+  const { root } = await plugins(t);
+  const { command, printed, end, left, ready } = await start(t, root);
+  await ready();
+  assert.equal((await listOf(settingsIn(printed.out))).plugins.length, 2);
   command.kill("SIGINT");
   assert.deepEqual(await end, [0, null]);
   assert.equal(printed.errors, "");
   assert.deepEqual(await left(), []);
+  assert.deepEqual((await readdir(root)).sort(), [".cache", "plugins", "temporary"]);
+  assert.deepEqual(await readdir(path.join(root, ".cache")), ["local-store-key.pem"]);
+  const pem = await readFile(path.join(root, ".cache/local-store-key.pem"), "utf8");
+  assert.ok(!printed.out.includes(pem.split("\n")[1]!));
+});
+
+test("the next start has the same key and packages, and a list that follows", async (t) => {
+  const { root } = await plugins(t);
+  const seen = [];
+  for (let time = 0; time < 2; time += 1) {
+    const { command, printed, end, ready } = await start(t, root);
+    await ready();
+    const settings = settingsIn(printed.out);
+    const { serial, plugins: listed } = await listOf(settings);
+    const hashes = listed.map(({ versions }) => versions[0]!.package.sha256);
+    seen.push({ keys: settings.keys, hashes, serial });
+    command.kill("SIGINT");
+    await end;
+  }
+  const [first, second] = seen;
+  assert.deepEqual(second!.keys, first!.keys);
+  assert.equal(first!.keys.backup, "");
+  assert.equal(first!.hashes.length, 2);
+  assert.deepEqual(second!.hashes, first!.hashes);
+  assert.ok(second!.serial > first!.serial);
+});
+
+test("a list made in the same second as the one before is newer too", async (t) => {
+  const { folders } = await plugins(t);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
+  const serials = [];
+  for (let time = 0; time < 2; time += 1) {
+    const store = await openLocalStore({ folders, port: 0, privateKey });
+    serials.push((await listOf(store)).serial);
+    await store.close();
+    t.mock.timers.tick(100);
+  }
+  assert.ok(serials[1]! > serials[0]!, String(serials));
+});
+
+test("a broken key file is replaced, and the command says so", async (t) => {
+  const { root } = await plugins(t);
+  await mkdir(path.join(root, ".cache"));
+  await writeFile(path.join(root, ".cache/local-store-key.pem"), "broken");
+  const { command, printed, end, ready } = await start(t, root);
+  await ready();
+  command.kill("SIGINT");
+  await end;
+  assert.match(printed.errors, /local-store-key\.pem had no usable key.*PHI_PLUGIN_STORE_KEYS/);
+});
+
+test("a wrong port gets the usage, with the port it takes by itself", async (t) => {
+  const { printed, end } = await start(t, await workspace(t), { args: ["--port", "none"] });
+  assert.deepEqual(await end, [2, null]);
+  assert.match(printed.errors, /--port 28791/);
+});
+
+const FOR_PARENT = { args: ["--for-parent"], stdin: "pipe" } as const;
+
+test("for a parent it prints one line, and ends when its input is closed", async (t) => {
+  const { root } = await plugins(t);
+  // Its code runs once when it is packed.
+  await writePlugin(root, "plugins/loud", manifestOf("ai.phi.loud"), {
+    "src/index.ts": `console.log("loaded"); setInterval(() => {}, 1000);
+      export const plugin = { manifest: {}, activate() {} };`,
+  });
+  const { command, printed, end, left, ready } = await start(t, root, FOR_PARENT);
+  await ready();
+  while (!printed.out.includes("\n")) await once(command.stdout!, "data");
+  assert.match(printed.out, /^\{.*\}\n$/);
+  const settings = JSON.parse(printed.out);
+  assert.deepEqual(settings, settingsIn(printed.errors));
+  assert.deepEqual(Object.keys(settings), ["url", "keys"]);
+  assert.match(settings.url, /^http:\/\/127\.0\.0\.1:\d+\/v1\/index\.json$/);
+  assert.equal((await listOf(settings)).plugins.length, 3);
+  const closed = Date.now();
+  command.stdin!.end();
+  assert.deepEqual(await end, [0, null]);
+  assert.ok(Date.now() - closed < 2000, `${Date.now() - closed} ms`);
+  assert.equal(printed.out.split("\n").length, 2);
+  assert.deepEqual(await left(), []);
+});
+
+test("a parent that is gone while it packs ends it too", async (t) => {
+  const { root } = await plugins(t);
+  await writePlugin(root, "plugins/waits", manifestOf("ai.phi.waits"), {
+    "src/index.ts": `console.log("loaded"); await new Promise(() => setInterval(() => {}, 1000));
+      export const plugin = { manifest: {}, activate() {} };`,
+  });
+  const { command, printed, end } = await start(t, root, FOR_PARENT);
+  while (!printed.errors.includes("loaded")) await once(command.stderr!, "data");
+  const closed = Date.now();
+  command.stdin!.end();
+  await end;
+  assert.ok(Date.now() - closed < 2000, `${Date.now() - closed} ms`);
+  assert.equal(printed.out, "");
+});
+
+test("for a parent that waits, a failure and a signal end it as well", async (t) => {
+  const { root } = await plugins(t);
+  await writePlugin(root, "plugins/busy", manifestOf("ai.phi.busy"), {
+    "src/index.ts": `setInterval(() => {}, 1000);
+      export const plugin = { manifest: {}, activate() {} };`,
+  });
+  const first = await start(t, root, FOR_PARENT);
+  await first.ready();
+  const { port } = new URL(settingsIn(first.printed.errors).url);
+  const second = await start(t, root, { ...FOR_PARENT, args: ["--for-parent", "--port", port] });
+  assert.deepEqual(await second.end, [1, null]);
+  assert.equal(second.printed.out, "");
+  assert.match(second.printed.errors, /port \d+ is in use: .* --port/);
+  first.command.kill("SIGTERM");
+  assert.deepEqual(await first.end, [0, null]);
 });
 
 for (const [what, signal] of [
@@ -136,15 +364,15 @@ for (const [what, signal] of [
   ["a terminal that is closed", "SIGHUP"],
 ])
   test(`stopped by ${what} while it packs, it leaves nothing behind either`, async (t) => {
-    const { root, folders } = await plugins(t);
+    const { root } = await plugins(t);
     // Its code runs once when it is packed. The command is told by the terminal
     // and again by pnpm.
     const stop = `process.kill(process.pid, "${signal}");`;
-    await writePlugin(root, "stops", manifestOf("ai.phi.stops"), {
+    await writePlugin(root, "plugins/stops", manifestOf("ai.phi.stops"), {
       "src/index.ts": `${stop} await new Promise((next) => setTimeout(next, 50)); ${stop}
       export const plugin = { manifest: {}, activate() {} };`,
     });
-    const { printed, end, left } = await start(t, root, [path.join(root, "stops"), ...folders]);
+    const { printed, end, left } = await start(t, root);
     assert.deepEqual(await end, [0, null]);
     assert.deepEqual(printed, { out: "", errors: "" });
     assert.deepEqual(await left(), []);

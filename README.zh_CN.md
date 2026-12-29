@@ -37,6 +37,8 @@ pnpm package plugins/deepseek
 
 最后一条会生成 `dist/ai.phi.deepseek-<version>.athenapkg`。它没有签名，Athena 不会安装：`ai.phi.` 开头的 id 只有我们能发布。`community/` 里的插件打出来的包可以从文件安装，安装前会提示没有签名。
 
+`pnpm local-store` 会给你本机代码里的插件打包、签名，供同一台电脑上从源码运行的 Athena 使用，见 [Trying plugins in Athena first](docs/publishing.md#trying-plugins-in-athena-first)（英文）。
+
 - [怎么写模型插件](docs/model-providers.zh_CN.md)
 - [怎么写工具插件](docs/tool-plugins.zh_CN.md)
 - [怎么写 IM 机器人插件](docs/im-bot-plugins.zh_CN.md)

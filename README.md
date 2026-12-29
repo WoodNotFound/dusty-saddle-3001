@@ -46,6 +46,10 @@ so Athena does not install it: only we publish ids that start with `ai.phi.`. A
 package of a plugin in `community/` can be installed from its file, after a
 warning that nobody signed it.
 
+`pnpm local-store` serves the plugins of your checkout, signed, to an Athena that runs
+from its sources on the same computer:
+[Trying plugins in Athena first](docs/publishing.md#trying-plugins-in-athena-first).
+
 - [Writing a model provider](docs/model-providers.md)
 - [Writing a tool plugin](docs/tool-plugins.md)
 - [Writing an IM bot plugin](docs/im-bot-plugins.md)

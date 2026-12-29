@@ -129,14 +129,24 @@ pnpm local-store                            # every plugin
 pnpm local-store plugins/groq               # only these
 ```
 
-It packs the plugins as they are in the checkout, signs them with a key made for this
-run, and serves them with a list of their own, only to this computer. It prints
+It packs the plugins as they are in the checkout, signs them with a key of this checkout,
+and serves them with a list of their own, only to this computer. It prints
 `PHI_PLUGIN_STORE_URL` and `PHI_PLUGIN_STORE_KEYS`: an Athena that runs from its
 sources and is started with both takes its plugins from there. The packaged Athena has
 its own two built in and does not read these.
 
-Run it again after a change. `--port` is for when 8791 is in use. Ctrl+C ends it, and
-nothing stays behind. It reads no release and writes nothing into the repository.
+Both stay the same, so Athena's settings need them only once. The address has the port
+28791; when that is in use, choose another with `--port`. The key is made at the first start
+and stays in `.cache/local-store-key.pem`, which Git ignores. Without the file, or when it is
+broken, the next start makes a new key, and Athena needs the new `PHI_PLUGIN_STORE_KEYS`.
+
+Run it again after a change. Ctrl+C ends it, and only the key stays behind. It reads no
+release and writes nothing else into the repository.
+
+A program that starts it adds `--for-parent`, and `--port 0` for any free port. Once the
+plugins are served, standard output gets one line, `{"url":"…","keys":{"primary":"…","backup":""}}`,
+and all else goes to standard error. It ends when its standard input is closed, so it does
+not outlive its parent.
 
 ## The packages for others
 
