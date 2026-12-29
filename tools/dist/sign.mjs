@@ -1879,9 +1879,9 @@ var mayNotBeSigned = (entries, id, version) => entries.some(
 var BLOCKED = "is blocked on staging or main";
 var NOT_SIGNED = `${BLOCKED}: raise its version`;
 var releasedButBlocked = (id, version, branch, raise = true) => `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
-var blockedOffers = (plugins, isOffered, branch, otherBlocked) => plugins.flatMap(
+var blockedOffers = (plugins, isOffered, branch, blocked) => plugins.flatMap(
   ({ id, versions }) => versions.flatMap(
-    ({ version }, place) => mayNotBeSigned(otherBlocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
+    ({ version }, place) => mayNotBeSigned(blocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
   )
 );
 async function readOtherBlocked(file) {
@@ -1957,10 +1957,10 @@ function offersOf(online, keys, key) {
   const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
   return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
 }
-function refuseBlockedOffers(online, next, { current }, branch, otherBlocked) {
+function refuseBlockedOffers(online, next, { current }, branch, blocked) {
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
-  const problems = blockedOffers(index.plugins, offers, branch, otherBlocked);
+  const problems = blockedOffers(index.plugins, offers, branch, blocked);
   if (problems.length) throw new Error(problems.join("\n"));
 }
 function mayReplace(online, next, keys) {
@@ -1988,6 +1988,7 @@ async function signRelease(options) {
   const { work, root, repository, key, privateKey, keys, now = /* @__PURE__ */ new Date() } = options;
   const json = async (name) => JSON.parse(await readFile4(path5.join(root, name), "utf8"));
   const blocked = parseBlocked2(await json("blocked.json"));
+  const onAnyBranch = [...blocked, ...options.otherBlocked];
   const sources = await sourcesOf(root);
   const packages = [];
   for (const { file, bytes } of await packagesIn(work, "published")) {
@@ -2013,8 +2014,7 @@ async function signRelease(options) {
     const { id, version } = named2(file, bytes);
     const source = sources.get(id);
     if (!source) throw new Error(`${file} is not of a plugin that is new here`);
-    if (mayNotBeSigned([...blocked, ...options.otherBlocked], id, version))
-      throw new Error(`${id} ${version} ${NOT_SIGNED}`);
+    if (mayNotBeSigned(onAnyBranch, id, version)) throw new Error(`${id} ${version} ${NOT_SIGNED}`);
     await refuseOthers(file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
@@ -2036,7 +2036,7 @@ async function signRelease(options) {
   });
   const envelope = sealIndex(JSON.stringify(index), key, privateKey);
   mayReplace(options.online, envelope, keys);
-  refuseBlockedOffers(options.online, envelope, keys, repository.branch, options.otherBlocked);
+  refuseBlockedOffers(options.online, envelope, keys, repository.branch, onAnyBranch);
   const site = path5.join(work, "site");
   await rm(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)]]) {

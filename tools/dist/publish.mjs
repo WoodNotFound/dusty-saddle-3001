@@ -1771,9 +1771,9 @@ var mayNotBeSigned = (entries, id, version) => entries.some(
 var BLOCKED = "is blocked on staging or main";
 var NOT_SIGNED = `${BLOCKED}: raise its version`;
 var releasedButBlocked = (id, version, branch, raise = true) => `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
-var blockedOffers = (plugins, isOffered, branch, otherBlocked) => plugins.flatMap(
+var blockedOffers = (plugins, isOffered, branch, blocked) => plugins.flatMap(
   ({ id, versions }) => versions.flatMap(
-    ({ version }, place) => mayNotBeSigned(otherBlocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
+    ({ version }, place) => mayNotBeSigned(blocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
   )
 );
 async function readOtherBlocked(file) {
@@ -1844,10 +1844,10 @@ function offersOf(online, keys, key) {
   const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
   return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
 }
-function refuseBlockedOffers(online, next, { current }, branch, otherBlocked) {
+function refuseBlockedOffers(online, next, { current }, branch, blocked) {
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
-  const problems = blockedOffers(index.plugins, offers, branch, otherBlocked);
+  const problems = blockedOffers(index.plugins, offers, branch, blocked);
   if (problems.length) throw new Error(problems.join("\n"));
 }
 function mayReplace(online, next, keys) {
@@ -1912,11 +1912,12 @@ async function uploadPackages(options) {
 }
 var newList = (work) => readFile4(path4.join(work, "site", "v1", "index.json"), "utf8");
 async function readyToDeploy(options) {
-  const { work, repository, keys, otherBlocked } = options;
+  const { work, root, repository, keys, otherBlocked } = options;
+  const blocked = parseBlocked2(JSON.parse(await readFile4(path4.join(root, "blocked.json"), "utf8")));
   await refuseBlocked(work, repository, otherBlocked, async () => true);
   const [online, next] = [await onlineList(repository, options.fetch), await newList(work)];
   mayReplace(online, next, keys);
-  refuseBlockedOffers(online, next, keys, repository.branch, otherBlocked);
+  refuseBlockedOffers(online, next, keys, repository.branch, [...blocked, ...otherBlocked]);
 }
 async function placeSite(options) {
   const { work, site, repository, keys, other } = options;
@@ -1996,7 +1997,7 @@ async function main(argv) {
   const keys = await readKeys(values.root, repository.branch);
   if (command === "ready") {
     const otherBlocked = await readOtherBlocked(file);
-    await readyToDeploy({ work, repository, keys, otherBlocked });
+    await readyToDeploy({ work, root: values.root, repository, keys, otherBlocked });
   } else if (command === "place") {
     const other = otherBranch(repository.branch);
     await placeSite({
