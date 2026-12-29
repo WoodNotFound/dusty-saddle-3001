@@ -8,7 +8,7 @@
 
 在 Athena 里打开**设置 → 插件**，选一个插件，填入 Key。Athena 从这个仓库获取插件列表，核对我们的签名，并让我们的插件保持最新。
 
-也可以从 [Releases](../../releases) 下载安装包，再从文件安装。文件改名不影响安装：Athena 只看包里的内容。
+也可以从 [Releases](../../releases) 下载安装包，再从文件安装。文件改名不影响安装：Athena 只看包里的内容。标签以 `staging/` 开头的发布只给测试版 Athena 用：里面的安装包文件名相同，但其他版本的 Athena 会提示它被改动过，不会安装。
 
 ## 目录
 
@@ -37,7 +37,7 @@ pnpm package plugins/deepseek
 
 最后一条会生成 `dist/ai.phi.deepseek-<version>.athenapkg`。它没有签名，Athena 不会安装：`ai.phi.` 开头的 id 只有我们能发布。`community/` 里的插件打出来的包可以从文件安装，安装前会提示没有签名。
 
-`pnpm local-store` 会给你本机代码里的插件打包、签名，供同一台电脑上从源码运行的 Athena 使用，见 [Trying plugins in Athena first](docs/publishing.md#trying-plugins-in-athena-first)（英文）。
+`pnpm local-store` 只适合有 Athena 源码的人，而 Athena 的源码没有公开。它会给你本机代码里的插件打包、签名，供同一台电脑上从源码运行的 Athena 使用，见 [Trying plugins in Athena first](docs/publishing.md#trying-plugins-in-athena-first)（英文）。
 
 - [怎么写模型插件](docs/model-providers.zh_CN.md)
 - [怎么写工具插件](docs/tool-plugins.zh_CN.md)

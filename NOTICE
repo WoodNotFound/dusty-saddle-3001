@@ -25,6 +25,20 @@ macOS draws them:
     ollama, openai, openrouter, siliconflow, vercel, xai, xiaomi-mimo,
     xinference, zhipu
 
+These are the marks that the owners of the services publish:
+
+    github, gmail, google-drive, linear, notion, slack, slack-bot
+    google-calendar
+        https://fonts.gstatic.com/s/i/productlogos/calendar_2020q4/v13/192px.svg
+    outlook
+        https://res.cdn.office.net/files/fabric-cdn-prod_20230815.002/assets/brand-icons/product/svg/outlook_48x1.svg
+
+Those of discord-bot and telegram-bot are too, as packaged in SVG Logos
+(@iconify-json/logos 1.x, https://github.com/gilbarbara/logos, CC0 1.0). The
+icon of feishu-bot is the bird from the icon of the Lark app, cut from its tile.
+The SVG files of all these were rewritten like those above and given a title; the
+drawings were not changed.
+
 The icon of typesafe comes from TypeSafe. Those of jev-emulator,
 openai-compatible, unit-converter, web-search and the templates were made for
 this repository.

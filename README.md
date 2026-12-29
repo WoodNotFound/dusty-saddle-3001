@@ -14,7 +14,9 @@ plugins up to date.
 
 A package can also be downloaded from the
 [releases](../../releases) and installed
-from its file. It may be renamed: Athena reads what it is from its content.
+from its file. It may be renamed: Athena reads what it is from its content. Releases
+whose tag starts with `staging/` are for test versions of Athena only: their packages
+have the same file names, but any other Athena refuses them as tampered with.
 
 ## What is here
 
@@ -46,8 +48,9 @@ so Athena does not install it: only we publish ids that start with `ai.phi.`. A
 package of a plugin in `community/` can be installed from its file, after a
 warning that nobody signed it.
 
-`pnpm local-store` serves the plugins of your checkout, signed, to an Athena that runs
-from its sources on the same computer:
+`pnpm local-store` is for people who have the sources of Athena, which are not public. It
+serves the plugins of your checkout, signed, to an Athena that runs from them on the same
+computer:
 [Trying plugins in Athena first](docs/publishing.md#trying-plugins-in-athena-first).
 
 - [Writing a model provider](docs/model-providers.md)

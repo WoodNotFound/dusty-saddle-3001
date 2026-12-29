@@ -112,6 +112,17 @@ site is put right. The list of `main` cannot be loaded; then Athena keeps the on
 Or an older list that `main` really signed is there again; then an Athena that never had
 one, such as a fresh install, takes it, and with it versions that were blocked since.
 
+While the list of `main` that is online cannot be read, `main` cannot publish at all, not
+even an urgent block: **Sign** stops, since it cannot tell which list may follow. To put
+it right:
+
+1. Restore the files of `main` in the branch `site`, which are `v1/`, as its last good commit
+   had them. Do it with a new commit; the branch takes no force push.
+2. In an earlier run of either branch, start the job **Pages** again. It puts the newest
+   `site` online. GitHub allows that for 30 days; after that, run `publish.yml` on `staging`,
+   which does the same.
+3. Run `publish.yml` on `main`.
+
 ### What must not be deleted
 
 - **The tag of a release.** Its version could no longer be downloaded, and the next run
@@ -135,7 +146,13 @@ and serves them with a list of their own, only to this computer. It prints
 sources and is started with both takes its plugins from there. The packaged Athena has
 its own two built in and does not read these.
 
-Both stay the same, so Athena's settings need them only once. The address has the port
+So this is only for people who have the sources of Athena, which are not public. Everybody
+else can try a plugin whose id starts with `community.`: `pnpm package <its folder>` makes a
+package in `dist/`, which Athena installs from its file, after a warning that nobody signed
+it. For a plugin whose id starts with `ai.phi.` there is no such way: Athena takes it only
+with our signature.
+
+The address and the key stay the same, so Athena's settings need them only once. The port is
 28791; when that is in use, choose another with `--port`. The key is made at the first start
 and stays in `.cache/local-store-key.pem`, which Git ignores. Without the file, or when it is
 broken, the next start makes a new key, and Athena needs the new `PHI_PLUGIN_STORE_KEYS`.
