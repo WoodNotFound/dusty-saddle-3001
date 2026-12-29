@@ -332,13 +332,55 @@ test("a parent that is gone while it packs ends it too", async (t) => {
     "src/index.ts": `console.log("loaded"); await new Promise(() => setInterval(() => {}, 1000));
       export const plugin = { manifest: {}, activate() {} };`,
   });
-  const { command, printed, end } = await start(t, root, FOR_PARENT);
+  const { command, printed, end, left } = await start(t, root, FOR_PARENT);
   while (!printed.errors.includes("loaded")) await once(command.stderr!, "data");
   const closed = Date.now();
   command.stdin!.end();
-  await end;
+  assert.deepEqual(await end, [0, null]);
   assert.ok(Date.now() - closed < 2000, `${Date.now() - closed} ms`);
   assert.equal(printed.out, "");
+  assert.deepEqual(await left(), []);
+});
+
+for (const [when, wait] of [
+  ["once it serves", ""],
+  ["while a plugin is never done loading", "await new Promise(() => {});"],
+] as const)
+  test(`Ctrl+C ends it ${when}, whatever a plugin keeps running`, async (t) => {
+    const { root } = await plugins(t);
+    await writePlugin(root, "plugins/busy", manifestOf("ai.phi.busy"), {
+      "src/index.ts": `console.log("loaded"); setInterval(() => {}, 1000); ${wait}
+      export const plugin = { manifest: {}, activate() {} };`,
+    });
+    const { command, printed, end, left, ready } = await start(t, root);
+    if (wait) while (!printed.out.includes("loaded")) await once(command.stdout!, "data");
+    else await ready();
+    const stopped = Date.now();
+    command.kill("SIGINT");
+    const late = setTimeout(() => command.kill("SIGKILL"), 5000);
+    assert.deepEqual(await end, [0, null]);
+    clearTimeout(late);
+    assert.ok(Date.now() - stopped < 2000, `${Date.now() - stopped} ms`);
+    assert.equal(printed.errors, "");
+    assert.deepEqual(await left(), []);
+  });
+
+test("a failure ends it although a plugin keeps running", async (t) => {
+  const { root, folders } = await plugins(t);
+  await writePlugin(root, "plugins/busy", manifestOf("ai.phi.busy"), {
+    "src/index.ts": `setInterval(() => {}, 1000);
+      export const plugin = { manifest: {}, activate() {} };`,
+  });
+  await writePlugin(root, "plugins/wrong", manifestOf("ai.phi.wrong"), {
+    "src/index.ts": 'import "./missing";',
+  });
+  const args = [...folders, path.join(root, "plugins/busy"), path.join(root, "plugins/wrong")];
+  const { command, printed, end, left } = await start(t, root, { args });
+  const late = setTimeout(() => command.kill("SIGKILL"), 5000);
+  assert.deepEqual(await end, [1, null]);
+  clearTimeout(late);
+  assert.match(printed.errors, /wrong cannot be packed/);
+  assert.deepEqual(await left(), []);
 });
 
 test("for a parent that waits, a failure and a signal end it as well", async (t) => {

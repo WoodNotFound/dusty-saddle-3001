@@ -204,6 +204,8 @@ jobs:
           git -C "$site" config credential.helper ""
           git -C "$site" config --add credential.helper \
             '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
+          # Whoever has to restore the branch needs its last commit.
+          say() { echo "The branch site is at $(git -C "$site" rev-parse HEAD)."; }
           for try in 1 2 3 4 5; do
             there=$(git ls-remote "$remote" refs/heads/site)
             # The first time there is no such branch, and it starts empty. `place`
@@ -216,10 +218,14 @@ jobs:
             git -C "$site" add --all --force
             if git -C "$site" diff --cached --quiet; then
               echo "The list is there already."
+              say
               exit 0
             fi
             git -C "$site" commit --quiet --message "Publish $GITHUB_REF_NAME from $GITHUB_SHA"
-            if git -C "$site" push "$remote" HEAD:refs/heads/site; then exit 0; fi
+            if git -C "$site" push "$remote" HEAD:refs/heads/site; then
+              say
+              exit 0
+            fi
             echo "Try $try: the branch site could not be pushed."
           done
           echo "::error::The branch site could not be pushed. Start the failed jobs again."

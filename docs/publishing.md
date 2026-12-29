@@ -163,7 +163,9 @@ release and writes nothing else into the repository.
 A program that starts it adds `--for-parent`, and `--port 0` for any free port. Once the
 plugins are served, standard output gets one line, `{"url":"…","keys":{"primary":"…","backup":""}}`,
 and all else goes to standard error. It ends when its standard input is closed, so it does
-not outlive its parent.
+not outlive its parent. The code of a plugin runs once while it is packed. What it writes to
+descriptor 1 itself, or a program it starts, still gets to standard output before that line,
+so read until a line parses as `{url, keys}` and leave out the others.
 
 ## The packages for others
 

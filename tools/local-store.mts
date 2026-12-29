@@ -12,7 +12,9 @@
  * With `--for-parent` a program starts it: standard output gets one line,
  * `{"url","keys"}`, once the list is there, all else goes to standard error,
  * and it ends when its standard input is closed, so also when the parent is
- * killed.
+ * killed. A plugin's code runs in this process when it is packed. What it writes
+ * to descriptor 1 itself, or a program it starts, is not caught and comes before
+ * that line: the parent has to take the line that parses as `{"url","keys"}`.
  */
 import {
   createPrivateKey,
@@ -22,6 +24,7 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import {
   chmod,
   link,
@@ -232,6 +235,17 @@ if (import.meta.main) {
   const stop = new AbortController();
   // Every time: pnpm hands on a Ctrl+C that the terminal sent here already.
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => stop.abort());
+  // All temporary folders are made in this one, since the exits below do not wait
+  // for whoever made them.
+  const temporary = mkdtempSync(path.join(tmpdir(), "local-store-"));
+  process.env.TMPDIR = temporary;
+  process.on("exit", () => {
+    try {
+      rmSync(temporary, { recursive: true, force: true });
+    } catch {
+      // The system removes it some day.
+    }
+  });
   const forParent = values["for-parent"];
   const answer = process.stdout.write.bind(process.stdout);
   if (forParent) {
@@ -239,9 +253,9 @@ if (import.meta.main) {
     process.stdout.write = process.stderr.write.bind(process.stderr);
     const leave = () => stop.abort();
     process.stdin.on("end", leave).on("error", leave).resume();
-    // A plugin that is just being loaded may never be done.
-    stop.signal.addEventListener("abort", () => setTimeout(() => process.exit(), 1000).unref());
   }
+  // A plugin that is just being loaded may never be done.
+  stop.signal.addEventListener("abort", () => setTimeout(() => process.exit(), 1000).unref());
   try {
     const { key: privateKey, replaced } = await localKey(KEY_FILE);
     if (replaced)
@@ -265,5 +279,5 @@ They stop being served with Ctrl+C.`);
     }
   }
   // An open standard input, or a plugin that was loaded, would keep it alive.
-  if (forParent) process.exit();
+  process.exit();
 }
