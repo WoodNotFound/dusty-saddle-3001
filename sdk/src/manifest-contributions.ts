@@ -312,7 +312,7 @@ const ACTION_PARTS = [
   "reachesOthers",
   "inputSchema",
 ];
-/** Where the top of an action's inputSchema could have inputs that are not in `properties`. */
+/** Where the top of an action's inputSchema could have or require inputs unseen. */
 const HIDES_INPUTS = [
   "$ref",
   "$dynamicRef",
@@ -320,6 +320,7 @@ const HIDES_INPUTS = [
   "then",
   "else",
   "dependencies",
+  "dependentRequired",
   "dependentSchemas",
 ];
 

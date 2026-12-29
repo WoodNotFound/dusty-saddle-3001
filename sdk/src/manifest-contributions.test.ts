@@ -716,6 +716,7 @@ test("an action reads or writes, and says of a write whether it reaches others",
       { $recursiveRef: "#/$defs/more" },
       ...["then", "else"].map((key) => ({ [key]: more })),
       { dependencies: { list: more } },
+      { dependentRequired: { list: ["account"] } },
       { dependentSchemas: { list: more } },
     ].map((hidden) => [
       { ...plain, inputSchema: { type: "object", $defs: { more }, ...hidden } },

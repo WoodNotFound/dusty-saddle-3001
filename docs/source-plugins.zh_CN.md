@@ -140,7 +140,7 @@ Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `f
 | `reachesOthers` | 只能写在 `write` 的操作上，而且只能是 `false`，见下文                                                              |
 | `investigation` | 只能写在 `read` 的操作上，见[下文](#investigation)                                                                 |
 
-Athena 会给每个操作加一个参数 `account`，写明用哪个账号，调用你的代码之前再去掉。操作自己不能有同名的参数。为了看得出有没有，参数都要写在 `properties` 里：`inputSchema` 的最外层不能用 `$ref`、`then`、`else`、`dependencies` 和 `dependentSchemas`。
+Athena 会给每个操作加一个参数 `account`，写明用哪个账号，调用你的代码之前再去掉。操作自己不能有同名的参数。为了看得出有没有，参数都要写在 `properties` 里：`inputSchema` 的最外层不能用 `$ref`、`then`、`else`、`dependencies`、`dependentRequired` 和 `dependentSchemas`。
 
 ### `reachesOthers`
 

@@ -1226,6 +1226,7 @@ var HIDES_INPUTS = [
   "then",
   "else",
   "dependencies",
+  "dependentRequired",
   "dependentSchemas"
 ];
 function parseActionParts(action, name) {

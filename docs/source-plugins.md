@@ -152,7 +152,7 @@ An action has the `name`, `title`, `description` and `inputSchema` of a
 Athena adds an input `account` to every action, with the name of the account, and takes it
 out again before your code is called. An action cannot have an input of that name. So that this
 can be seen, all inputs are in `properties`: the top level of `inputSchema` takes no `$ref`,
-`then`, `else`, `dependencies` or `dependentSchemas`.
+`then`, `else`, `dependencies`, `dependentRequired` or `dependentSchemas`.
 
 ### `reachesOthers`
 
