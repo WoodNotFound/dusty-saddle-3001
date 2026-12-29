@@ -18,14 +18,17 @@ import {
   providersOf,
   type PluginManifest,
 } from "@phi-ai/athena-plugin-sdk/athena-plugin";
-import { withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
+import { checkPackage, withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
 import { compareVersions, isMajorChange } from "@phi-ai/athena-plugin-sdk/version";
 import { checkFiles, type Problem } from "./check-files.mts";
 import { breakingChanges } from "./compatibility.mts";
 import { iconProblems } from "./icon.mts";
 import { githubReleases, type Releases } from "./github.mts";
 import {
+  blockedOffers,
   blockedOn,
+  isBlocked,
+  keptVersions,
   mayNotBeSigned,
   neverPublished,
   NOT_SIGNED,
@@ -36,7 +39,7 @@ import {
   type BlockedEntry,
 } from "./index.mts";
 import { branchOf, readRepository, readTag, tagOf, type Repository } from "./names.mts";
-import { readKeys, whoSigned } from "./online.mts";
+import { offersOf, onlineList, readKeys, whoSigned } from "./online.mts";
 import { packPlugin } from "./pack.mts";
 import { download } from "./release.mts";
 import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
@@ -147,7 +150,7 @@ export async function checkLists(
     if (!source) continue;
     const { id, version } = source;
     here.add(id);
-    // One this branch already published only leaves the list.
+    // One this branch already published is not signed again: `checkOffers`.
     if (!isPublished(id, version) && mayNotBeSigned(blocked, id, version))
       problems.push({ plugin: nameOf(root, folder), problem: `${version} ${NOT_SIGNED}` });
   }
@@ -157,6 +160,79 @@ export async function checkLists(
       : ["it must be a list of ids"],
   );
   return problems;
+}
+
+/**
+ * What sign.mts stops at although it has a release: a version that the next list
+ * would be the first to offer, and that the other branch blocked. It says nothing
+ * when the list people get cannot be fetched; sign.mts does then.
+ */
+export async function checkOffers(options: {
+  root: string;
+  repository: Repository;
+  versions: Published["versions"];
+  /** What the other branch has in its blocked.json. */
+  otherBlocked: readonly BlockedEntry[];
+  releases: Releases;
+  cache: string;
+  fetch?: typeof fetch;
+}): Promise<Problem[]> {
+  const { root, repository, versions, otherBlocked, releases, cache } = options;
+  const { branch } = repository;
+  let blocked: BlockedEntry[];
+  try {
+    const own = JSON.parse(await readFile(path.join(root, "blocked.json"), "utf8"));
+    blocked = blockedOn(parseBlocked(own), branch);
+  } catch {
+    // Reported by `checkLists`.
+    return [];
+  }
+  const blockedThereAlone = (id: string, version: string) =>
+    mayNotBeSigned(otherBlocked, id, version) && !isBlocked(blocked, id, version);
+  // Hardly ever any, so the list and the packages are hardly ever read.
+  const concerned = [...versions].filter(([id, all]) =>
+    all.some((version) => blockedThereAlone(id, version)),
+  );
+  if (!concerned.length) return [];
+  const { current } = await readKeys(root, branch);
+  let online: string | undefined;
+  try {
+    online = await onlineList(repository, options.fetch);
+  } catch {
+    return [];
+  }
+  const isOffered = offersOf(online, current);
+  const sources = await Promise.all(
+    pluginFolders(root).map((folder) => manifestIn(folder).catch(() => undefined)),
+  );
+  const problems: string[] = [];
+  for (const [id, all] of concerned) {
+    if (!all.some((version) => blockedThereAlone(id, version) && !isOffered(id, version))) continue;
+    const usable: { version: string; athenaPluginApi: string }[] = [];
+    for (const version of all) {
+      const tag = tagOf(repository, id, version);
+      const release = await releases.read(tag);
+      if (!release || isBlocked(blocked, id, version)) continue;
+      const bytes = await download(release, tag, cache);
+      // Athena takes no package of a retired key, so it is not listed.
+      if (checkPackage(bytes, current).state !== "signed") continue;
+      const { entry } = readPackage({ url: tag, bytes });
+      usable.push(entry);
+    }
+    const source = sources.find((one) => one?.id === id);
+    if (source && !all.includes(source.version))
+      usable.push({ version: source.version, athenaPluginApi: source.engines.athenaPluginApi });
+    problems.push(
+      ...blockedOffers(
+        [{ id, versions: keptVersions(usable) }],
+        // One without a release is not signed: `checkLists`.
+        (_, version) => !all.includes(version) || isOffered(id, version),
+        branch,
+        otherBlocked,
+      ),
+    );
+  }
+  return problems.map((problem) => ({ plugin: "blocked.json", problem }));
 }
 
 export async function checkPlugins(
@@ -280,15 +356,14 @@ export async function main(argv: string[]): Promise<void> {
   const repository = await readRepository(root, branchOf(values.branch));
   const other = values["other-blocked"];
   const otherBlocked = other === undefined ? [] : await readOtherBlocked(other);
-  const published = await readPublished(
-    root,
-    repository,
-    githubReleases(repository),
-    path.join(root, ".cache", "releases"),
-  );
+  const releases = githubReleases(repository);
+  const cache = path.join(root, ".cache", "releases");
+  const published = await readPublished(root, repository, releases, cache);
+  const { versions } = published;
   const problems = [
     ...(await checkFiles(root)),
-    ...(await checkLists(root, repository, published.versions, otherBlocked)),
+    ...(await checkLists(root, repository, versions, otherBlocked)),
+    ...(await checkOffers({ root, repository, versions, otherBlocked, releases, cache })),
     ...(await checkPlugins(root, published.plugins, {
       cache: path.join(root, ".cache", "assets"),
     })),

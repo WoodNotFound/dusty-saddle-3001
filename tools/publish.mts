@@ -24,6 +24,7 @@ import {
   packagesIn,
   readOtherBlocked,
   readPackage,
+  releasedButBlocked,
   sha256,
   type BlockedEntry,
 } from "./index.mts";
@@ -35,13 +36,16 @@ import {
   tagOf,
   type Repository,
 } from "./names.mts";
-import { isOurList, mayReplace, onlineList, readKeys, type OurKeys } from "./online.mts";
+import {
+  isOurList,
+  mayReplace,
+  onlineList,
+  readKeys,
+  refuseBlockedOffers,
+  type OurKeys,
+} from "./online.mts";
 
-/**
- * Stops when the other branch blocked one of `signed/` after it was signed. Once
- * it is released, the next run takes it for one that people have, and lists it.
- * Only an entry for this branch keeps it out then.
- */
+/** Stops when the other branch blocked one of `signed/` after it was signed. */
 async function refuseBlocked(
   work: string,
   { branch }: Repository,
@@ -53,8 +57,11 @@ async function refuseBlocked(
     const { id, manifest } = readPackage({ url: file, bytes });
     const { version } = manifest;
     if (!mayNotBeSigned(otherBlocked, id, version)) continue;
-    const also = `, and block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
-    problems.push(`${id} ${version} ${NOT_SIGNED}${(await isReleased(id, version)) ? also : ""}`);
+    problems.push(
+      (await isReleased(id, version))
+        ? releasedButBlocked(id, version, branch)
+        : `${id} ${version} ${NOT_SIGNED}`,
+    );
   }
   if (problems.length) throw new Error(problems.join("\n"));
 }
@@ -109,7 +116,10 @@ export async function readyToDeploy(options: {
   const { work, repository, keys, otherBlocked } = options;
   // `signed/` was uploaded in the step before.
   await refuseBlocked(work, repository, otherBlocked, async () => true);
-  mayReplace(await onlineList(repository, options.fetch), await newList(work), keys);
+  const [online, next] = [await onlineList(repository, options.fetch), await newList(work)];
+  mayReplace(online, next, keys);
+  // Also what an earlier run uploaded, which is not in `signed/`.
+  refuseBlockedOffers(online, next, keys, repository.branch, otherBlocked);
 }
 
 /**

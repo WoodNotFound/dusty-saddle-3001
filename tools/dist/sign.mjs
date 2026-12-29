@@ -1746,7 +1746,9 @@ function buildIndex(input) {
     if (!plugins.has(id)) throw new Error(`order.json: there is no ${id}`);
   const place = (id) => input.order.includes(id) ? input.order.indexOf(id) : input.order.length;
   const listed = [...plugins].sort(([a], [b]) => place(a) - place(b) || (a < b ? -1 : 1)).map(([id, all]) => {
-    const usable = all.filter(({ entry, unusable }) => !unusable && !isBlocked(input.blocked, id, entry.version)).sort((a, b) => compareVersions(b.entry.version, a.entry.version));
+    const usable = all.filter(
+      ({ entry, unusable }) => !unusable && !isBlocked(input.blocked, id, entry.version)
+    );
     const kept = keptVersions(usable.map(({ entry }) => entry));
     for (const { entry, shown } of usable)
       if (kept.includes(entry))
@@ -1772,7 +1774,8 @@ function buildIndex(input) {
     throw new Error("Athena would not read the whole list");
   return { index, files };
 }
-function keptVersions(newestFirst) {
+function keptVersions(versions) {
+  const newestFirst = [...versions].sort((a, b) => compareVersions(b.version, a.version));
   const kept = new Set(newestFirst.slice(0, NEWEST));
   for (const api of API_VERSIONS) {
     const best = newestFirst.find(({ athenaPluginApi }) => compatibleApi(athenaPluginApi, api));
@@ -1873,7 +1876,14 @@ var mayNotBeSigned = (entries, id, version) => entries.some(
   // Two that differ in what follows a + are the same one to Athena.
   (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0)
 );
-var NOT_SIGNED = "is blocked on staging or main: raise its version";
+var BLOCKED = "is blocked on staging or main";
+var NOT_SIGNED = `${BLOCKED}: raise its version`;
+var releasedButBlocked = (id, version, branch, raise = true) => `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
+var blockedOffers = (plugins, isOffered, branch, otherBlocked) => plugins.flatMap(
+  ({ id, versions }) => versions.flatMap(
+    ({ version }, place) => mayNotBeSigned(otherBlocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
+  )
+);
 async function readOtherBlocked(file) {
   try {
     return parseBlocked2(JSON.parse(await readFile2(file, "utf8")));
@@ -1938,6 +1948,21 @@ var isOurList = (envelope, { current, retired }) => [current, ...retired.map((ol
     return false;
   }
 });
+function offersOf(online, keys, key) {
+  let list;
+  try {
+    list = online === void 0 ? void 0 : openList(online, keys);
+  } catch {
+  }
+  const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
+  return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
+}
+function refuseBlockedOffers(online, next, { current }, branch, otherBlocked) {
+  const { key, index } = openList(next, current);
+  const offers = offersOf(online, current, key);
+  const problems = blockedOffers(index.plugins, offers, branch, otherBlocked);
+  if (problems.length) throw new Error(problems.join("\n"));
+}
 function mayReplace(online, next, keys) {
   const { key, index } = openList(next, keys.current);
   if (online === void 0 || online === next) return;
@@ -2011,6 +2036,7 @@ async function signRelease(options) {
   });
   const envelope = sealIndex(JSON.stringify(index), key, privateKey);
   mayReplace(options.online, envelope, keys);
+  refuseBlockedOffers(options.online, envelope, keys, repository.branch, options.otherBlocked);
   const site = path5.join(work, "site");
   await rm(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)]]) {

@@ -72,9 +72,9 @@ export function buildIndex(input: {
   const listed = [...plugins]
     .sort(([a], [b]) => place(a) - place(b) || (a < b ? -1 : 1))
     .map(([id, all]): StorePlugin => {
-      const usable = all
-        .filter(({ entry, unusable }) => !unusable && !isBlocked(input.blocked, id, entry.version))
-        .sort((a, b) => compareVersions(b.entry.version, a.entry.version));
+      const usable = all.filter(
+        ({ entry, unusable }) => !unusable && !isBlocked(input.blocked, id, entry.version),
+      );
       const kept = keptVersions(usable.map(({ entry }) => entry));
       for (const { entry, shown } of usable)
         if (kept.includes(entry))
@@ -102,8 +102,14 @@ export function buildIndex(input: {
   return { index, files };
 }
 
-/** The newest ones, and the newest for every version of the interface. */
-function keptVersions(newestFirst: readonly StoreVersion[]): StoreVersion[] {
+/**
+ * What a list has of the versions of a plugin, the newest first: the newest
+ * ones, and the newest for every version of the interface.
+ */
+export function keptVersions<T extends Pick<StoreVersion, "version" | "athenaPluginApi">>(
+  versions: readonly T[],
+): T[] {
+  const newestFirst = [...versions].sort((a, b) => compareVersions(b.version, a.version));
   const kept = new Set(newestFirst.slice(0, NEWEST));
   for (const api of API_VERSIONS) {
     const best = newestFirst.find(({ athenaPluginApi }) => compatibleApi(athenaPluginApi, api));
@@ -112,7 +118,7 @@ function keptVersions(newestFirst: readonly StoreVersion[]): StoreVersion[] {
   return newestFirst.filter((version) => kept.has(version));
 }
 
-const isBlocked = (blocked: readonly BlockedVersion[], id: string, version: string) =>
+export const isBlocked = (blocked: readonly BlockedVersion[], id: string, version: string) =>
   blocked.some((item) => item.id === id && item.versions.includes(version));
 
 function publisherOf(id: string): Pick<StorePlugin, "publisher" | "author"> {
@@ -260,7 +266,43 @@ export const mayNotBeSigned = (
     // Two that differ in what follows a + are the same one to Athena.
     (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0),
   );
-export const NOT_SIGNED = "is blocked on staging or main: raise its version";
+const BLOCKED = "is blocked on staging or main";
+export const NOT_SIGNED = `${BLOCKED}: raise its version`;
+
+/**
+ * The same of one that has a release already, so that a run does not sign it but
+ * list it. Only an entry for the branch keeps it out then. `raise` is false when
+ * the plugin has a higher version.
+ */
+export const releasedButBlocked = (
+  id: string,
+  version: string,
+  branch: Branch,
+  raise = true,
+): string =>
+  `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} ` +
+  `in blocked.json too, since ${branch} has released it`;
+
+/**
+ * The versions a list would be the first to offer although the other branch
+ * blocked them, each with what to do. A run that ends between the upload and the
+ * site leaves a release that nobody was offered. What people have already is not
+ * the other branch's to take away.
+ */
+export const blockedOffers = (
+  /** The versions as the list has them, the newest first. */
+  plugins: readonly { id: string; versions: readonly { version: string }[] }[],
+  isOffered: (id: string, version: string) => boolean,
+  branch: Branch,
+  otherBlocked: readonly BlockedEntry[],
+): string[] =>
+  plugins.flatMap(({ id, versions }) =>
+    versions.flatMap(({ version }, place) =>
+      mayNotBeSigned(otherBlocked, id, version) && !isOffered(id, version)
+        ? [releasedButBlocked(id, version, branch, place === 0)]
+        : [],
+    ),
+  );
 
 /** The `blocked.json` the other branch has now, which a workflow got as a file. */
 export async function readOtherBlocked(file: string): Promise<BlockedEntry[]> {

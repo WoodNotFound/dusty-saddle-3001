@@ -9,6 +9,7 @@ import {
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
 import { parseStoreIndex, type StoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
+import { blockedOffers, type BlockedEntry } from "./index.mts";
 import { BRANCHES, listUrl, type Branch, type Repository } from "./names.mts";
 
 export interface OurKeys {
@@ -79,6 +80,44 @@ export const isOurList = (envelope: string, { current, retired }: OurKeys): bool
       return false;
     }
   });
+
+/**
+ * Whether the list people get offers a version. One of another key than `key`
+ * offers nothing: it may be the one of a thief.
+ */
+export function offersOf(
+  online: string | undefined,
+  keys: PublicKeys,
+  key?: KeyName,
+): (id: string, version: string) => boolean {
+  let list: ReturnType<typeof openList> | undefined;
+  try {
+    list = online === undefined ? undefined : openList(online, keys);
+  } catch {
+    // Not signed with a key of today.
+  }
+  const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
+  return (id, version) =>
+    plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
+}
+
+/**
+ * Throws when `next` offers a version for the first time that the other branch
+ * has blocked. To be asked after `mayReplace`, which says when `online` cannot
+ * be read.
+ */
+export function refuseBlockedOffers(
+  online: string | undefined,
+  next: string,
+  { current }: OurKeys,
+  branch: Branch,
+  otherBlocked: readonly BlockedEntry[],
+): void {
+  const { key, index } = openList(next, current);
+  const offers = offersOf(online, current, key);
+  const problems = blockedOffers(index.plugins, offers, branch, otherBlocked);
+  if (problems.length) throw new Error(problems.join("\n"));
+}
 
 /** Throws when an Athena that has the list `online` would refuse `next`. */
 export function mayReplace(online: string | undefined, next: string, keys: OurKeys): void {

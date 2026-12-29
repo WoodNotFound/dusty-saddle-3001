@@ -4,7 +4,8 @@
  *   PLUGIN_SIGNING_KEY=… node tools/dist/sign.mjs <work folder> --other-blocked <file>
  *
  * The file is the `blocked.json` the other branch has now, or `[]` when there is
- * no such branch: what is blocked on one branch is signed on none.
+ * no such branch: what is blocked on one branch is signed on none, and not
+ * listed for the first time either.
  *
  * It signs the packages in `unsigned/`, makes the list and signs that. It
  * installs nothing and runs no plugin. `tools/dist/sign.mjs` is this file with
@@ -41,7 +42,14 @@ import {
   readRepository,
   type Repository,
 } from "./names.mts";
-import { mayReplace, onlineList, readKeys, whoSigned, type OurKeys } from "./online.mts";
+import {
+  mayReplace,
+  onlineList,
+  readKeys,
+  refuseBlockedOffers,
+  whoSigned,
+  type OurKeys,
+} from "./online.mts";
 import { packedManifest, pluginFolders } from "./plugins.mts";
 
 export async function signRelease(options: {
@@ -111,6 +119,7 @@ export async function signRelease(options: {
   });
   const envelope = sealIndex(JSON.stringify(index), key, privateKey);
   mayReplace(options.online, envelope, keys);
+  refuseBlockedOffers(options.online, envelope, keys, repository.branch, options.otherBlocked);
   const site = path.join(work, "site");
   await rm(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)] as const]) {

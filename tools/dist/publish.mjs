@@ -1768,7 +1768,14 @@ var mayNotBeSigned = (entries, id, version) => entries.some(
   // Two that differ in what follows a + are the same one to Athena.
   (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0)
 );
-var NOT_SIGNED = "is blocked on staging or main: raise its version";
+var BLOCKED = "is blocked on staging or main";
+var NOT_SIGNED = `${BLOCKED}: raise its version`;
+var releasedButBlocked = (id, version, branch, raise = true) => `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
+var blockedOffers = (plugins, isOffered, branch, otherBlocked) => plugins.flatMap(
+  ({ id, versions }) => versions.flatMap(
+    ({ version }, place) => mayNotBeSigned(otherBlocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
+  )
+);
 async function readOtherBlocked(file) {
   try {
     return parseBlocked2(JSON.parse(await readFile2(file, "utf8")));
@@ -1828,6 +1835,21 @@ var isOurList = (envelope, { current, retired }) => [current, ...retired.map((ol
     return false;
   }
 });
+function offersOf(online, keys, key) {
+  let list;
+  try {
+    list = online === void 0 ? void 0 : openList(online, keys);
+  } catch {
+  }
+  const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
+  return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
+}
+function refuseBlockedOffers(online, next, { current }, branch, otherBlocked) {
+  const { key, index } = openList(next, current);
+  const offers = offersOf(online, current, key);
+  const problems = blockedOffers(index.plugins, offers, branch, otherBlocked);
+  if (problems.length) throw new Error(problems.join("\n"));
+}
 function mayReplace(online, next, keys) {
   const { key, index } = openList(next, keys.current);
   if (online === void 0 || online === next) return;
@@ -1855,8 +1877,9 @@ async function refuseBlocked(work, { branch }, otherBlocked, isReleased) {
     const { id, manifest } = readPackage({ url: file, bytes });
     const { version } = manifest;
     if (!mayNotBeSigned(otherBlocked, id, version)) continue;
-    const also = `, and block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
-    problems.push(`${id} ${version} ${NOT_SIGNED}${await isReleased(id, version) ? also : ""}`);
+    problems.push(
+      await isReleased(id, version) ? releasedButBlocked(id, version, branch) : `${id} ${version} ${NOT_SIGNED}`
+    );
   }
   if (problems.length) throw new Error(problems.join("\n"));
 }
@@ -1891,7 +1914,9 @@ var newList = (work) => readFile4(path4.join(work, "site", "v1", "index.json"), 
 async function readyToDeploy(options) {
   const { work, repository, keys, otherBlocked } = options;
   await refuseBlocked(work, repository, otherBlocked, async () => true);
-  mayReplace(await onlineList(repository, options.fetch), await newList(work), keys);
+  const [online, next] = [await onlineList(repository, options.fetch), await newList(work)];
+  mayReplace(online, next, keys);
+  refuseBlockedOffers(online, next, keys, repository.branch, otherBlocked);
 }
 async function placeSite(options) {
   const { work, site, repository, keys, other } = options;

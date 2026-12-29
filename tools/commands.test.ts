@@ -3,7 +3,9 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
+import { sha256 } from "./index.mts";
 
 // What the workflows start: the commands, and the script that gets the
 // blocked.json of the other branch for them.
@@ -39,15 +41,19 @@ async function repository(t: TestContext) {
   await write("blocked.json", "[]");
   await write("none.json", "[]");
   await write("other.json", BLOCKED);
+  await write("releases.json", "[]");
   // Stands in for GitHub and the site, and takes nothing.
   await write(
     "online.mjs",
-    `import { appendFileSync } from "node:fs";
+    `import { appendFileSync, readFileSync } from "node:fs";
     globalThis.fetch = async (url, { method = "GET" } = {}) => {
       appendFileSync(${JSON.stringify(path.join(root, "asked.txt"))}, method + "\\n");
       if (method !== "GET") return new Response("", { status: 418 });
-      const { host } = new URL(url);
-      return host === "api.github.com" ? Response.json([]) : new Response("", { status: 404 });
+      const { host, protocol } = new URL(url);
+      if (protocol === "file:") return new Response(readFileSync(new URL(url)));
+      return host === "api.github.com"
+        ? new Response(readFileSync(${JSON.stringify(path.join(root, "releases.json"))}))
+        : new Response("", { status: 404 });
     };`,
   );
   const run = async (...args: string[]) => {
@@ -99,6 +105,21 @@ test("every command that takes the blocked.json of the other branch goes by it",
   assert.match(upload.stderr, /GitHub answered 418 to POST/);
   await stopped("publish", "ready", work);
   await done("publish", "ready", work, ...none);
+
+  // Uploaded by a run that ended there: it has a release, and nobody was offered it.
+  const file = path.join(work, "signed", "ai.phi.one-1.0.0.athenapkg");
+  const asset = {
+    name: path.basename(file),
+    state: "uploaded",
+    digest: `sha256:${sha256(await readFile(file))}`,
+    browser_download_url: pathToFileURL(file).href,
+  };
+  await writeFile(
+    path.join(root, "releases.json"),
+    JSON.stringify([{ id: 1, tag_name: "ai.phi.one-v1.0.0", draft: false, assets: [asset] }]),
+  );
+  await stopped("check");
+  await done("check", ...none);
 
   // It cannot be forgotten.
   for (const args of [

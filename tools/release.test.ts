@@ -5,7 +5,7 @@ import { test, type TestContext } from "node:test";
 import { unzipSync, zipSync } from "fflate";
 import { checkPackage, sealIndex, signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
 import { manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
-import { checkLists, checkPlugins, readPublished } from "./check.mts";
+import { checkLists, checkOffers, checkPlugins, readPublished } from "./check.mts";
 import type { Releases } from "./github.mts";
 import { parseBlocked, readOtherBlocked, sha256, type BlockedEntry } from "./index.mts";
 import {
@@ -119,6 +119,7 @@ async function setup(
   return {
     root,
     work,
+    cache,
     privateKeys,
     publicKeys,
     releases,
@@ -665,13 +666,16 @@ async function both(t: TestContext) {
 }
 const reason = { en: "It lost keys." };
 const problemsOf = async (
-  { root, published }: Setup,
+  { root, published, releases, cache, site }: Setup,
   repository: Repository,
   otherBlocked = parseBlocked([]),
+  fetch = site,
 ) => {
   const { versions, plugins } = await published();
+  const offers = { root, repository, versions, otherBlocked, releases, cache, fetch };
   return [
     ...(await checkLists(root, repository, versions, otherBlocked)),
+    ...(await checkOffers(offers)),
     ...(await checkPlugins(root, plugins)),
   ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
 };
@@ -819,6 +823,129 @@ test("what is blocked after it was signed does not go out", async (t) => {
     ],
   );
   assert.equal(staging.online(), undefined);
+});
+
+/** What a run says of a version that it did not sign, since it has a release. */
+const uploaded = (id: string, version: string, raise = "raise its version, and ") =>
+  `${id} ${version} is blocked on staging or main: ${raise}block ${version} for main in ` +
+  "blocked.json too, since main has released it";
+
+test("what was uploaded but never listed is not listed once the other branch blocks it", async (t) => {
+  const { main } = await both(t);
+  await main.add("one");
+  await main.release();
+  await main.add("one", "1.0.1");
+  // This run ends between the upload and the site.
+  await main.build();
+  await main.sign();
+  await main.publish();
+  const before = main.online();
+  const entry = { id: "ai.phi.one", versions: ["1.0.1"], reason };
+  const otherBlocked = parseBlocked([{ ...entry, branches: ["staging"] }]);
+
+  // The next one has nothing to sign.
+  assert.deepEqual(await main.build(), []);
+  const message = uploaded("ai.phi.one", "1.0.1");
+  await assert.rejects(main.sign({ otherBlocked }), { message });
+  assert.deepEqual(await problemsOf(main, MAIN, otherBlocked), [`blocked.json: ${message}`]);
+  // The same when staging blocks it after the signing.
+  await main.sign();
+  await main.publish(otherBlocked);
+  await assert.rejects(main.ready(otherBlocked), { message });
+
+  // Raising the version alone would list both.
+  await main.add("one", "1.0.2");
+  await main.build();
+  const half = uploaded("ai.phi.one", "1.0.1", "");
+  await assert.rejects(main.sign({ otherBlocked }), { message: half });
+  assert.deepEqual(await problemsOf(main, MAIN, otherBlocked), [`blocked.json: ${half}`]);
+  assert.equal(main.online(), before);
+
+  // Doing what it says is enough.
+  await main.block([entry]);
+  assert.deepEqual(await problemsOf(main, MAIN, otherBlocked), []);
+  const { index } = await main.release({ otherBlocked });
+  await main.ready(otherBlocked);
+  assert.deepEqual(
+    index.plugins[0]!.versions.map(({ version }) => version),
+    ["1.0.2", "1.0.0"],
+  );
+  assert.deepEqual(index.blocked, [entry]);
+});
+
+test("what the list offers already stays when the other branch blocks it for itself", async (t) => {
+  const { main } = await both(t);
+  await main.add("one");
+  await main.release();
+  await main.add("one", "1.0.1");
+  await main.release();
+  const otherBlocked = parseBlocked([
+    { id: "ai.phi.one", versions: ["1.0.1"], reason, branches: ["staging"] },
+  ]);
+  for (const [version, listed] of [
+    ["1.0.1", ["1.0.1", "1.0.0"]],
+    ["1.0.2", ["1.0.2", "1.0.1", "1.0.0"]],
+  ] as const) {
+    await main.add("one", version);
+    assert.deepEqual(await problemsOf(main, MAIN, otherBlocked), []);
+    await main.build();
+    const { plugins } = await main.sign({ otherBlocked });
+    assert.deepEqual(
+      plugins[0]!.versions.map((one) => one.version),
+      listed,
+    );
+    await main.publish(otherBlocked);
+    if (version === "1.0.1") await main.ready(otherBlocked);
+  }
+});
+
+test("without a list of the same key every version is offered for the first time", async (t) => {
+  const { main } = await both(t);
+  await main.add("one");
+  await main.release();
+  await main.build();
+  const otherBlocked = parseBlocked([
+    { id: "ai.phi.one", versions: ["1.0.0"], reason, branches: ["staging"] },
+  ]);
+  const message = uploaded("ai.phi.one", "1.0.0");
+  await main.sign({ otherBlocked });
+  await assert.rejects(main.sign({ otherBlocked, online: undefined }), { message });
+  // The list may be the one of a thief, who has the other key.
+  for (const online of [main.online(), "not a list"])
+    await assert.rejects(main.sign({ otherBlocked, online, key: "backup" }), { message });
+  // What cannot be read is said to be that.
+  await assert.rejects(main.sign({ otherBlocked, online: "{}" }), (error: Error) => {
+    assert.doesNotMatch(error.message, /blocked/);
+    return true;
+  });
+
+  const answer =
+    (status: number): typeof fetch =>
+    async () =>
+      new Response("", { status });
+  assert.deepEqual(await problemsOf(main, MAIN, otherBlocked, answer(404)), [
+    `blocked.json: ${message}`,
+  ]);
+  // The check says nothing when it cannot know; the signing stops then.
+  assert.deepEqual(await problemsOf(main, MAIN, otherBlocked, answer(503)), []);
+});
+
+test("a version that would not be listed anyway stops nothing", async (t) => {
+  const { main } = await both(t);
+  for (const version of ["1.0.0", "1.0.1", "1.0.2", "1.0.3"]) {
+    await main.add("one", version);
+    await main.release();
+  }
+  const entry = (...versions: string[]) => ({ id: "ai.phi.one", versions, reason });
+  const old = parseBlocked([entry("1.0.0")]);
+  assert.deepEqual(await problemsOf(main, MAIN, old), []);
+  await main.release({ otherBlocked: old });
+  // With a newer one gone, it would come back.
+  await main.block([entry("1.0.2")]);
+  const message = uploaded("ai.phi.one", "1.0.0", "");
+  assert.deepEqual(await problemsOf(main, MAIN, old), [`blocked.json: ${message}`]);
+  await main.build();
+  await assert.rejects(main.sign({ otherBlocked: old }), { message });
 });
 
 test("blocking what main already published stops no release of main", async (t) => {

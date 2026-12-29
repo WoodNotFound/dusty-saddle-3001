@@ -250,13 +250,16 @@ the run read the newest `blocked.json` of the other branch for that. The run doe
 it signs, before it uploads and before it changes the site, so also after it waited for
 its approval or was started again.
 
-When a run stops there after the package was uploaded, it says so. The release exists then,
-and the next run would list it as one that people have. So do both: raise the version of the
-plugin, and block the uploaded version for this branch too, with an entry that names it
-in `branches` or has no `branches`.
+When a run stops after the package was uploaded and before the site changed, the version has
+a release, but nobody was offered it. If the other branch has blocked it by then, that run
+and every later one stops and says so, since its list would be the first to offer the
+version. So do both: raise the version of the plugin, and block the uploaded version for
+this branch too, with an entry that names it in `branches` or has no `branches`. The check
+of a pull request says the same, when it can load the list people get.
 
-Any other version that `main` published before stays as it is until an entry for `main`
-blocks it.
+A version that the list of `main` offers already stays there until an entry for `main` blocks
+it. Only an online list of the same key counts. So the first list that is signed with another
+key, such as `backup`, may have no version that the other branch has blocked.
 
 A version that has no release on the branch is taken for a typing error: `pnpm check` and
 the release stop. The exception is a version somebody signed with a stolen key. It is
