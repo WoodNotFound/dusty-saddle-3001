@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/phibrowser/athena-plugins.git",
+    "url": "git+https://github.com/phidotcc/phiathena-plugins.git",
     "directory": "sdk"
   },
   "files": [
