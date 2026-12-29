@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "ai.phi.anthropic",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "engines": { "athenaPluginApi": "^1.0.0" },
   "meta": {
     "name": { "en": "Anthropic", "zh_CN": "Anthropic" },
