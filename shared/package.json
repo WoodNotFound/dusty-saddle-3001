@@ -22,6 +22,6 @@
     "@phi-ai/athena-plugin-sdk": "workspace:*"
   },
   "peerDependencies": {
-    "@phi-ai/athena-plugin-sdk": "^1.1.0"
+    "@phi-ai/athena-plugin-sdk": "^1.1.0 || ^1.2.0-beta.1"
   }
 }
