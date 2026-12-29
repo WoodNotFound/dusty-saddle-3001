@@ -176,6 +176,11 @@ test("a source may not ask for another key quietly", () => {
   const form = (fields: Json) => own({ type: "fields", fields }, read);
   const key = { type: "secret", required: true };
   assert.deepEqual(contributionChanges(form({ key }), form({ key, other: { type: "text" } })), []);
+  const plan = (...options: string[]) => form({ key, plan: { type: "select", options } });
+  assert.deepEqual(contributionChanges(plan("free"), plan("free", "team")), []);
+  assert.deepEqual(contributionChanges(plan("free", "team"), plan("free")), [
+    "every account has to sign in again, with other fields",
+  ]);
   assert.deepEqual(contributionChanges(form({ key }), form({ key, more: { type: "secret" } })), [
     "the plugin is now given the key sources.more",
   ]);

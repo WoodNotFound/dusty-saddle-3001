@@ -21,6 +21,8 @@ const web = (changes: Partial<Extract<SourceAuth, { type: "oauth2" }>> = {}): So
 });
 const key: SourceField = { type: "secret", required: true };
 const text: SourceField = { type: "text" };
+const plan = (...options: Extract<SourceField, { type: "select" }>["options"]): SourceAuth =>
+  fields({ plan: { type: "select", options } });
 
 const action = (changes: Partial<SourceAction> = {}): SourceAction => ({
   name: "act",
@@ -112,6 +114,29 @@ for (const [name, before, after, expected] of [
     fields({ text: { type: "secret" } }),
     { why: "fields" },
   ],
+  [
+    "a text that is an address now",
+    fields({ text }),
+    fields({ text: { type: "url" } }),
+    { why: "fields" },
+  ],
+  [
+    "an address that is a text now",
+    fields({ text: { type: "url" } }),
+    fields({ text }),
+    { why: "fields" },
+  ],
+  ["a text that is a choice now", fields({ plan: text }), plan("free"), { why: "fields" }],
+  ["a choice that has lost an option", plan("free", "team"), plan("free"), { why: "fields" }],
+  ["a choice with another value", plan("free"), plan("none"), { why: "fields" }],
+  ["a choice with a new option", plan("free"), plan("team", "free"), undefined],
+  [
+    "a choice with another label",
+    plan("free"),
+    plan({ value: "free", label: { en: "Free" } }),
+    undefined,
+  ],
+  ["a choice that is gone", plan("free"), fields({}), undefined],
   [
     "a required field with the name of what every object has",
     fields({ key }),

@@ -2,7 +2,13 @@
  * What an update of a source changes for its accounts. The tools ask for a major
  * version by it, and Athena tells the person before the update.
  */
-import { ownSourceOf, type PluginManifest, type SourceAuth } from "./athena-plugin";
+import {
+  ownSourceOf,
+  selectOptions,
+  type PluginManifest,
+  type SourceAuth,
+  type SourceField,
+} from "./athena-plugin";
 
 /** Why what was signed in with `before` is no good for `after`; undefined when it still is. */
 export function signInChange(
@@ -25,10 +31,17 @@ export function signInChange(
   const isGood = Object.entries(after.fields).every(([name, field]) => {
     const old = Object.hasOwn(before.fields, name) ? before.fields[name] : undefined;
     if (field.required && !old?.required) return false;
-    // A key and a text are kept apart, and a key may never be shown as a text.
-    return !old || (old.type === "secret") === (field.type === "secret");
+    return !old || isStillGood(old, field);
   });
   return isGood ? undefined : { why: "fields" };
+}
+
+/** Whether every value that was saved for a field is one of the field as it is now. */
+function isStillGood(before: SourceField, after: SourceField): boolean {
+  // Above all, a key may never be shown as a text.
+  if (before.type !== after.type) return false;
+  const values = selectOptions(after).map(({ value }) => value);
+  return selectOptions(before).every(({ value }) => values.includes(value));
 }
 
 export type SourceChange =
