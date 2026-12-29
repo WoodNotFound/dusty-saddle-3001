@@ -276,6 +276,9 @@ version. So do both: raise the version of the plugin, and block the uploaded ver
 this branch too, with an entry that names it in `branches` or has no `branches`. The check
 of a pull request says the same, when it can load the list people get.
 
+Once **Site** has put the list into the branch `site`, only an entry for this branch helps:
+the next **Pages** of either branch puts that list online.
+
 A version that the list of `main` offers already stays there until an entry for `main` blocks
 it. Only an online list of the same key counts. So the first list that is signed with another
 key, such as `backup`, may have no version that the other branch has blocked.
