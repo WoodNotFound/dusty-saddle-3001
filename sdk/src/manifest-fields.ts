@@ -67,7 +67,7 @@ export type SourceField = {
 } & (
   | { type: "text" }
   | { type: "url"; default?: string }
-  | { type: "select"; options: readonly SelectOption[] }
+  | { type: "select"; options: readonly (string | { value: string; label?: LocalizedText })[] }
   /** The plugin is given it. */
   | { type: "secret" }
 );
@@ -445,6 +445,9 @@ export function parseSourceFields(value: unknown): Record<string, SourceField> {
     const extra = Object.keys(field).find((part) => !known.includes(part));
     if (extra !== undefined)
       throw new ManifestError("invalid_field", `${field.type} field ${name} takes no ${extra}`);
+    // Athena sends no key of a source anywhere, so it would decide nothing.
+    if (selectOptions(field).some(({ origin }) => origin !== undefined))
+      throw new ManifestError("invalid_field", `the options of field ${name} take no origin`);
   }
   if (warnings.length) throw new ManifestError("invalid_field", warnings[0]);
   return fields as Record<string, SourceField>;

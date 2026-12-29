@@ -297,23 +297,49 @@ function parseAuth(value: unknown): SourceAuth {
 }
 
 function isEndpoint(value: unknown): value is string {
-  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  // The URL would leave out white space at its ends and line breaks.
+  if (typeof value !== "string" || /\s/.test(value) || !URL.canParse(value)) return false;
   const { protocol, username, password, hash } = new URL(value);
   return protocol === "https:" && !username && !password && !hash;
 }
+
+const ACTION_PARTS = [
+  "name",
+  "title",
+  "description",
+  "effect",
+  "investigation",
+  "reachesOthers",
+  "inputSchema",
+];
+/** Where the top of an action's inputSchema could have inputs that are not in `properties`. */
+const HIDES_INPUTS = [
+  "$ref",
+  "$dynamicRef",
+  "$recursiveRef",
+  "then",
+  "else",
+  "dependencies",
+  "dependentSchemas",
+];
 
 function parseActionParts(
   action: Record<string, unknown>,
   name: string,
 ): Pick<SourceAction, "effect" | "investigation" | "reachesOthers"> {
   const { effect, investigation, reachesOthers } = action;
+  refuseOthers(action, ACTION_PARTS, `action ${name}`);
   if (effect !== "read" && effect !== "write")
     return refuseSource(`the effect of action ${name} is read or write`);
   if (investigation !== undefined && effect === "write")
     return refuseSource(`action ${name} changes things: no investigation uses it`);
   if (reachesOthers !== undefined && (reachesOthers !== false || effect !== "write"))
     return refuseSource(`reachesOthers of action ${name} can only be false, and only on a write`);
-  const { properties, required } = object(action.inputSchema) ?? {};
+  const schema = object(action.inputSchema) ?? {};
+  const hides = HIDES_INPUTS.find((key) => Object.hasOwn(schema, key));
+  if (hides)
+    return refuseSource(`the inputSchema of action ${name} cannot have ${hides} at its top level`);
+  const { properties, required } = schema;
   if (
     Object.hasOwn(object(properties) ?? {}, "account") ||
     (Array.isArray(required) && required.includes("account"))

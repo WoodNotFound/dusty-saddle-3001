@@ -932,6 +932,8 @@ function parseSourceFields(value) {
     const extra = Object.keys(field).find((part) => !known.includes(part));
     if (extra !== void 0)
       throw new ManifestError("invalid_field", `${field.type} field ${name} takes no ${extra}`);
+    if (selectOptions(field).some(({ origin }) => origin !== void 0))
+      throw new ManifestError("invalid_field", `the options of field ${name} take no origin`);
   }
   if (warnings.length) throw new ManifestError("invalid_field", warnings[0]);
   return fields;
@@ -1216,19 +1218,42 @@ function parseAuth(value) {
   };
 }
 function isEndpoint(value) {
-  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  if (typeof value !== "string" || /\s/.test(value) || !URL.canParse(value)) return false;
   const { protocol, username, password, hash } = new URL(value);
   return protocol === "https:" && !username && !password && !hash;
 }
+var ACTION_PARTS = [
+  "name",
+  "title",
+  "description",
+  "effect",
+  "investigation",
+  "reachesOthers",
+  "inputSchema"
+];
+var HIDES_INPUTS = [
+  "$ref",
+  "$dynamicRef",
+  "$recursiveRef",
+  "then",
+  "else",
+  "dependencies",
+  "dependentSchemas"
+];
 function parseActionParts(action, name) {
   const { effect, investigation, reachesOthers } = action;
+  refuseOthers(action, ACTION_PARTS, `action ${name}`);
   if (effect !== "read" && effect !== "write")
     return refuseSource(`the effect of action ${name} is read or write`);
   if (investigation !== void 0 && effect === "write")
     return refuseSource(`action ${name} changes things: no investigation uses it`);
   if (reachesOthers !== void 0 && (reachesOthers !== false || effect !== "write"))
     return refuseSource(`reachesOthers of action ${name} can only be false, and only on a write`);
-  const { properties, required } = object(action.inputSchema) ?? {};
+  const schema = object(action.inputSchema) ?? {};
+  const hides = HIDES_INPUTS.find((key) => Object.hasOwn(schema, key));
+  if (hides)
+    return refuseSource(`the inputSchema of action ${name} cannot have ${hides} at its top level`);
+  const { properties, required } = schema;
   if (Object.hasOwn(object(properties) ?? {}, "account") || Array.isArray(required) && required.includes("account"))
     return refuseSource(`action ${name} cannot have an input account: Athena adds one`);
   return {

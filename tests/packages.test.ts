@@ -88,12 +88,23 @@ for (const folder of folders)
 
 for (const folder of ours)
   test(`${path.basename(folder)} is described in English and Chinese`, async () => {
-    const { meta, contributes } = await manifestIn(folder);
+    const manifest = await manifestIn(folder);
+    const { meta, contributes } = manifest;
+    const source = ownSourceOf(manifest);
     for (const text of [
       meta.name,
       meta.summary,
       ...(contributes.providers ?? []).map((provider) => provider.name),
       ...(contributes.tools ?? []).map((tool) => tool.title),
+      ...(source
+        ? [
+            source.name,
+            ...(source.auth.type === "fields"
+              ? Object.values(source.auth.fields).map((field) => field.label)
+              : []),
+            ...source.actions.map((action) => action.title),
+          ]
+        : []),
       ...(contributes.imChannels ?? []).flatMap(({ fields, pairing, problems, appLink, setup }) => [
         ...Object.values(fields).flatMap((field) =>
           field.type === "steps"

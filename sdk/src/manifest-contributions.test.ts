@@ -604,6 +604,10 @@ test("the web page of a source and what it asks for can be shown and compared", 
     { authorizationUrl: undefined },
     { authorizationUrl: "https://me:secret@tasks.example.com/" },
     { authorizationUrl: "https://tasks.example.com/#authorize" },
+    // `new URL` would take these away without a word.
+    { authorizationUrl: " https://tasks.example.com/oauth/authorize" },
+    { authorizationUrl: "https://tasks.example.com/oauth/\nauthorize" },
+    { tokenUrl: "https://tasks.example.com/oauth/token\n" },
     { tokenUrl: "http://tasks.example.com/oauth/token" },
     { tokenUrl: "tasks.example.com" },
     { scopes: undefined },
@@ -658,6 +662,11 @@ test("the form of a source has only fields whose value is a text", () => {
       { type: "url", default: "https://tasks.example.com" },
     ],
     [{ ...site, options: [{ value: "a", hint: "x" }] }, site],
+    // It would seem to decide where the key goes.
+    [
+      { ...site, options: [{ value: "a", origin: "https://tasks.example.com" }] },
+      { ...site, options: [{ value: "a", label: { en: "A" } }] },
+    ],
     [
       { ...site, options: [], required: true },
       { ...site, required: true },
@@ -679,6 +688,7 @@ test("the form of a source has only fields whose value is a text", () => {
 
 test("an action reads or writes, and says of a write whether it reaches others", () => {
   const { investigation: marks, ...plain } = find;
+  const more = { properties: { account: { type: "string" } } };
   for (const [bad, good] of [
     [{ ...plain, effect: "local" }, plain],
     [{ ...plain, effect: undefined }, plain],
@@ -699,6 +709,21 @@ test("an action reads or writes, and says of a write whether it reaches others",
       { ...plain, inputSchema: { type: "object", required: ["account"] } },
       { ...plain, inputSchema: { type: "object", required: ["accounts"] } },
     ],
+    // It could have the input there.
+    ...[
+      { $ref: "#/$defs/more" },
+      { $dynamicRef: "#/$defs/more" },
+      { $recursiveRef: "#/$defs/more" },
+      ...["then", "else"].map((key) => ({ [key]: more })),
+      { dependencies: { list: more } },
+      { dependentSchemas: { list: more } },
+    ].map((hidden) => [
+      { ...plain, inputSchema: { type: "object", $defs: { more }, ...hidden } },
+      { ...plain, inputSchema: { type: "object", $defs: { more }, properties: { list: hidden } } },
+    ]),
+    // Dropped without a word, it would seem to change what is asked.
+    [{ ...add, reachesOther: false }, add],
+    [{ ...plain, confirm: true }, plain],
   ] as [Json, Json][])
     refusedUnlike(
       own({ actions: [bad] }),
@@ -719,6 +744,8 @@ test("a tool cannot say that it reaches nobody", () => {
       "invalid_tool",
       `reachesOthers: ${reachesOthers}`,
     );
+  // Any other unknown part is dropped, as before.
+  parsed(tools({ reachesOther: false }));
 });
 
 test("an investigation finds what an action returned, or does not use it", () => {
