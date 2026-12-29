@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   ManifestError,
+  ownSourceOf,
   parseManifest,
   pluginActions,
   pluginBinding,
@@ -72,6 +73,65 @@ const bot = (changes: Json = {}, root: Json = {}) =>
   base("ai.phi.telegram-bot", {
     main: "bot.js",
     contributes: { imChannels: [{ ...channel, ...changes }] },
+    ...root,
+  });
+const find = {
+  name: "find_tasks",
+  title: { en: "Find tasks", zh_CN: "查找待办" },
+  description: "Returns the tasks that match a text.",
+  effect: "read",
+  investigation: {
+    records: "tasks",
+    objectId: ["id"],
+    link: ["url"],
+    actor: ["creator.id", "owner.id"],
+    absent: ["thread"],
+  },
+  inputSchema: { type: "object", properties: { text: { type: "string" } } },
+};
+const add = {
+  name: "add_task",
+  title: { en: "Add a task" },
+  description: "Adds a task to the person's own list.",
+  effect: "write",
+  reachesOthers: false,
+  inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
+};
+const invite = {
+  ...add,
+  name: "share_list",
+  title: { en: "Share a list" },
+  reachesOthers: undefined,
+};
+const keyAuth = {
+  type: "fields",
+  fields: {
+    server: { type: "url", label: { en: "Server" }, default: "https://tasks.example.com" },
+    plan: { type: "select", options: ["free", { value: "team", label: { en: "Team" } }] },
+    team: { type: "text", description: { en: "Its short name" } },
+    apiKey: { type: "secret", required: true, label: { en: "API key" } },
+  },
+};
+const webAuth = {
+  type: "oauth2",
+  authorizationUrl: "https://tasks.example.com/oauth/authorize?access_type=offline",
+  tokenUrl: "https://tasks.example.com/oauth/token",
+  scopes: ["tasks:read", "tasks:write"],
+  clientId: "athena-example",
+  redirectPort: 47_123,
+};
+/** A source with its own code. */
+const own = (changes: Json = {}, root: Json = {}, contributes: Json = {}) =>
+  base("community.someone.tasks", {
+    engines: { athenaPluginApi: "^1.2.0" },
+    main: "source.js",
+    contributes: {
+      toolSummary: "Find and add tasks.",
+      sources: [
+        { id: "tasks", name: { en: "Tasks" }, auth: keyAuth, actions: [find, add], ...changes },
+      ],
+      ...contributes,
+    },
     ...root,
   });
 const settings = {
@@ -152,13 +212,6 @@ test("only Phi's plugins name a service or a channel", () => {
   const manifest = parsed(bot({}, { ...community, contributes: { imChannels: [own] } }));
   // Its channel is the plugin, so it cannot stand for another's bots.
   assert.equal(pluginBinding(manifest), "im:community.someone.chat");
-  refused(
-    base("community.someone.tasks", {
-      main: "source.js",
-      contributes: { sources: [{ id: "tasks" }] },
-    }),
-    "unsupported_contribution",
-  );
 });
 
 test("a plugin brings one kind of thing, and code unless Athena has it", () => {
@@ -454,4 +507,254 @@ test("a plugin is given a key only where its manifest says so", () => {
     { type: "secret", givenToPlugin: true },
   ])
     assert.ok(parse({ field }) instanceof ManifestError, JSON.stringify(field));
+});
+
+/** Refused with this code, although the same with only that put right is taken. */
+function refusedUnlike(bad: Json, good: Json, code: string, what: string) {
+  parsed(good);
+  parsed(good, "load");
+  refused(bad, code, what);
+}
+
+test("a plugin brings its own source, with the code for it", () => {
+  const manifest = parsed(own());
+  assert.equal(pluginKind(manifest), "source");
+  assert.equal(manifest.main, "source.js");
+  assert.equal(manifest.contributes.toolSummary, "Find and add tasks.");
+  const tasks = {
+    id: "tasks",
+    name: { en: "Tasks" },
+    auth: keyAuth,
+    actions: [find, add],
+    watches: false,
+  };
+  assert.deepEqual(manifest.contributes.sources, [tasks]);
+  assert.deepEqual(ownSourceOf(manifest), tasks);
+  // It stands for no accounts but its own, whatever it calls itself.
+  assert.equal(pluginBinding(parsed(own({ id: "gmail" }))), undefined);
+  const web = ownSourceOf(parsed(own({ auth: webAuth, watches: false })))!;
+  assert.deepEqual(web.auth, webAuth);
+  const { clientId: _, redirectPort: __, ...least } = webAuth;
+  assert.deepEqual(ownSourceOf(parsed(own({ auth: least })))!.auth, least);
+  assert.equal(ownSourceOf(parsed(source())), undefined);
+  // Phi's plugins may bring one too.
+  parsed(own({}, { id: "ai.phi.tasks" }));
+});
+
+test("what the actions of a source do is told as of tools, without the marks", () => {
+  assert.deepEqual(pluginActions(parsed(own())), [
+    { name: "find_tasks", title: find.title, effect: "read", investigation: true },
+    { name: "add_task", title: add.title, effect: "write" },
+  ]);
+});
+
+test("a source names a service or brings its own code, not both", () => {
+  const phi = { id: "ai.phi.gmail" };
+  refusedUnlike(own({ service: "gmail" }, phi), own({}, phi), "invalid_source", "both");
+  refusedUnlike(source({ id: "gmail" }), source(), "invalid_source", "a service with an id");
+  refusedUnlike(own({ service: "gmail" }), own(), "service_not_allowed", "a service of Phi's");
+  refusedUnlike(own({}, { main: undefined }), own(), "invalid_main", "no main");
+  refusedUnlike(own({}, {}, { toolSummary: undefined }), own(), "invalid_source", "no summary");
+  refusedUnlike(own({}, {}, { toolSummary: "Two\nlines" }), own(), "invalid_source", "two lines");
+  // Only what has actions says what they are for.
+  const summed = source();
+  (summed.contributes as Json).toolSummary = "Reads mail.";
+  const refusal = parseManifest(summed, { trusted: true, mode: "install" });
+  assert.ok(refusal instanceof ManifestError);
+  assert.equal(refusal.code, "unsupported_contribution");
+});
+
+test("an Athena that cannot run a source with its own code is not offered it", () => {
+  for (const [athenaPluginApi, better] of [
+    ["^1.1.0", "^1.2.0"],
+    [">=1.1.0", ">=1.2.0"],
+    ["^1.0.0", "~1.2.0"],
+    ["1.1.0 || ^1.2.0", "1.3.0 || ^1.2.0"],
+    ["*", "1.2.x"],
+  ])
+    refusedUnlike(
+      own({}, { engines: { athenaPluginApi } }),
+      own({}, { engines: { athenaPluginApi: better } }),
+      "invalid_engine",
+      athenaPluginApi!,
+    );
+});
+
+test("a source of its own is told in full", () => {
+  for (const changes of [
+    { id: undefined },
+    { id: "Tasks" },
+    { name: { zh_CN: "待办" } },
+    { auth: undefined },
+    { auth: { type: "basic" } },
+    { actions: undefined },
+    { actions: [] },
+    { actions: [add, add] },
+    { actions: Array.from({ length: 33 }, (_, i) => ({ ...add, name: `a${i}` })) },
+    { watches: true },
+    { watches: "no" },
+    { watch: true },
+  ])
+    refusedUnlike(own(changes), own(), "invalid_source", JSON.stringify(changes));
+});
+
+test("the web page of a source and what it asks for can be shown and compared", () => {
+  for (const changes of [
+    { authorizationUrl: "http://tasks.example.com/oauth/authorize" },
+    { authorizationUrl: undefined },
+    { authorizationUrl: "https://me:secret@tasks.example.com/" },
+    { authorizationUrl: "https://tasks.example.com/#authorize" },
+    { tokenUrl: "http://tasks.example.com/oauth/token" },
+    { tokenUrl: "tasks.example.com" },
+    { scopes: undefined },
+    { scopes: "tasks:read" },
+    { scopes: ["tasks:read tasks:write"] },
+    { scopes: [""] },
+    { clientId: "" },
+    { clientId: 5 },
+    { redirectPort: 1023 },
+    { redirectPort: 65_536 },
+    { redirectPort: 47_123.5 },
+    { redirectPort: "47123" },
+    { sendTo: "https://tasks.example.com" },
+    // Anybody could read it there.
+    { clientSecret: "not-a-secret" },
+  ])
+    refusedUnlike(
+      own({ auth: { ...webAuth, ...changes } }),
+      own({ auth: webAuth }),
+      "invalid_source",
+      JSON.stringify(changes),
+    );
+  for (const redirectPort of [1024, 65_535]) parsed(own({ auth: { ...webAuth, redirectPort } }));
+  parsed(own({ auth: { ...webAuth, scopes: [] } }));
+});
+
+test("the form of a source has only fields whose value is a text", () => {
+  const { apiKey } = keyAuth.fields;
+  const form = (field: Json) => own({ auth: { type: "fields", fields: { apiKey, field } } });
+  for (const field of [
+    { type: "switch" },
+    { type: "number" },
+    { type: "modelChoice" },
+    { type: "steps", items: [{ en: "Open the console" }] },
+    { type: "copy", text: "x" },
+    { type: "button", action: "go" },
+    { type: "other" },
+  ])
+    refusedUnlike(form(field), form({ type: "text" }), "unsupported_field_type", field.type);
+  const site = { type: "select", options: ["a"] };
+  for (const [bad, good] of [
+    // The plugin is given every key of the form.
+    [{ type: "secret", givenToPlugin: true }, { type: "secret" }],
+    [{ type: "secret", givenToPlugin: false }, { type: "secret" }],
+    [{ type: "secret", sendTo: "https://tasks.example.com" }, { type: "secret" }],
+    [{ type: "text", sendTo: "https://tasks.example.com" }, { type: "text" }],
+    [{ type: "text", min: 1 }, { type: "text" }],
+    [{ type: "text", placeholder: "x" }, { type: "text" }],
+    [{ type: "url", options: ["a"] }, { type: "url" }],
+    [
+      { type: "url", default: "http://tasks.example.com" },
+      { type: "url", default: "https://tasks.example.com" },
+    ],
+    [{ ...site, options: [{ value: "a", hint: "x" }] }, site],
+    [
+      { ...site, options: [], required: true },
+      { ...site, required: true },
+    ],
+    [
+      { type: "text", label: { ja: "名前" } },
+      { type: "text", label: { en: "Name", ja: "名前" } },
+    ],
+  ] as [Json, Json][])
+    refusedUnlike(form(bad), form(good), "invalid_field", JSON.stringify(bad));
+  refusedUnlike(
+    own({ auth: { ...keyAuth, sendTo: "https://tasks.example.com" } }),
+    own(),
+    "invalid_source",
+    "sendTo beside the fields",
+  );
+  refusedUnlike(own({ auth: { type: "fields" } }), own(), "invalid_fields", "no fields");
+});
+
+test("an action reads or writes, and says of a write whether it reaches others", () => {
+  const { investigation: marks, ...plain } = find;
+  for (const [bad, good] of [
+    [{ ...plain, effect: "local" }, plain],
+    [{ ...plain, effect: undefined }, plain],
+    [{ ...plain, reachesOthers: false }, plain],
+    [{ ...invite, investigation: marks }, invite],
+    [{ ...add, reachesOthers: true }, add],
+    [{ ...add, reachesOthers: "no" }, add],
+    [{ ...add, name: "AddTask" }, add],
+    [{ ...add, title: { zh_CN: "加待办" } }, add],
+    [{ ...add, description: "" }, add],
+    [{ ...add, inputSchema: { type: "string" } }, add],
+    // Athena adds it to every action, to say which account is meant.
+    [
+      { ...plain, inputSchema: { type: "object", properties: { account: { type: "string" } } } },
+      { ...plain, inputSchema: { type: "object", properties: { accounts: { type: "string" } } } },
+    ],
+    [
+      { ...plain, inputSchema: { type: "object", required: ["account"] } },
+      { ...plain, inputSchema: { type: "object", required: ["accounts"] } },
+    ],
+  ] as [Json, Json][])
+    refusedUnlike(
+      own({ actions: [bad] }),
+      own({ actions: [good] }),
+      "invalid_source",
+      JSON.stringify(bad),
+    );
+  // Left out, the person confirms each call.
+  const [shared] = ownSourceOf(parsed(own({ actions: [invite] })))!.actions;
+  assert.equal(Object.hasOwn(shared!, "reachesOthers"), false);
+});
+
+test("a tool cannot say that it reaches nobody", () => {
+  for (const reachesOthers of [false, true])
+    refusedUnlike(
+      tools({ effect: "write", reachesOthers }),
+      tools({ effect: "write" }),
+      "invalid_tool",
+      `reachesOthers: ${reachesOthers}`,
+    );
+});
+
+test("an investigation finds what an action returned, or does not use it", () => {
+  const marked = (investigation: unknown) => own({ actions: [{ ...find, investigation }] });
+  const marks = { objectId: ["id"], thread: ["list.id"], absent: ["actor"] };
+  for (const bad of [
+    true,
+    { ...marks, objectId: undefined },
+    { ...marks, objectId: [] },
+    { ...marks, objectId: "id" },
+    { ...marks, objectId: ["list..id"] },
+    { ...marks, objectId: [""] },
+    { ...marks, records: "" },
+    { ...marks, records: ["tasks"] },
+    { ...marks, link: [] },
+    // Neither found nor said to be missing.
+    { ...marks, thread: undefined },
+    { ...marks, absent: undefined },
+    // Both at once.
+    { ...marks, absent: ["actor", "thread"] },
+    { ...marks, absent: ["actor", "link"] },
+    { ...marks, absent: "actor" },
+    // It would seem to keep somebody out.
+    { ...marks, participants: ["members.id"] },
+  ])
+    refusedUnlike(marked(bad), marked(marks), "invalid_source", JSON.stringify(bad));
+  parsed(marked({ objectId: ["id"], absent: ["thread", "actor"] }));
+  parsed(marked({ objectId: ["id"], thread: ["id"], actor: ["by"] }));
+  const [action] = ownSourceOf(parsed(marked(marks)))!.actions;
+  assert.deepEqual(action!.investigation, marks);
+});
+
+test("the keys of a source are given to its plugin, whatever the source is called", () => {
+  const given = [{ name: "sources.apiKey", label: { en: "API key" } }];
+  assert.deepEqual(secretsGivenToPlugin(parsed(own())), given);
+  assert.deepEqual(secretsGivenToPlugin(parsed(own({ id: "todos" }))), given);
+  assert.deepEqual(secretsGivenToPlugin(parsed(own({ auth: webAuth }))), []);
+  assert.deepEqual(secretsGivenToPlugin(parsed(source())), []);
 });

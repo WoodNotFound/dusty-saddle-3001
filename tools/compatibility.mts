@@ -25,8 +25,6 @@ export function breakingChanges(before: PluginManifest, after: PluginManifest): 
       "bot.",
     ),
   ];
-  if (after.contributes.sources?.[0].watches && !before.contributes.sources?.[0].watches)
-    changes.push("the accounts are now watched");
   for (const provider of providersOf(before)) {
     const next = providersOf(after).find(({ id }) => id === provider.id);
     if (!next) {

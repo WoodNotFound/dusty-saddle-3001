@@ -32,7 +32,7 @@ versions. Its text is signed too:
 older than the one it has. Beside the list are the introductions and icons, which are shown
 before a plugin is installed.
 
-An entry says what the plugin brings (`kind`) and, for a connected service or an
+An entry says what the plugin brings (`kind`) and, for a service Athena connects or an
 IM channel, which one (`service`, `channel`). These stay the same in every version.
 A version names the keys the plugin is given itself (`givenToPlugin`); Athena puts
 all other keys on the requests and the plugin never sees them. A package that is
@@ -219,6 +219,10 @@ none. A change of the code in `sdk/` or `shared/` still does, as below.
     or stops having connections.
   - **Tools**: one that is gone, a new or old one that now changes things, one that
     may now be used in investigations, or an input that is newly required.
+  - **Data sources with their own code**: an action that is gone, now changes things, no
+    longer asks each time or may now be used in investigations; an input that is newly
+    required; and whatever makes every account sign in again
+    ([the list](source-plugins.md#when-a-new-major-version-is-needed)).
   - **Others**: a new host of an IM channel, a data source that now watches the
     accounts, and a key the plugin is newly given itself.
 - Data the plugin saved itself in another form needs one too; no check sees that.

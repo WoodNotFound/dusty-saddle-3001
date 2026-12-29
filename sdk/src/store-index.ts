@@ -44,7 +44,7 @@ export interface StorePlugin {
   author?: { name: string; url: string };
   /** This and the next two are the same in every version. */
   kind: PluginKind;
-  /** Of a source: whose accounts it stands for. */
+  /** Of a source Athena connects to: whose accounts it stands for. */
   service?: string;
   /** Of an IM bot. */
   channel?: string;
@@ -59,7 +59,7 @@ export interface StoreVersion {
   meta: { name: LocalizedText; summary?: LocalizedText; category?: string };
   /** Of a source: new content of its accounts can be watched. */
   watches?: true;
-  /** What its tools can do. */
+  /** What its tools or the actions of its source can do. */
   actions?: ReturnType<typeof pluginActions>;
   offers?: string[];
   /**

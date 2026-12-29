@@ -33,6 +33,7 @@
     "./package-format": "./src/package-format.ts",
     "./request-images": "./src/request-images.ts",
     "./socket-request": "./src/socket-request.ts",
+    "./source-changes": "./src/source-changes.ts",
     "./store-index": "./src/store-index.ts",
     "./testing": "./src/testing.ts",
     "./version": "./src/version.ts",

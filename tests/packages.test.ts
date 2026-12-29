@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ManifestError,
+  ownSourceOf,
   parseManifest,
   type AthenaPlugin,
 } from "@phi-ai/athena-plugin-sdk/athena-plugin";
@@ -42,8 +43,9 @@ for (const folder of folders)
     );
     if (parsed instanceof ManifestError) throw parsed;
     const { manifest } = parsed;
-    // Athena has the code of a data source, by the service it names.
-    if (manifest.contributes.sources) {
+    // Athena has the code of a data source that names a service.
+    const source = ownSourceOf(manifest);
+    if (manifest.contributes.sources && !source) {
       assert.equal(manifest.main, undefined);
       const code = files.map(([name]) => name).filter((name) => /\.[cm]?js$/.test(name));
       assert.deepEqual(code, [], "a data source brings code");
@@ -52,7 +54,7 @@ for (const folder of folders)
     const { activate } = (await import(
       pathToFileURL(path.join(target, manifest.main)).href
     )) as Pick<AthenaPlugin, "activate">;
-    const { api, providers, tools, channels } = createTestApi({
+    const { api, providers, tools, sources, channels } = createTestApi({
       manifest,
       fetch: async () => {
         throw new Error("a plugin asks nobody while it starts");
@@ -70,6 +72,7 @@ for (const folder of folders)
       [...tools.keys()],
       (manifest.contributes.tools ?? []).map(({ name }) => name),
     );
+    assert.deepEqual([...sources.keys()], source ? [source.id] : []);
     assert.deepEqual(
       [...channels.keys()],
       (manifest.contributes.imChannels ?? []).map(({ id }) => id ?? manifest.id),
