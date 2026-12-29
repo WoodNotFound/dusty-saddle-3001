@@ -29,8 +29,8 @@ New content of these accounts is not watched yet: `watches` can only be `false`.
 
 There is no template of its own yet. Copy [`templates/tool`](../templates/tool) to
 `community/<author>/<name>/` as the [tool guide](tool-plugins.md#start-from-the-template)
-says. Take out `settings`, or people are asked for that key too, and replace `contributes` and
-the code with what follows.
+says. Take out `settings`, or people are asked for that key too, and replace `engines`,
+`meta.category`, `contributes` and the code with what follows.
 
 A whole plugin to read beside this guide is
 [`test-support/todoist-source`](../test-support/todoist-source): Todoist, connected with a key,
@@ -211,12 +211,8 @@ needs an `objectId`, and a `thread` and an `actor` unless they are in `absent`. 
 record that has none before you return the others, and return how many there were: in a
 conversation, people would miss them.
 
-`thread` and `actor` are for later. For now people can only tell Athena to leave out a whole
-account. Once accounts of these sources can be watched, they can leave out a conversation or
-somebody too. Then Athena takes out those records, and with them all that stands beside the records,
-such as a cursor or a count. An action that has it in `absent` is still called, but its answer is
-withheld. So write `absent` only when the service really has no such thing. Example Tasks has one
-list for each person, and so no `thread`.
+People will be able to leave out a conversation or somebody later, and Athena will go by these
+marks. So write `absent` only when the service really has no such thing.
 
 ## The code
 
@@ -230,6 +226,12 @@ import { SourceSignInNeeded } from "@phi-ai/athena-plugin-sdk/errors";
 import manifest from "../athena-plugin.json";
 
 async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
+  // A `write` may have worked. The error of `json()` would repeat the answer, so it is left out.
+  const lost = (): never => {
+    init.signal?.throwIfAborted();
+    const hint = init.method ? " It may have worked: look before trying again." : "";
+    throw new Error(`The service's answer was lost or could not be read.${hint}`);
+  };
   const response = await fetch(`https://api.example.com/v1${path}`, {
     ...init,
     // Of an oauth2 account: `Bearer ${await account.token()}`.
@@ -238,10 +240,10 @@ async function ask(account: SourceAccount, path: string, init: RequestInit): Pro
       "content-type": "application/json",
     },
     redirect: "error",
-  });
+  }).catch(lost);
   if (response.status === 401) throw new SourceSignInNeeded();
   if (!response.ok) throw new Error(`The service answered with status ${response.status}.`);
-  return response.json();
+  return response.json().catch(lost);
 }
 
 const activate: AthenaPlugin["activate"] = (api) => {
@@ -289,7 +291,8 @@ export const plugin: AthenaPlugin = {
   `groups` may name the teams the person is in, by their ids.
 - **Actions** get the input, which Athena has checked against `inputSchema`, and return
   `{ data }`: anything that can be written as JSON. Return what the model needs, not everything
-  the service said.
+  the service said. A long answer is cut, sooner in the background. Return pages, and put a cursor
+  or a count before the records.
 - **`revoke`** is optional. It withdraws the key or the token at the service when the account is
   disconnected. Athena waits ten seconds at most, for all accounts together, and forgets the
   account in any case. Throw when the service did not do it. Then, and without `revoke`, people are
@@ -300,8 +303,8 @@ export const plugin: AthenaPlugin = {
 - **Errors.** Throw `SourceSignInNeeded` when the service no longer takes the key or token: Athena
   then asks the person to sign in again. For anything else throw an `Error` whose message says
   what went wrong and what can be done about it. In a conversation the model reads the first 200
-  characters or so; in the background it reads only one fixed sentence. Do not try a `write` again
-  by yourself: it may have worked.
+  characters or so; in the background only a fixed sentence of Athena's. Do not try a `write` again
+  by yourself. When its answer is lost, it may have worked: say so, or the model tries again.
 
 ### You are given the keys
 

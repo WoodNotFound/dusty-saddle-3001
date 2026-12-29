@@ -22,7 +22,7 @@ Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `f
 
 ## 从工具模板开始
 
-数据源还没有自己的模板。先照[工具插件说明](tool-plugins.zh_CN.md#从模板开始)把 [`templates/tool`](../templates/tool) 复制到 `community/<作者>/<名字>/`，删掉 `settings`（否则还会向用户要那个 Key），再把 `contributes` 和代码换成下面的写法。
+数据源还没有自己的模板。先照[工具插件说明](tool-plugins.zh_CN.md#从模板开始)把 [`templates/tool`](../templates/tool) 复制到 `community/<作者>/<名字>/`，删掉 `settings`（否则还会向用户要那个 Key），再把 `engines`、`meta.category`、`contributes` 和代码换成下面的写法。
 
 [`test-support/todoist-source`](../test-support/todoist-source) 是一个完整的插件，可以对照着看：用 Key 连接 Todoist，带测试。它只是样例，不会发布。
 
@@ -180,7 +180,7 @@ Athena 在提醒用户之前，可能会先在后台核实情况，这时没有�
 
 **只要有一条记录缺了这里写明的内容，整次返回的结果 Athena 都不会用**。每条记录都要有 `objectId`；`thread` 和 `actor` 没有写进 `absent` 的，也必须有。所以返回之前，先去掉缺内容的记录，并写明去掉了几条，否则用户在对话里会以为没有这些内容。
 
-`thread` 和 `actor` 是给以后用的。现在用户只能让 Athena 不看整个账号。等这类账号可以关注新内容以后，用户还能让 Athena 不看某个会话或某个人。到那时，Athena 会去掉相关的记录，和记录放在一起的其他内容也会去掉，例如 `cursor` 和条数。如果操作把对应的那一项写进了 `absent`，Athena 仍然会调用它，但不会用返回的结果。所以服务确实没有这一项时，才写进 `absent`。上面的示例待办里，每个人只有一个清单，所以没有 `thread`。
+以后用户可以让 Athena 不看某个会话或某个人，Athena 就靠这里写的位置来判断。所以服务确实没有这一项时，才写进 `absent`。
 
 ## 写代码
 
@@ -194,6 +194,12 @@ import { SourceSignInNeeded } from "@phi-ai/athena-plugin-sdk/errors";
 import manifest from "../athena-plugin.json";
 
 async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
+  // `write` 可能已经成功了。`json()` 的报错会带出服务的回答，所以不用它。
+  const lost = (): never => {
+    init.signal?.throwIfAborted();
+    const hint = init.method ? " It may have worked: look before trying again." : "";
+    throw new Error(`The service's answer was lost or could not be read.${hint}`);
+  };
   const response = await fetch(`https://api.example.com/v1${path}`, {
     ...init,
     // 网页登录的账号写：`Bearer ${await account.token()}`。
@@ -202,10 +208,10 @@ async function ask(account: SourceAccount, path: string, init: RequestInit): Pro
       "content-type": "application/json",
     },
     redirect: "error",
-  });
+  }).catch(lost);
   if (response.status === 401) throw new SourceSignInNeeded();
   if (!response.ok) throw new Error(`The service answered with status ${response.status}.`);
-  return response.json();
+  return response.json().catch(lost);
 }
 
 const activate: AthenaPlugin["activate"] = (api) => {
@@ -244,10 +250,10 @@ export const plugin: AthenaPlugin = {
 - **`account`**：这次要用的那一个账号，有它在 Athena 里的 `id` 和 `name`、用户填的内容（`fields`），以及 `token()`。拿不到其他账号。
 - **`token()`**：返回网页登录的账号的访问令牌，快过期时会先刷新。每次请求都重新调用，不要把结果存起来。填表单连接的账号没有令牌，调用会报错。插件看不到刷新令牌。
 - **`identify`**：说明这是谁的账号。Athena 在连接账号和重新登录时调用，最多等 20 秒。`id` 是文字，用服务自己给的固定编号，不要用邮箱和名字，这些会变。Athena 靠它认出账号是否已经连接过，以及登录的是不是换了人。`name` 是账号在 Athena 里最初的名字。`groups` 可以写用户所在团队的编号。
-- **操作**：拿到的参数已经按 `inputSchema` 检查过，返回 `{ data }`，内容要能写成 JSON。只返回模型用得上的，不要把服务的回答原样全给。
+- **操作**：拿到的参数已经按 `inputSchema` 检查过，返回 `{ data }`，内容要能写成 JSON。只返回模型用得上的，不要把服务的回答原样全给。太长的结果会被截断，在后台截得更早。所以要分页返回，`cursor` 和条数放在记录前面。
 - **`revoke`**：可以不写。断开账号时，用它在服务那边取消 Key 或令牌。所有账号一共最多等 10 秒，不管结果如何，Athena 都会删掉这个账号。服务那边没有取消成功时，要抛出错误。这时，或者没有写 `revoke` 时，Athena 会告诉用户自己去服务那边取消。在这里调用 `token()`，拿到的可能是刚刷新的令牌；登录已经失效时，它会报错。
 - **`signal`**：用户点停止或者时间到了，它就会中止，操作的时间是 60 秒。每个请求都要带上它。
-- **出错**：服务不再接受这个 Key 或令牌时，抛出 `SourceSignInNeeded`，Athena 会请用户重新登录。其他情况抛出 `Error`，写清楚出了什么问题、能怎么办。在对话里，模型看得到大约前 200 个字符；在后台核实时，它只看得到一句固定的话。`write` 的操作失败后不要自己重试，因为上一次可能已经成功了。
+- **出错**：服务不再接受这个 Key 或令牌时，抛出 `SourceSignInNeeded`，Athena 会请用户重新登录。其他情况抛出 `Error`，写清楚出了什么问题、能怎么办。在对话里，模型看得到大约前 200 个字符；在后台核实时，它只看得到 Athena 自己写的一句固定的话。`write` 的操作失败后不要自己重试。没有收到回答时，操作可能已经成功了，要在错误里写明，否则模型会再试一次。
 
 ### Key 会交到你手里
 
