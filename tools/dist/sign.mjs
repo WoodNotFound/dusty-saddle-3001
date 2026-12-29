@@ -1651,6 +1651,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 var BRANCHES = ["staging", "main"];
 var isBranch = (value) => BRANCHES.includes(value);
+var otherBranch = (branch) => branch === "main" ? "staging" : "main";
 var folderOf = (branch) => branch === "main" ? "" : `${branch}/`;
 async function readRepository(root, branch) {
   const { name, branches } = JSON.parse(
@@ -1861,7 +1862,7 @@ function parseBlocked2(value) {
 }
 var blockedOn = (entries, branch) => entries.filter(({ branches }) => !branches || branches.includes(branch));
 function neverPublished(blocked, branch, isPublished) {
-  const other = branch === "main" ? "staging" : "main";
+  const other = otherBranch(branch);
   return blocked.flatMap(
     ({ id, versions, branches, unpublished }) => versions.filter((version) => !unpublished && !isPublished(id, version)).map(
       (version) => `${id} ${version} was never published on ${branch}` + (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`)
@@ -1930,21 +1931,21 @@ function openList(envelope, keys) {
   const { key, index } = openIndex(envelope, keys);
   return { key, index: parseStoreIndex(index) };
 }
-function mayReplace(online, next, { current, retired }) {
-  const { key, index } = openList(next, current);
+var isOurList = (envelope, { current, retired }) => [current, ...retired.map((old) => ({ primary: old, backup: old }))].some((keys) => {
+  try {
+    return Boolean(openList(envelope, keys));
+  } catch {
+    return false;
+  }
+});
+function mayReplace(online, next, keys) {
+  const { key, index } = openList(next, keys.current);
   if (online === void 0 || online === next) return;
   let before;
   try {
-    before = openList(online, current);
+    before = openList(online, keys.current);
   } catch (error) {
-    const isOurs = retired.some((old) => {
-      try {
-        return openList(online, { primary: old, backup: old });
-      } catch {
-        return false;
-      }
-    });
-    if (isOurs || key === "backup") return;
+    if (isOurList(online, keys) || key === "backup") return;
     throw error;
   }
   if (before.key !== key) {

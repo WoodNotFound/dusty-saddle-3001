@@ -300,7 +300,7 @@ node tools/tidy-svg.mjs <下载的>.svg <插件文件夹>/icon.svg
 
 `sdk/fixtures/requests/` 里有 Athena 发出的请求和插件回答的样本。怎么和它们比较，回答有意改变后怎么重新保存，见 `test-support/requests.ts`。
 
-提 PR 之前，用自己的 Key 在 Athena 里试：
+分享给别人之前，用自己的 Key 在 Athena 里试：
 
 - 乱写的 Key 会被拒绝，提示看得懂；
 - 每个模型只出现在它做得到的地方；

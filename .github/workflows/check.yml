@@ -3,6 +3,8 @@ name: Check
 # Runs for pull requests of forks too, so it has no secret and may write nothing.
 on:
   pull_request:
+    # `edited` is also another base, which has releases of its own to compare with.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [staging, main]
 
@@ -31,20 +33,7 @@ jobs:
       - run: pnpm type-check
       - run: pnpm test
       - name: Get what the other branch has blocked
-        # As data: nothing of that branch is checked out or run. Without such a
-        # branch nothing is blocked there; whatever else goes wrong ends the run.
-        run: |
-          if [ "${GITHUB_BASE_REF:-$GITHUB_REF_NAME}" = main ]; then other=staging; else other=main; fi
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$other" \
-            --jq ".[] | select(.ref == \"refs/heads/$other\") | .object.sha")
-          if [ -z "$commit" ]; then
-            echo "There is no branch $other."
-            echo '[]' > "$RUNNER_TEMP/other-blocked.json"
-          else
-            gh api -H "Accept: application/vnd.github.raw+json" \
-              "repos/$GITHUB_REPOSITORY/contents/blocked.json?ref=$commit" \
-              > "$RUNNER_TEMP/other-blocked.json"
-          fi
+        run: bash .github/scripts/other-blocked.sh "$RUNNER_TEMP/other-blocked.json"
         env:
           GH_TOKEN: ${{ github.token }}
       # Against the branch the pull request is for: tools/names.mts, `branchOf`.

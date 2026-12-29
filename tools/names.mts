@@ -20,6 +20,8 @@ export interface Repository {
 export const isBranch = (value: unknown): value is Branch =>
   (BRANCHES as readonly unknown[]).includes(value);
 
+export const otherBranch = (branch: Branch): Branch => (branch === "main" ? "staging" : "main");
+
 /** The part of the one site that is this branch's: the root is for main. */
 export const folderOf = (branch: Branch) => (branch === "main" ? "" : `${branch}/`);
 

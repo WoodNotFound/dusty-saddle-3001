@@ -94,20 +94,7 @@ jobs:
             exit 1
           fi
       - name: Get what the other branch has blocked
-        # As data: nothing of that branch is checked out or run. Without such a
-        # branch nothing is blocked there; whatever else goes wrong ends the run.
-        run: |
-          if [ "$GITHUB_REF_NAME" = main ]; then other=staging; else other=main; fi
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$other" \
-            --jq ".[] | select(.ref == \"refs/heads/$other\") | .object.sha")
-          if [ -z "$commit" ]; then
-            echo "There is no branch $other."
-            echo '[]' > "$RUNNER_TEMP/other-blocked.json"
-          else
-            gh api -H "Accept: application/vnd.github.raw+json" \
-              "repos/$GITHUB_REPOSITORY/contents/blocked.json?ref=$commit" \
-              > "$RUNNER_TEMP/other-blocked.json"
-          fi
+        run: bash .github/scripts/other-blocked.sh "$RUNNER_TEMP/other-blocked.json"
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Sign
@@ -155,7 +142,15 @@ jobs:
             echo "::error::$GITHUB_REF_NAME has moved on. The run of its newest commit publishes this one too."
             exit 1
           fi
-      - run: mkdir -p work/signed && node tools/dist/publish.mjs upload work
+      # Again: this job can be started days after the signing.
+      - name: Get what the other branch has blocked
+        run: bash .github/scripts/other-blocked.sh "$RUNNER_TEMP/other-blocked.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Upload
+        run: |
+          mkdir -p work/signed
+          node tools/dist/publish.mjs upload work --other-blocked "$RUNNER_TEMP/other-blocked.json"
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -186,7 +181,15 @@ jobs:
             echo "::error::$GITHUB_REF_NAME has moved on. The run of its newest commit publishes this one too."
             exit 1
           fi
-      - run: node tools/dist/publish.mjs ready work
+      # Again: this job can be started days after the signing.
+      - name: Get what the other branch has blocked
+        run: bash .github/scripts/other-blocked.sh "$RUNNER_TEMP/other-blocked.json"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Stop unless the list may go online
+        run: |
+          mkdir -p work/signed
+          node tools/dist/publish.mjs ready work --other-blocked "$RUNNER_TEMP/other-blocked.json"
       - name: Put the list into the branch `site`
         # The other branch may do the same just now. Then the push is refused, and
         # the list goes into what is there by then.
@@ -203,7 +206,8 @@ jobs:
             '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
           for try in 1 2 3 4 5; do
             there=$(git ls-remote "$remote" refs/heads/site)
-            # The first time there is no such branch, and it starts empty.
+            # The first time there is no such branch, and it starts empty. `place`
+            # stops when it was lost and the other branch's list with it.
             if [ -n "$there" ]; then
               git -C "$site" fetch --quiet --depth=1 "$remote" refs/heads/site
               git -C "$site" checkout --quiet --force -B site FETCH_HEAD

@@ -93,8 +93,9 @@ A merge into either branch runs [`publish.yml`](../.github/workflows/publish.yml
 6. **Pages** puts the newest `site` online, with the lists of both branches, and waits
    until people get the new one.
 
-The last four run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, which
-were reviewed and committed. After a change of `tools/sign.mts`,
+The last four run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, and
+`.github/scripts/other-blocked.sh`, which reads what the other branch has blocked. All
+three were reviewed and committed. After a change of `tools/sign.mts`,
 `tools/publish.mts` or what they import, run `pnpm build:dist` and commit both.
 The check of a pull request compares them.
 
@@ -106,16 +107,20 @@ started again cannot free a blocked version.
 
 The run on `staging` could write into the part of `main` on the site, since nobody
 approves it. It cannot make a list there that Athena takes: it does not have the key,
-and Athena takes no older list. The worst is that the list of `main` cannot be loaded
-for a while, and Athena keeps the one it has.
+and an Athena that has a list takes no older one. Two things remain possible until the
+site is put right. The list of `main` cannot be loaded; then Athena keeps the one it has.
+Or an older list that `main` really signed is there again; then an Athena that never had
+one, such as a fresh install, takes it, and with it versions that were blocked since.
 
 ### What must not be deleted
 
 - **The tag of a release.** Its version could no longer be downloaded, and the next run
   would sign the same version again. When old commits are to go, move the tags to new
   ones: the addresses have only the names of the tags.
-- **The branch `site`.** The next run would start with an empty one, and put a site
-  online that has no list of the other branch.
+- **The branch `site`.** A run that starts with an empty one would put a site online
+  that has no list of the other branch, so it stops when that list is online. Restore the
+  branch from its last commit, which the step **Put the list into the branch `site`** of the
+  last run shows, and start the failed jobs again.
 
 ## Trying plugins in Athena first
 
@@ -231,9 +236,17 @@ published the version, say so, or `main` could not publish any more:
 `branches` only decides which lists have the entry. **No branch signs a version that is
 blocked on any branch**, or what was found to be bad on `staging` would come to
 everybody from `main`. Raise the version of the plugin before the merge. The check and
-the run read the newest `blocked.json` of the other branch for that, also after a run has
-waited for its approval. A version that `main` published before stays as it is until
-an entry for `main` blocks it.
+the run read the newest `blocked.json` of the other branch for that. The run does it before
+it signs, before it uploads and before it changes the site, so also after it waited for
+its approval or was started again.
+
+When a run stops there after the package was uploaded, it says so. The release exists then,
+and the next run would list it as one that people have. So do both: raise the version of the
+plugin, and block the uploaded version for this branch too, with an entry that names it
+in `branches` or has no `branches`.
+
+Any other version that `main` published before stays as it is until an entry for `main`
+blocks it.
 
 A version that has no release on the branch is taken for a typing error: `pnpm check` and
 the release stop. The exception is a version somebody signed with a stolen key. It is
@@ -335,16 +348,18 @@ approval.
 
 3. **Branch `staging`**: no force push, no deletion, changes only by pull request, and
    the check **check** green. No approval.
-4. **Environment `publish-staging`**: only the branch `staging` may use it. No approval.
-5. **Environment `publish`**: only the branch `main` may use it, and the repository's
+4. **Branch `site`**: no force push, no deletion. Nothing else: the runs push to it. It
+   appears with the first release, and the rule can be there before.
+5. **Environment `publish-staging`**: only the branch `staging` may use it. No approval.
+6. **Environment `publish`**: only the branch `main` may use it, and the repository's
    administrators have to approve (GitHub takes up to six). They may approve a run they
    started themselves.
-6. **Environment `github-pages`**: only the branches `main` and `staging`.
-7. **Pages**: the source is **GitHub Actions**.
-8. **Actions**: the token of a workflow may only read by default, and a pull
+7. **Environment `github-pages`**: only the branches `main` and `staging`.
+8. **Pages**: the source is **GitHub Actions**.
+9. **Actions**: the token of a workflow may only read by default, and a pull
    request of somebody new waits for approval.
-9. **Keys**: the `primary` of each branch goes into its environment as the secret
-   `PLUGIN_SIGNING_KEY`. A secret of the repository would be open to every workflow. The one
-   of `main` goes in only when `publish` asks for the approval.
-10. **Variable** `PUBLISH_PLUGINS` of the repository: `true`. Without it nothing is
+10. **Keys**: the `primary` of each branch goes into its environment as the secret
+    `PLUGIN_SIGNING_KEY`. A secret of the repository would be open to every workflow. The one
+    of `main` goes in only when `publish` asks for the approval.
+11. **Variable** `PUBLISH_PLUGINS` of the repository: `true`. Without it nothing is
     published, as in a fork. Set it last, then start `publish.yml` by hand on `staging`.

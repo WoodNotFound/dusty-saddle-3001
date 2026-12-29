@@ -1641,6 +1641,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 var BRANCHES = ["staging", "main"];
 var isBranch = (value) => BRANCHES.includes(value);
+var otherBranch = (branch) => branch === "main" ? "staging" : "main";
 var folderOf = (branch) => branch === "main" ? "" : `${branch}/`;
 async function readRepository(root, branch) {
   const { name, branches } = JSON.parse(
@@ -1743,6 +1744,41 @@ function readPackage({ url, bytes }) {
     }
   };
 }
+function parseBlocked2(value) {
+  if (!Array.isArray(value)) throw new Error("blocked.json must be a list");
+  return value.map((item) => {
+    const { id, versions, reason, branches, unpublished } = item ?? {};
+    if (typeof id !== "string") throw new Error("blocked.json: an id is missing");
+    if (!Array.isArray(versions) || !versions.length || !versions.every(isVersion))
+      throw new Error(`blocked.json: ${id} needs a list of versions`);
+    if (!reason?.en?.trim() || !Object.values(reason).every((text) => typeof text === "string"))
+      throw new Error(`blocked.json: ${id} needs a reason in English`);
+    if (branches !== void 0 && !(Array.isArray(branches) && branches.length && branches.every(isBranch)))
+      throw new Error(`blocked.json: "branches" of ${id} must name staging, main or both`);
+    return {
+      id,
+      versions,
+      reason,
+      ...branches && { branches },
+      ...unpublished === true && { unpublished }
+    };
+  });
+}
+var mayNotBeSigned = (entries, id, version) => entries.some(
+  // Two that differ in what follows a + are the same one to Athena.
+  (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0)
+);
+var NOT_SIGNED = "is blocked on staging or main: raise its version";
+async function readOtherBlocked(file) {
+  try {
+    return parseBlocked2(JSON.parse(await readFile2(file, "utf8")));
+  } catch (error) {
+    throw new Error(
+      `the blocked.json of the other branch cannot be used: ${error.message}`,
+      { cause: error }
+    );
+  }
+}
 async function packagesIn(work, folder) {
   const names = (await readdir(path2.join(work, folder))).sort();
   return Promise.all(
@@ -1785,21 +1821,21 @@ function openList(envelope, keys) {
   const { key, index } = openIndex(envelope, keys);
   return { key, index: parseStoreIndex(index) };
 }
-function mayReplace(online, next, { current, retired }) {
-  const { key, index } = openList(next, current);
+var isOurList = (envelope, { current, retired }) => [current, ...retired.map((old) => ({ primary: old, backup: old }))].some((keys) => {
+  try {
+    return Boolean(openList(envelope, keys));
+  } catch {
+    return false;
+  }
+});
+function mayReplace(online, next, keys) {
+  const { key, index } = openList(next, keys.current);
   if (online === void 0 || online === next) return;
   let before;
   try {
-    before = openList(online, current);
+    before = openList(online, keys.current);
   } catch (error) {
-    const isOurs = retired.some((old) => {
-      try {
-        return openList(online, { primary: old, backup: old });
-      } catch {
-        return false;
-      }
-    });
-    if (isOurs || key === "backup") return;
+    if (isOurList(online, keys) || key === "backup") return;
     throw error;
   }
   if (before.key !== key) {
@@ -1813,8 +1849,25 @@ function mayReplace(online, next, { current, retired }) {
 }
 
 // tools/publish.mts
+async function refuseBlocked(work, { branch }, otherBlocked, isReleased) {
+  const problems = [];
+  for (const { file, bytes } of await packagesIn(work, "signed")) {
+    const { id, manifest } = readPackage({ url: file, bytes });
+    const { version } = manifest;
+    if (!mayNotBeSigned(otherBlocked, id, version)) continue;
+    const also = `, and block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
+    problems.push(`${id} ${version} ${NOT_SIGNED}${await isReleased(id, version) ? also : ""}`);
+  }
+  if (problems.length) throw new Error(problems.join("\n"));
+}
 async function uploadPackages(options) {
-  const { work, repository, releases } = options;
+  const { work, repository, releases, otherBlocked } = options;
+  await refuseBlocked(
+    work,
+    repository,
+    otherBlocked,
+    async (id, version) => Boolean(await releases.read(tagOf(repository, id, version)))
+  );
   const uploaded = [];
   for (const { file, bytes } of await packagesIn(work, "signed")) {
     const { id, manifest } = readPackage({ url: file, bytes });
@@ -1836,11 +1889,12 @@ async function uploadPackages(options) {
 }
 var newList = (work) => readFile4(path4.join(work, "site", "v1", "index.json"), "utf8");
 async function readyToDeploy(options) {
-  const { work, repository, keys } = options;
+  const { work, repository, keys, otherBlocked } = options;
+  await refuseBlocked(work, repository, otherBlocked, async () => true);
   mayReplace(await onlineList(repository, options.fetch), await newList(work), keys);
 }
 async function placeSite(options) {
-  const { work, site, repository, keys } = options;
+  const { work, site, repository, keys, other } = options;
   const list = `${folderOf(repository.branch)}v1`;
   const there = path4.join(site, list);
   for (const name of /* @__PURE__ */ new Set([list.split("/")[0], list])) {
@@ -1849,6 +1903,15 @@ async function placeSite(options) {
   }
   const before = await readFile4(path4.join(there, "index.json"), "utf8").catch(orMissing);
   mayReplace(before, await newList(work), keys);
+  const { branch } = other.repository;
+  const others = path4.join(site, folderOf(branch), "v1", "index.json");
+  if (!await lstat(others).catch(orMissing)) {
+    const online = await onlineList(other.repository, options.fetch);
+    if (online !== void 0 && (!other.keys || isOurList(online, other.keys)))
+      throw new Error(
+        `the branch site has no list of ${branch}, which is online and would be gone: restore the branch site as docs/publishing.md says`
+      );
+  }
   await rm(there, { recursive: true, force: true });
   await cp(path4.join(work, "site", "v1"), there, { recursive: true });
   const plain = path4.join(site, ".nojekyll");
@@ -1880,12 +1943,17 @@ async function main(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { root: { type: "string", default: "." }, branch: { type: "string" } }
+    options: {
+      root: { type: "string", default: "." },
+      branch: { type: "string" },
+      "other-blocked": { type: "string" }
+    }
   });
   const [command = "", work, site] = positionals;
-  if (!work || !["upload", "ready", "place", "confirm"].includes(command) || command === "place" !== Boolean(site)) {
+  const file = values["other-blocked"];
+  if (!work || !["upload", "ready", "place", "confirm"].includes(command) || command === "place" !== Boolean(site) || ["upload", "ready"].includes(command) !== Boolean(file)) {
     console.error(
-      "Usage: publish <upload|ready|place|confirm> <work folder> [<site checkout, for place>] [--branch staging|main]"
+      "Usage: publish <upload|ready> <work folder> --other-blocked <file> | place <work folder> <site checkout> | confirm <work folder> [--branch staging|main]"
     );
     process.exit(2);
   }
@@ -1894,15 +1962,29 @@ async function main(argv) {
     const uploaded = await uploadPackages({
       work,
       repository,
-      releases: githubReleases(repository)
+      releases: githubReleases(repository),
+      otherBlocked: await readOtherBlocked(file)
     });
     console.log(uploaded.join("\n") || "Every package is there already.");
     return;
   }
   const keys = await readKeys(values.root, repository.branch);
-  if (command === "ready") await readyToDeploy({ work, repository, keys });
-  else if (command === "place") await placeSite({ work, site, repository, keys });
-  else await confirmRelease({ work, repository, keys });
+  if (command === "ready") {
+    const otherBlocked = await readOtherBlocked(file);
+    await readyToDeploy({ work, repository, keys, otherBlocked });
+  } else if (command === "place") {
+    const other = otherBranch(repository.branch);
+    await placeSite({
+      work,
+      site,
+      repository,
+      keys,
+      other: {
+        repository: await readRepository(values.root, other),
+        keys: await readKeys(values.root, other).catch(() => void 0)
+      }
+    });
+  } else await confirmRelease({ work, repository, keys });
 }
 
 // <stdin>

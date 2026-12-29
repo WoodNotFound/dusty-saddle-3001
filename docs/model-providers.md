@@ -479,7 +479,7 @@ of a socket: give its `webSocket` to `createTestApi` or to the harness.
 `test-support/requests.ts` says how to compare with them, and how to save an answer
 again that changed on purpose.
 
-Before you open a pull request, try these in Athena with your own key:
+Before you share it, try these in Athena with your own key:
 
 - a made-up key is refused, with words a person understands;
 - each model is offered only where it works;

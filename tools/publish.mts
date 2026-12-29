@@ -8,7 +8,9 @@
  *                                 … which then becomes the site …
  *   publish confirm <work>        waits until people get the new list
  *
- * Each can be run again. Until the site changes, people have the list from
+ * Each can be run again, also days after the signing. So `upload` and `ready`
+ * need `--other-blocked <file>` as sign.mts does: what the other branch blocked
+ * since does not go out. Until the site changes, people have the list from
  * before.
  */
 import { cp, lstat, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,17 +18,60 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { githubReleases, type Releases } from "./github.mts";
-import { packagesIn, readPackage, sha256 } from "./index.mts";
-import { folderOf, publishingBranch, readRepository, tagOf, type Repository } from "./names.mts";
-import { mayReplace, onlineList, readKeys, type OurKeys } from "./online.mts";
+import {
+  mayNotBeSigned,
+  NOT_SIGNED,
+  packagesIn,
+  readOtherBlocked,
+  readPackage,
+  sha256,
+  type BlockedEntry,
+} from "./index.mts";
+import {
+  folderOf,
+  otherBranch,
+  publishingBranch,
+  readRepository,
+  tagOf,
+  type Repository,
+} from "./names.mts";
+import { isOurList, mayReplace, onlineList, readKeys, type OurKeys } from "./online.mts";
+
+/**
+ * Stops when the other branch blocked one of `signed/` after it was signed. Once
+ * it is released, the next run takes it for one that people have, and lists it.
+ * Only an entry for this branch keeps it out then.
+ */
+async function refuseBlocked(
+  work: string,
+  { branch }: Repository,
+  otherBlocked: readonly BlockedEntry[],
+  isReleased: (id: string, version: string) => Promise<boolean>,
+): Promise<void> {
+  const problems: string[] = [];
+  for (const { file, bytes } of await packagesIn(work, "signed")) {
+    const { id, manifest } = readPackage({ url: file, bytes });
+    const { version } = manifest;
+    if (!mayNotBeSigned(otherBlocked, id, version)) continue;
+    const also = `, and block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
+    problems.push(`${id} ${version} ${NOT_SIGNED}${(await isReleased(id, version)) ? also : ""}`);
+  }
+  if (problems.length) throw new Error(problems.join("\n"));
+}
 
 /** Uploads `signed/`. What is there from a run that broke off is used again. */
 export async function uploadPackages(options: {
   work: string;
   repository: Repository;
   releases: Releases;
+  /** What the other branch has in its blocked.json now. */
+  otherBlocked: readonly BlockedEntry[];
 }): Promise<string[]> {
-  const { work, repository, releases } = options;
+  const { work, repository, releases, otherBlocked } = options;
+  // Before the first one: they go out together or not at all.
+  await refuseBlocked(work, repository, otherBlocked, async (id, version) =>
+    Boolean(await releases.read(tagOf(repository, id, version))),
+  );
   const uploaded: string[] = [];
   for (const { file, bytes } of await packagesIn(work, "signed")) {
     const { id, manifest } = readPackage({ url: file, bytes });
@@ -57,23 +102,31 @@ export async function readyToDeploy(options: {
   work: string;
   repository: Repository;
   keys: OurKeys;
+  /** What the other branch has in its blocked.json now. */
+  otherBlocked: readonly BlockedEntry[];
   fetch?: typeof fetch;
 }): Promise<void> {
-  const { work, repository, keys } = options;
+  const { work, repository, keys, otherBlocked } = options;
+  // `signed/` was uploaded in the step before.
+  await refuseBlocked(work, repository, otherBlocked, async () => true);
   mayReplace(await onlineList(repository, options.fetch), await newList(work), keys);
 }
 
 /**
  * Puts the new list in the place of the old one in `site`, a checkout of the
- * branch that has the whole site. The other branch's part stays as it is.
+ * branch that has the whole site. The other branch's part stays as it is, and
+ * has to be there when people get a list from it.
  */
 export async function placeSite(options: {
   work: string;
   site: string;
   repository: Repository;
   keys: OurKeys;
+  /** The other branch. Its keys are not there before its first release. */
+  other: { repository: Repository; keys?: OurKeys };
+  fetch?: typeof fetch;
 }): Promise<void> {
-  const { work, site, repository, keys } = options;
+  const { work, site, repository, keys, other } = options;
   const list = `${folderOf(repository.branch)}v1`;
   const there = path.join(site, list);
   // A link would lead to the other branch's part, or out of the site.
@@ -84,6 +137,16 @@ export async function placeSite(options: {
   const before = await readFile(path.join(there, "index.json"), "utf8").catch(orMissing);
   // Not only `readyToDeploy`: the site may have a list that is not online yet.
   mayReplace(before, await newList(work), keys);
+  const { branch } = other.repository;
+  const others = path.join(site, folderOf(branch), "v1", "index.json");
+  if (!(await lstat(others).catch(orMissing))) {
+    const online = await onlineList(other.repository, options.fetch);
+    if (online !== undefined && (!other.keys || isOurList(online, other.keys)))
+      throw new Error(
+        `the branch site has no list of ${branch}, which is online and would be gone: ` +
+          "restore the branch site as docs/publishing.md says",
+      );
+  }
   await rm(there, { recursive: true, force: true });
   await cp(path.join(work, "site", "v1"), there, { recursive: true });
   // The files are served as they are.
@@ -131,16 +194,22 @@ export async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { root: { type: "string", default: "." }, branch: { type: "string" } },
+    options: {
+      root: { type: "string", default: "." },
+      branch: { type: "string" },
+      "other-blocked": { type: "string" },
+    },
   });
   const [command = "", work, site] = positionals;
+  const file = values["other-blocked"];
   if (
     !work ||
     !["upload", "ready", "place", "confirm"].includes(command) ||
-    (command === "place") !== Boolean(site)
+    (command === "place") !== Boolean(site) ||
+    ["upload", "ready"].includes(command) !== Boolean(file)
   ) {
     console.error(
-      "Usage: publish <upload|ready|place|confirm> <work folder> [<site checkout, for place>] [--branch staging|main]",
+      "Usage: publish <upload|ready> <work folder> --other-blocked <file> | place <work folder> <site checkout> | confirm <work folder> [--branch staging|main]",
     );
     process.exit(2);
   }
@@ -150,12 +219,26 @@ export async function main(argv: string[]): Promise<void> {
       work,
       repository,
       releases: githubReleases(repository),
+      otherBlocked: await readOtherBlocked(file!),
     });
     console.log(uploaded.join("\n") || "Every package is there already.");
     return;
   }
   const keys = await readKeys(values.root, repository.branch);
-  if (command === "ready") await readyToDeploy({ work, repository, keys });
-  else if (command === "place") await placeSite({ work, site: site!, repository, keys });
-  else await confirmRelease({ work, repository, keys });
+  if (command === "ready") {
+    const otherBlocked = await readOtherBlocked(file!);
+    await readyToDeploy({ work, repository, keys, otherBlocked });
+  } else if (command === "place") {
+    const other = otherBranch(repository.branch);
+    await placeSite({
+      work,
+      site: site!,
+      repository,
+      keys,
+      other: {
+        repository: await readRepository(values.root, other),
+        keys: await readKeys(values.root, other).catch(() => undefined),
+      },
+    });
+  } else await confirmRelease({ work, repository, keys });
 }

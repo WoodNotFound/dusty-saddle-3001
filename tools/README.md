@@ -9,7 +9,8 @@ athena-plugin package --all               # every plugin
 athena-plugin check                       # packs all and compares them with the releases
 athena-plugin release build <work>        # collects what is published, packs what is new
 athena-plugin sign <work> --other-blocked <file>   # with the private key in PLUGIN_SIGNING_KEY
-athena-plugin publish <upload|ready|confirm> <work>
+athena-plugin publish <upload|ready> <work> --other-blocked <file>
+athena-plugin publish confirm <work>
 athena-plugin publish place <work> <site> # puts the list into a checkout of the branch `site`
 ```
 
@@ -28,8 +29,8 @@ own. All commands but `package` are for one of them:
 
 `--other-blocked <file>` is the `blocked.json` that the other branch has now, or `[]` when
 there is no such branch. A version that is blocked in it or in the own one is not signed;
-its entries do not go into the list. `sign` needs it, and `check` looks only at the own
-file without it.
+its entries do not go into the list. `sign`, `publish upload` and `publish ready` need it, and
+`check` looks only at the own file without it.
 
 Packing the same source with the same version of the tools gives the same bytes. The
 tools have an SDK of their own to read manifests with. A plugin is packed with the

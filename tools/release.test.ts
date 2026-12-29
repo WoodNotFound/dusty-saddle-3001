@@ -7,7 +7,7 @@ import { checkPackage, sealIndex, signPackage } from "@phi-ai/athena-plugin-sdk/
 import { manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { checkLists, checkPlugins, readPublished } from "./check.mts";
 import type { Releases } from "./github.mts";
-import { parseBlocked, readOtherBlocked, sha256 } from "./index.mts";
+import { parseBlocked, readOtherBlocked, sha256, type BlockedEntry } from "./index.mts";
 import {
   BRANCHES,
   branchOf,
@@ -91,7 +91,10 @@ async function setup(
   const cache = path.join(root, "cache");
   const build = () => buildRelease({ work, root, repository, releases, cache });
   const online = () => list;
-  const site = async () => new Response(list ?? "", { status: list === undefined ? 404 : 200 });
+  const site: typeof fetch = async (url) => {
+    assert.equal(String(url), listUrl(repository));
+    return new Response(list ?? "", { status: list === undefined ? 404 : 200 });
+  };
   const sign = (options: Partial<Parameters<typeof signRelease>[0]> = {}) =>
     signRelease({
       work,
@@ -105,8 +108,12 @@ async function setup(
       now: new Date((now += 60_000)),
       ...options,
     });
+  const publish = (otherBlocked: BlockedEntry[] = []) =>
+    uploadPackages({ work, repository, releases, otherBlocked });
+  const ready = (otherBlocked: BlockedEntry[] = []) =>
+    readyToDeploy({ work, repository, keys, otherBlocked, fetch: site });
   const deploy = async () => {
-    await readyToDeploy({ work, repository, keys, fetch: site });
+    await ready();
     list = await readFile(path.join(work, "site/v1/index.json"), "utf8");
   };
   return {
@@ -122,7 +129,10 @@ async function setup(
     deploy,
     writeKeys,
     published: () => readPublished(root, repository, releases, cache),
-    publish: () => uploadPackages({ work, repository, releases }),
+    repository,
+    site,
+    publish,
+    ready,
     breakAfter: (count: number) => (uploads = count),
     keys,
     online,
@@ -131,7 +141,7 @@ async function setup(
     async release(options: Parameters<typeof sign>[0] = {}) {
       const added = await build();
       const index = await sign(options);
-      await uploadPackages({ work, repository, releases });
+      await publish();
       await deploy();
       return { added, index };
     },
@@ -619,12 +629,33 @@ test("sign and publish stop on any other branch, before they read anything", asy
   }
   const sign = ["work", "--root", root, "--other-blocked", path.join(root, "none.json")];
   await assert.rejects(signMain(sign), /only staging and main are published, not feat\/x/);
-  for (const args of [["upload"], ["ready"], ["confirm"], ["place", "site"]])
+  const other = ["--other-blocked", path.join(root, "none.json")];
+  for (const args of [
+    ["upload", "work", ...other],
+    ["ready", "work", ...other],
+    ["confirm", "work"],
+    ["place", "work", "site"],
+  ])
     await assert.rejects(
-      publishMain([args[0]!, "work", ...args.slice(1), "--root", root]),
+      publishMain([...args, "--root", root]),
       /only staging and main are published, not feat\/x/,
     );
 });
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+/** Puts the list of one branch into `site`, beside the other branch. */
+const placeIn = (site: string, { work, repository, keys }: Setup, other?: Setup) =>
+  placeSite({
+    work,
+    site,
+    repository,
+    keys,
+    other: {
+      repository: repository.branch === "main" ? STAGING : MAIN,
+      keys: other?.keys,
+    },
+    fetch: other?.site ?? (async () => new Response("", { status: 404 })),
+  });
 
 /** Both branches of one repository, with the same sources. */
 async function both(t: TestContext) {
@@ -634,7 +665,7 @@ async function both(t: TestContext) {
 }
 const reason = { en: "It lost keys." };
 const problemsOf = async (
-  { root, published }: Awaited<ReturnType<typeof setup>>,
+  { root, published }: Setup,
   repository: Repository,
   otherBlocked = parseBlocked([]),
 ) => {
@@ -750,6 +781,46 @@ test("a version that was blocked on any branch is signed on none", async (t) => 
   assert.deepEqual(index.blocked, []);
 });
 
+test("what is blocked after it was signed does not go out", async (t) => {
+  const { staging, main } = await both(t);
+  await main.add("one");
+  await main.add("two");
+  await main.release();
+  await main.add("one", "1.0.1");
+  await main.add("two", "1.0.1");
+  await main.build();
+  await main.sign();
+  // The jobs after it can be started again days later, without signing again.
+  const otherBlocked = parseBlocked([{ id: "ai.phi.two", versions: ["1.0.1"], reason }]);
+  const before = [...main.stored.keys()];
+  await assert.rejects(main.publish(otherBlocked), {
+    message: "ai.phi.two 1.0.1 is blocked on staging or main: raise its version",
+  });
+  assert.deepEqual([...main.stored.keys()], before);
+
+  await main.publish();
+  // From here on the next run would take it for one that people have.
+  const released =
+    "ai.phi.two 1.0.1 is blocked on staging or main: raise its version, and block 1.0.1 " +
+    "for main in blocked.json too, since main has released it";
+  await assert.rejects(main.ready(otherBlocked), { message: released });
+  await assert.rejects(main.publish(otherBlocked), { message: released });
+  await main.ready();
+
+  // Doing what it says is enough.
+  await main.add("two", "1.0.2");
+  await main.block([{ id: "ai.phi.two", versions: ["1.0.1"], reason }]);
+  const { index } = await main.release({ otherBlocked });
+  assert.deepEqual(
+    index.plugins.map(({ versions }) => versions.map(({ version }) => version)),
+    [
+      ["1.0.1", "1.0.0"],
+      ["1.0.2", "1.0.0"],
+    ],
+  );
+  assert.equal(staging.online(), undefined);
+});
+
 test("blocking what main already published stops no release of main", async (t) => {
   const { staging, main } = await both(t);
   await main.add("one");
@@ -811,18 +882,17 @@ test("each branch changes only its own part of the site", async (t) => {
       ),
     );
   };
-  const place = ({ work, keys }: typeof main, repository: Repository) =>
-    placeSite({ work, site, repository, keys });
+  const place = (one: Setup) => placeIn(site, one, one.repository === MAIN ? staging : main);
   await mkdir(site);
   await main.add("one");
   await main.release();
-  await place(main, MAIN);
+  await place(main);
   const first = await files("v1");
   assert.equal(first["v1/index.json"], main.online());
   assert.deepEqual(await files(), { ...first, ".nojekyll": "" });
 
   await staging.release();
-  await place(staging, STAGING);
+  await place(staging);
   assert.deepEqual(await files("v1"), first);
   const other = await files("staging");
   assert.equal(other["staging/v1/index.json"], staging.online());
@@ -832,13 +902,43 @@ test("each branch changes only its own part of the site", async (t) => {
   const old = path.join(main.root, "old");
   await cp(main.work, old, { recursive: true });
   await main.release();
-  await place(main, MAIN);
+  await place(main);
   // Nothing of the old list stays, and the same once more changes nothing.
   assert.deepEqual(Object.keys(await files("v1")), ["v1/index.json"]);
-  await place(main, MAIN);
+  await place(main);
   assert.deepEqual(await files("staging"), other);
-  await assert.rejects(place({ ...main, work: old }, MAIN), /list \d+ is not newer than list \d+/);
+  await assert.rejects(place({ ...main, work: old }), /list \d+ is not newer than list \d+/);
   assert.equal((await files("v1"))["v1/index.json"], main.online());
+});
+
+test("a site that lost the list of the other branch is not put online", async (t) => {
+  const { staging, main } = await both(t);
+  const site = path.join(staging.root, "site-branch");
+  await mkdir(site);
+  await main.add("one");
+  await staging.release();
+  await main.release();
+  const lost =
+    /^Error: the branch site has no list of main, which is online .* restore the branch site/;
+  await assert.rejects(placeIn(site, staging, main), lost);
+  assert.deepEqual(await readdir(site), []);
+  // Also one of before its keys were replaced, or when its keys are not known here.
+  const current = testKeys().publicKeys;
+  const retired = [main.publicKeys.primary];
+  await assert.rejects(placeIn(site, staging, { ...main, keys: { current, retired } }), lost);
+  const unknown = { ...main, keys: undefined } as unknown as Setup;
+  await assert.rejects(placeIn(site, staging, unknown), lost);
+  // Not to know is not to have none.
+  const away: typeof fetch = async () => new Response("", { status: 503 });
+  await assert.rejects(placeIn(site, staging, { ...main, site: away }), /answered 503/);
+
+  // What is no list of ours is no loss, and before the first list there is none.
+  const other: typeof fetch = async () => new Response("<html>");
+  await placeIn(site, staging, { ...main, site: other });
+  await rm(path.join(site, "staging"), { recursive: true });
+  main.setOnline(undefined);
+  await placeIn(site, staging, main);
+  assert.deepEqual((await readdir(site)).sort(), [".nojekyll", "staging"]);
 });
 
 test("the backup key replaces the list of a thief on the site too", async (t) => {
@@ -854,7 +954,7 @@ test("the backup key replaces the list of a thief on the site too", async (t) =>
   const list = path.join(site, "v1/index.json");
   await mkdir(path.dirname(list), { recursive: true });
   await writeFile(list, far);
-  const place = () => placeSite({ work: s.work, site, repository: MAIN, keys: s.keys });
+  const place = () => placeIn(site, s);
   await assert.rejects(place(), /is not newer/);
   await s.build();
   await s.sign({ key: "backup", online: far });
@@ -869,7 +969,7 @@ test("a link in the site leads nowhere", async (t) => {
   const site = path.join(s.root, "site-branch");
   await mkdir(path.join(site, "v1"), { recursive: true });
   await writeFile(path.join(site, "v1/index.json"), "of main");
-  const place = () => placeSite({ work: s.work, site, repository: STAGING, keys: s.keys });
+  const place = () => placeIn(site, s);
   await symlink(".", path.join(site, "staging"));
   await assert.rejects(place(), /staging in the site is a link/);
   await rm(path.join(site, "staging"));

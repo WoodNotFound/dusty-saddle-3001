@@ -399,14 +399,15 @@ describe("the three packages", { concurrency: true }, () => {
     const signed = await athena([...sign, ...branch], { PLUGIN_SIGNING_KEY: pem });
     assert.match(signed.said, /^List \d+ with 1 plugins\.$/);
     assert.equal(signed.asked, site);
-    assert.deepEqual(await athena(["publish", "ready", "work", ...branch]), {
+    assert.deepEqual(await athena(["publish", "ready", ...sign.slice(1), ...branch]), {
       said: "",
       asked: site,
     });
     const place = await athena(["publish", "place", "work", "site"], {
       GITHUB_REF_NAME: "staging",
     });
-    assert.deepEqual(place, { said: "", asked: "" });
+    // Whether main has a list that the new site would lose.
+    assert.deepEqual(place, { said: "", asked: site });
     assert.deepEqual((await readdir(path.join(elsewhere, "site"))).sort(), [
       ".nojekyll",
       "staging",

@@ -20,7 +20,7 @@ import {
   type StoreVersion,
 } from "@phi-ai/athena-plugin-sdk/store-index";
 import { compareVersions, compatibleApi, isVersion } from "@phi-ai/athena-plugin-sdk/version";
-import { isBranch, type Branch } from "./names.mts";
+import { isBranch, otherBranch, type Branch } from "./names.mts";
 import { readManifest } from "./plugins.mts";
 
 /** Every minor version of the interface there has been, one of each. */
@@ -235,7 +235,7 @@ export function neverPublished(
   branch: Branch,
   isPublished: (id: string, version: string) => boolean,
 ): string[] {
-  const other = branch === "main" ? "staging" : "main";
+  const other = otherBranch(branch);
   return blocked.flatMap(({ id, versions, branches, unpublished }) =>
     versions
       .filter((version) => !unpublished && !isPublished(id, version))

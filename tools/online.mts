@@ -70,28 +70,27 @@ export function openList(envelope: string, keys: PublicKeys): { key: KeyName; in
   return { key, index: parseStoreIndex(index) };
 }
 
+/** Whether we signed it, also when that was before both keys were replaced. */
+export const isOurList = (envelope: string, { current, retired }: OurKeys): boolean =>
+  [current, ...retired.map((old) => ({ primary: old, backup: old }))].some((keys) => {
+    try {
+      return Boolean(openList(envelope, keys));
+    } catch {
+      return false;
+    }
+  });
+
 /** Throws when an Athena that has the list `online` would refuse `next`. */
-export function mayReplace(
-  online: string | undefined,
-  next: string,
-  { current, retired }: OurKeys,
-): void {
-  const { key, index } = openList(next, current);
+export function mayReplace(online: string | undefined, next: string, keys: OurKeys): void {
+  const { key, index } = openList(next, keys.current);
   if (online === undefined || online === next) return;
   let before: ReturnType<typeof openList>;
   try {
-    before = openList(online, current);
+    before = openList(online, keys.current);
   } catch (error) {
-    const isOurs = retired.some((old) => {
-      try {
-        return openList(online, { primary: old, backup: old });
-      } catch {
-        return false;
-      }
-    });
     // Whoever has the lost key may have published anything. Athena counts anew
     // from the first list of the backup key.
-    if (isOurs || key === "backup") return;
+    if (isOurList(online, keys) || key === "backup") return;
     throw error;
   }
   if (before.key !== key) {
