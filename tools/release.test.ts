@@ -111,7 +111,7 @@ async function setup(
   const publish = (otherBlocked: BlockedEntry[] = []) =>
     uploadPackages({ work, repository, releases, otherBlocked });
   const ready = (otherBlocked: BlockedEntry[] = []) =>
-    readyToDeploy({ work, repository, keys, otherBlocked, fetch: site });
+    readyToDeploy({ work, root, repository, keys, otherBlocked, fetch: site });
   const deploy = async () => {
     await ready();
     list = await readFile(path.join(work, "site/v1/index.json"), "utf8");
@@ -871,6 +871,43 @@ test("what was uploaded but never listed is not listed once the other branch blo
     ["1.0.2", "1.0.0"],
   );
   assert.deepEqual(index.blocked, [entry]);
+});
+
+test("an entry for the other branch counts in the own file too, for what nobody was offered", async (t) => {
+  const { main } = await both(t);
+  await main.add("one");
+  await main.release();
+  await main.add("one", "1.0.1");
+  await main.build();
+  await main.sign();
+  await main.publish();
+  // Staging has taken the entry out of its own file since.
+  const entry = { id: "ai.phi.one", versions: ["1.0.1"], reason };
+  const ofStaging = { ...entry, branches: ["staging"] };
+  await main.block([ofStaging]);
+  const message = uploaded("ai.phi.one", "1.0.1");
+  await assert.rejects(main.ready(), { message });
+  assert.deepEqual(await main.build(), []);
+  await assert.rejects(main.sign(), { message });
+  assert.deepEqual(await problemsOf(main, MAIN), [`blocked.json: ${message}`]);
+
+  // The way out: a higher version, and an entry for this branch, which is listed.
+  await main.add("one", "1.0.2");
+  const ofMain = { ...entry, branches: ["main"] };
+  await main.block([ofStaging, ofMain]);
+  assert.deepEqual(await problemsOf(main, MAIN), []);
+  const { index } = await main.release();
+  assert.deepEqual(index.blocked, [entry]);
+  assert.deepEqual(
+    index.plugins[0]!.versions.map(({ version }) => version),
+    ["1.0.2", "1.0.0"],
+  );
+
+  // What people are offered already is not concerned.
+  await main.block([{ ...ofStaging, versions: ["1.0.2"] }, ofMain]);
+  assert.deepEqual(await problemsOf(main, MAIN), []);
+  const again = await main.release();
+  assert.deepEqual(again.index.plugins, index.plugins);
 });
 
 test("what the list offers already stays when the other branch blocks it for itself", async (t) => {

@@ -121,6 +121,18 @@ test("every command that takes the blocked.json of the other branch goes by it",
   await stopped("check");
   await done("check", ...none);
 
+  // The own file has entries for the other branch too, which count as well.
+  const [entry] = JSON.parse(BLOCKED);
+  await writeFile(
+    path.join(root, "blocked.json"),
+    JSON.stringify([{ ...entry, branches: ["staging"] }]),
+  );
+  for (const args of [["check"], ["publish", "ready", work]]) {
+    const { status, stderr } = await run(...args, ...none);
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, words);
+  }
+
   // It cannot be forgotten.
   for (const args of [
     ["sign", work],

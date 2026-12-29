@@ -29,9 +29,9 @@ own. All commands but `package` are for one of them:
 
 `--other-blocked <file>` is the `blocked.json` that the other branch has now, or `[]` when
 there is no such branch. A version that is blocked in it or in the own one is not signed,
-and one that is blocked in it is not listed for the first time either; its entries do not go
-into the list. `sign`, `publish upload` and `publish ready` need it, and `check` looks only at
-the own file without it.
+and not listed for the first time either; its entries do not go into the list. `sign`,
+`publish upload` and `publish ready` need it, and `check` looks only at the own file without
+it.
 
 Packing the same source with the same version of the tools gives the same bytes. The
 tools have an SDK of their own to read manifests with. A plugin is packed with the

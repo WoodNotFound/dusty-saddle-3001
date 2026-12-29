@@ -284,21 +284,22 @@ export const releasedButBlocked = (
   `in blocked.json too, since ${branch} has released it`;
 
 /**
- * The versions a list would be the first to offer although the other branch
- * blocked them, each with what to do. A run that ends between the upload and the
- * site leaves a release that nobody was offered. What people have already is not
- * the other branch's to take away.
+ * The versions a list would be the first to offer although they are blocked for
+ * the other branch, each with what to do. A run that ends between the upload and
+ * the site leaves a release that nobody was offered. What people have already is
+ * not the other branch's to take away.
  */
 export const blockedOffers = (
   /** The versions as the list has them, the newest first. */
   plugins: readonly { id: string; versions: readonly { version: string }[] }[],
   isOffered: (id: string, version: string) => boolean,
   branch: Branch,
-  otherBlocked: readonly BlockedEntry[],
+  /** Of both files, as for `mayNotBeSigned`. */
+  blocked: readonly BlockedEntry[],
 ): string[] =>
   plugins.flatMap(({ id, versions }) =>
     versions.flatMap(({ version }, place) =>
-      mayNotBeSigned(otherBlocked, id, version) && !isOffered(id, version)
+      mayNotBeSigned(blocked, id, version) && !isOffered(id, version)
         ? [releasedButBlocked(id, version, branch, place === 0)]
         : [],
     ),
