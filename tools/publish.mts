@@ -22,6 +22,7 @@ import {
   mayNotBeSigned,
   NOT_SIGNED,
   packagesIn,
+  parseBlocked,
   readOtherBlocked,
   readPackage,
   releasedButBlocked,
@@ -107,19 +108,22 @@ const newList = (work: string) => readFile(path.join(work, "site", "v1", "index.
  */
 export async function readyToDeploy(options: {
   work: string;
+  /** The checkout, whose blocked.json counts as well. */
+  root: string;
   repository: Repository;
   keys: OurKeys;
   /** What the other branch has in its blocked.json now. */
   otherBlocked: readonly BlockedEntry[];
   fetch?: typeof fetch;
 }): Promise<void> {
-  const { work, repository, keys, otherBlocked } = options;
+  const { work, root, repository, keys, otherBlocked } = options;
+  const blocked = parseBlocked(JSON.parse(await readFile(path.join(root, "blocked.json"), "utf8")));
   // `signed/` was uploaded in the step before.
   await refuseBlocked(work, repository, otherBlocked, async () => true);
   const [online, next] = [await onlineList(repository, options.fetch), await newList(work)];
   mayReplace(online, next, keys);
   // Also what an earlier run uploaded, which is not in `signed/`.
-  refuseBlockedOffers(online, next, keys, repository.branch, otherBlocked);
+  refuseBlockedOffers(online, next, keys, repository.branch, [...blocked, ...otherBlocked]);
 }
 
 /**
@@ -237,7 +241,7 @@ export async function main(argv: string[]): Promise<void> {
   const keys = await readKeys(values.root, repository.branch);
   if (command === "ready") {
     const otherBlocked = await readOtherBlocked(file!);
-    await readyToDeploy({ work, repository, keys, otherBlocked });
+    await readyToDeploy({ work, root: values.root, repository, keys, otherBlocked });
   } else if (command === "place") {
     const other = otherBranch(repository.branch);
     await placeSite({

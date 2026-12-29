@@ -70,6 +70,8 @@ export async function signRelease(options: {
   const { work, root, repository, key, privateKey, keys, now = new Date() } = options;
   const json = async (name: string) => JSON.parse(await readFile(path.join(root, name), "utf8"));
   const blocked = parseBlocked(await json("blocked.json"));
+  // The own file has entries for the other branch too, which may lack them by now.
+  const onAnyBranch = [...blocked, ...options.otherBlocked];
   const sources = await sourcesOf(root);
   const packages: PublishedPackage[] = [];
   for (const { file, bytes } of await packagesIn(work, "published")) {
@@ -96,8 +98,7 @@ export async function signRelease(options: {
     const { id, version } = named(file, bytes);
     const source = sources.get(id);
     if (!source) throw new Error(`${file} is not of a plugin that is new here`);
-    if (mayNotBeSigned([...blocked, ...options.otherBlocked], id, version))
-      throw new Error(`${id} ${version} ${NOT_SIGNED}`);
+    if (mayNotBeSigned(onAnyBranch, id, version)) throw new Error(`${id} ${version} ${NOT_SIGNED}`);
     await refuseOthers(file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
@@ -119,7 +120,7 @@ export async function signRelease(options: {
   });
   const envelope = sealIndex(JSON.stringify(index), key, privateKey);
   mayReplace(options.online, envelope, keys);
-  refuseBlockedOffers(options.online, envelope, keys, repository.branch, options.otherBlocked);
+  refuseBlockedOffers(options.online, envelope, keys, repository.branch, onAnyBranch);
   const site = path.join(work, "site");
   await rm(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)] as const]) {

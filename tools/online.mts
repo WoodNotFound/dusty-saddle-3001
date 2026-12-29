@@ -102,8 +102,8 @@ export function offersOf(
 }
 
 /**
- * Throws when `next` offers a version for the first time that the other branch
- * has blocked. To be asked after `mayReplace`, which says when `online` cannot
+ * Throws when `next` offers a version for the first time that is blocked for the
+ * other branch. To be asked after `mayReplace`, which says when `online` cannot
  * be read.
  */
 export function refuseBlockedOffers(
@@ -111,11 +111,12 @@ export function refuseBlockedOffers(
   next: string,
   { current }: OurKeys,
   branch: Branch,
-  otherBlocked: readonly BlockedEntry[],
+  /** Of both files, as for `mayNotBeSigned`. */
+  blocked: readonly BlockedEntry[],
 ): void {
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
-  const problems = blockedOffers(index.plugins, offers, branch, otherBlocked);
+  const problems = blockedOffers(index.plugins, offers, branch, blocked);
   if (problems.length) throw new Error(problems.join("\n"));
 }
 

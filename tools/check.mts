@@ -164,8 +164,9 @@ export async function checkLists(
 
 /**
  * What sign.mts stops at although it has a release: a version that the next list
- * would be the first to offer, and that the other branch blocked. It says nothing
- * when the list people get cannot be fetched; sign.mts does then.
+ * would be the first to offer, and that is blocked for the other branch, in either
+ * file. It says nothing when the list people get cannot be fetched; sign.mts does
+ * then.
  */
 export async function checkOffers(options: {
   root: string;
@@ -179,16 +180,17 @@ export async function checkOffers(options: {
 }): Promise<Problem[]> {
   const { root, repository, versions, otherBlocked, releases, cache } = options;
   const { branch } = repository;
-  let blocked: BlockedEntry[];
+  let own: BlockedEntry[];
   try {
-    const own = JSON.parse(await readFile(path.join(root, "blocked.json"), "utf8"));
-    blocked = blockedOn(parseBlocked(own), branch);
+    own = parseBlocked(JSON.parse(await readFile(path.join(root, "blocked.json"), "utf8")));
   } catch {
     // Reported by `checkLists`.
     return [];
   }
+  const blocked = blockedOn(own, branch);
+  const onAnyBranch = [...own, ...otherBlocked];
   const blockedThereAlone = (id: string, version: string) =>
-    mayNotBeSigned(otherBlocked, id, version) && !isBlocked(blocked, id, version);
+    mayNotBeSigned(onAnyBranch, id, version) && !isBlocked(blocked, id, version);
   // Hardly ever any, so the list and the packages are hardly ever read.
   const concerned = [...versions].filter(([id, all]) =>
     all.some((version) => blockedThereAlone(id, version)),
@@ -228,7 +230,7 @@ export async function checkOffers(options: {
         // One without a release is not signed: `checkLists`.
         (_, version) => !all.includes(version) || isOffered(id, version),
         branch,
-        otherBlocked,
+        onAnyBranch,
       ),
     );
   }
