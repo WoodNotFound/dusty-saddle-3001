@@ -550,12 +550,22 @@ test("what the actions of a source do is told as of tools, without the marks", (
 
 test("a source names a service or brings its own code, not both", () => {
   const phi = { id: "ai.phi.gmail" };
-  refusedUnlike(own({ service: "gmail" }, phi), own({}, phi), "invalid_source", "both");
-  refusedUnlike(source({ id: "gmail" }), source(), "invalid_source", "a service with an id");
+  refusedUnlike(own({ service: "gmail" }, phi), own({}, phi), "invalid_contributes", "both");
+  refusedUnlike(source({ id: "gmail" }), source(), "invalid_contributes", "a service with an id");
   refusedUnlike(own({ service: "gmail" }), own(), "service_not_allowed", "a service of Phi's");
   refusedUnlike(own({}, { main: undefined }), own(), "invalid_main", "no main");
-  refusedUnlike(own({}, {}, { toolSummary: undefined }), own(), "invalid_source", "no summary");
-  refusedUnlike(own({}, {}, { toolSummary: "Two\nlines" }), own(), "invalid_source", "two lines");
+  refusedUnlike(
+    own({}, {}, { toolSummary: undefined }),
+    own(),
+    "invalid_contributes",
+    "no summary",
+  );
+  refusedUnlike(
+    own({}, {}, { toolSummary: "Two\nlines" }),
+    own(),
+    "invalid_contributes",
+    "two lines",
+  );
   // Only what has actions says what they are for.
   const summed = source();
   (summed.contributes as Json).toolSummary = "Reads mail.";
@@ -595,7 +605,7 @@ test("a source of its own is told in full", () => {
     { watches: "no" },
     { watch: true },
   ])
-    refusedUnlike(own(changes), own(), "invalid_source", JSON.stringify(changes));
+    refusedUnlike(own(changes), own(), "invalid_contributes", JSON.stringify(changes));
 });
 
 test("the web page of a source and what it asks for can be shown and compared", () => {
@@ -627,7 +637,7 @@ test("the web page of a source and what it asks for can be shown and compared", 
     refusedUnlike(
       own({ auth: { ...webAuth, ...changes } }),
       own({ auth: webAuth }),
-      "invalid_source",
+      "invalid_contributes",
       JSON.stringify(changes),
     );
   for (const redirectPort of [1024, 65_535]) parsed(own({ auth: { ...webAuth, redirectPort } }));
@@ -680,7 +690,7 @@ test("the form of a source has only fields whose value is a text", () => {
   refusedUnlike(
     own({ auth: { ...keyAuth, sendTo: "https://tasks.example.com" } }),
     own(),
-    "invalid_source",
+    "invalid_contributes",
     "sendTo beside the fields",
   );
   refusedUnlike(own({ auth: { type: "fields" } }), own(), "invalid_fields", "no fields");
@@ -729,7 +739,7 @@ test("an action reads or writes, and says of a write whether it reaches others",
     refusedUnlike(
       own({ actions: [bad] }),
       own({ actions: [good] }),
-      "invalid_source",
+      "invalid_contributes",
       JSON.stringify(bad),
     );
   // Left out, the person confirms each call.
@@ -772,7 +782,7 @@ test("an investigation finds what an action returned, or does not use it", () =>
     // It would seem to keep somebody out.
     { ...marks, participants: ["members.id"] },
   ])
-    refusedUnlike(marked(bad), marked(marks), "invalid_source", JSON.stringify(bad));
+    refusedUnlike(marked(bad), marked(marks), "invalid_contributes", JSON.stringify(bad));
   parsed(marked({ objectId: ["id"], absent: ["thread", "actor"] }));
   parsed(marked({ objectId: ["id"], thread: ["id"], actor: ["by"] }));
   const [action] = ownSourceOf(parsed(marked(marks)))!.actions;

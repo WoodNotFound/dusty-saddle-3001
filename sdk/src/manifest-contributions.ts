@@ -194,7 +194,7 @@ export function parseTools(contributes: Record<string, unknown>): {
 }
 
 const refuseSource: Refuse = (what) => {
-  throw new ManifestError("invalid_source", what);
+  throw new ManifestError("invalid_contributes", what);
 };
 
 /** So that a part with a typing error is not taken for one that was left out. */

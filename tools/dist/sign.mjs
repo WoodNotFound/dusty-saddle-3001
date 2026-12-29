@@ -1142,7 +1142,7 @@ function parseTools(contributes) {
   };
 }
 var refuseSource = (what) => {
-  throw new ManifestError("invalid_source", what);
+  throw new ManifestError("invalid_contributes", what);
 };
 function refuseOthers(value, known, what) {
   const other = Object.keys(value).find((key) => value[key] !== void 0 && !known.includes(key));
