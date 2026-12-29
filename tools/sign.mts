@@ -1,7 +1,10 @@
 /**
  * The one step that has the private key:
  *
- *   PLUGIN_SIGNING_KEY=… node tools/dist/sign.mjs <work folder>
+ *   PLUGIN_SIGNING_KEY=… node tools/dist/sign.mjs <work folder> --other-blocked <file>
+ *
+ * The file is the `blocked.json` the other branch has now, or `[]` when there is
+ * no such branch: what is blocked on one branch is signed on none.
  *
  * It signs the packages in `unsigned/`, makes the list and signs that. It
  * installs nothing and runs no plugin. `tools/dist/sign.mjs` is this file with
@@ -19,14 +22,25 @@ import {
 } from "@phi-ai/athena-plugin-sdk/package-format";
 import type { StoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import {
+  blockedOn,
   buildIndex,
+  mayNotBeSigned,
+  NOT_SIGNED,
   packagesIn,
   parseBlocked,
+  readOtherBlocked,
   readPackage,
   sha256,
+  type BlockedEntry,
   type PublishedPackage,
 } from "./index.mts";
-import { downloadUrl, fileOf, readRepository, type Repository } from "./names.mts";
+import {
+  downloadUrl,
+  fileOf,
+  publishingBranch,
+  readRepository,
+  type Repository,
+} from "./names.mts";
 import { mayReplace, onlineList, readKeys, whoSigned, type OurKeys } from "./online.mts";
 import { packedManifest, pluginFolders } from "./plugins.mts";
 
@@ -39,11 +53,15 @@ export async function signRelease(options: {
   key: KeyName;
   privateKey: KeyObject;
   keys: OurKeys;
+  /** What the other branch has in its blocked.json now. Nothing of it is listed. */
+  otherBlocked: readonly BlockedEntry[];
   /** The list people get now, or undefined when there is none. */
   online: string | undefined;
   now?: Date;
 }): Promise<StoreIndex> {
   const { work, root, repository, key, privateKey, keys, now = new Date() } = options;
+  const json = async (name: string) => JSON.parse(await readFile(path.join(root, name), "utf8"));
+  const blocked = parseBlocked(await json("blocked.json"));
   const sources = await sourcesOf(root);
   const packages: PublishedPackage[] = [];
   for (const { file, bytes } of await packagesIn(work, "published")) {
@@ -70,6 +88,8 @@ export async function signRelease(options: {
     const { id, version } = named(file, bytes);
     const source = sources.get(id);
     if (!source) throw new Error(`${file} is not of a plugin that is new here`);
+    if (mayNotBeSigned([...blocked, ...options.otherBlocked], id, version))
+      throw new Error(`${id} ${version} ${NOT_SIGNED}`);
     await refuseOthers(file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
@@ -80,10 +100,10 @@ export async function signRelease(options: {
     await writeFile(path.join(signed, file), result);
   }
   if (sources.size) throw new Error(`no package came of ${[...sources.keys()].join(", ")}`);
-  const json = async (name: string) => JSON.parse(await readFile(path.join(root, name), "utf8"));
   const { index, files } = buildIndex({
     packages,
-    blocked: parseBlocked(await json("blocked.json")),
+    branch: repository.branch,
+    blocked: blockedOn(blocked, repository.branch),
     order: await json("order.json"),
     // Always above the one before, whatever that was.
     serial: Math.floor(now.getTime() / 1000),
@@ -149,15 +169,20 @@ export async function main(argv: string[]): Promise<void> {
     options: {
       key: { type: "string", default: "primary" },
       root: { type: "string", default: "." },
+      branch: { type: "string" },
+      "other-blocked": { type: "string" },
     },
   });
   const [work] = positionals;
   const pem = process.env.PLUGIN_SIGNING_KEY;
-  if (!work || !pem || (values.key !== "primary" && values.key !== "backup")) {
-    console.error("Usage: PLUGIN_SIGNING_KEY=<pem> sign <work folder> [--key primary|backup]");
+  const other = values["other-blocked"];
+  if (!work || !pem || !other || (values.key !== "primary" && values.key !== "backup")) {
+    console.error(
+      "Usage: PLUGIN_SIGNING_KEY=<pem> sign <work folder> --other-blocked <file> [--key primary|backup] [--branch staging|main]",
+    );
     process.exit(2);
   }
-  const repository = await readRepository(values.root);
+  const repository = await readRepository(values.root, publishingBranch(values.branch));
   // Or the list would name packages in another repository.
   const here = process.env.GITHUB_REPOSITORY;
   if (here && here.toLowerCase() !== repository.name.toLowerCase())
@@ -168,7 +193,8 @@ export async function main(argv: string[]): Promise<void> {
     root: values.root,
     key: values.key,
     privateKey: createPrivateKey(pem),
-    keys: await readKeys(values.root),
+    keys: await readKeys(values.root, repository.branch),
+    otherBlocked: await readOtherBlocked(other),
     online: await onlineList(repository),
   });
   console.log(`List ${index.serial} with ${index.plugins.length} plugins.`);

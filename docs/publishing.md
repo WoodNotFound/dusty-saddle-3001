@@ -19,8 +19,10 @@ whole ZIP with an empty comment. The name of the file is not part of it.
 
 ## The list
 
-`v1/index.json` on this repository's site has every plugin with its newest versions and the SHA-256 of each package, and the blocked versions. Its
-text is signed too:
+Each of the two published branches has a list: `v1/index.json` on this repository's site
+is the one of `main`, and `staging/v1/index.json` the one of `staging`. A list has every
+plugin with its newest versions and the SHA-256 of each package, and the blocked
+versions. Its text is signed too:
 
 ```json
 { "key": "primary", "signature": "<base64>", "index": "<the list, as text>" }
@@ -38,22 +40,60 @@ given a key the list does not name is not installed.
 
 ## Publishing
 
-[`repository.json`](../repository.json) names the repository the packages are
-released in and the site the list is on. No code and no workflow has them.
+Two branches are published. Everything else is work that nobody gets yet.
 
-A merge into `main` runs [`publish.yml`](../.github/workflows/publish.yml):
+|              | `staging`                                      | `main`                                  |
+| ------------ | ---------------------------------------------- | --------------------------------------- |
+| For          | Test versions of Athena                        | Everybody                               |
+| Merging      | Anybody who may write, when the check is green | Only an administrator                   |
+| Publishing   | By itself, after every merge                   | After an administrator approved the run |
+| Release tags | `staging/ai.phi.gmail-v1.0.1`                  | `ai.phi.gmail-v1.0.1`                   |
+| Environment  | `publish-staging`                              | `publish`                               |
+| Keys         | `staging` in `keys.json`                       | `main` in `keys.json`                   |
+
+The keys differ, so what is signed without an approval never installs in the Athena of
+everybody. The same version is therefore signed twice, and each branch is compared with
+its own releases alone.
+
+[`repository.json`](../repository.json) names the repository the packages are
+released in, and the site and the tags of each branch. No code and no workflow has them.
+`publish.yml` takes the branch it runs for, and `pnpm check` the one a pull request is for;
+`--branch` names another one.
+
+### From a change to everybody
+
+1. Open the pull request for `staging`. Once it is merged, the new versions are published
+   there.
+2. When they have proved themselves, open a pull request from `staging` to `main`. An
+   administrator merges it with a **merge commit**. Squashed, the two branches would
+   drift apart, and every later merge would have conflicts.
+3. The run waits at **Sign** for the approval of an administrator, for up to 30 days. A
+   newer commit on `main` waits for that run to end, and only the newest one can be
+   signed: when there is one, reject the old run and approve the new one.
+
+A repair that cannot wait for `staging` goes to `main` by a pull request of its own.
+Merge `main` back into `staging` right after, also with a merge commit, or `staging` keeps
+the mistake and the two branches drift apart.
+
+### What a run does
+
+A merge into either branch runs [`publish.yml`](../.github/workflows/publish.yml):
 
 1. **Test** runs the tests and loads every package. It runs the plugins' code, so
    nothing it makes is used.
-2. **Build** downloads every published package and packs what is new. It runs
-   code of our dependencies, so it has no key and may write nothing.
-3. **Sign** has the private key. It installs nothing and runs no plugin. It signs
-   only new versions of plugins in this repository, whose manifest, introductions
-   and icon are the reviewed ones. It cannot compare the code itself.
+2. **Build** downloads every package the branch has published and packs what is new. It
+   runs code of our dependencies, so it has no key and may write nothing.
+3. **Sign** has the private key of the branch. It installs nothing and runs no plugin.
+   It signs only new versions of plugins in this repository, whose manifest,
+   introductions and icon are the reviewed ones, and none that is blocked on either
+   branch. It cannot compare the code itself.
 4. **Upload** puts the packages into the releases.
-5. **Deploy** puts the new list online and waits until people get it.
+5. **Site** puts the new list into the branch `site`, which has the whole site. It
+   changes only the part of its own branch.
+6. **Pages** puts the newest `site` online, with the lists of both branches, and waits
+   until people get the new one.
 
-The last three run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, which
+The last four run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, which
 were reviewed and committed. After a change of `tools/sign.mts`,
 `tools/publish.mts` or what they import, run `pnpm build:dist` and commit both.
 The check of a pull request compares them.
@@ -61,8 +101,21 @@ The check of a pull request compares them.
 Until the last step people have the list from before. When a step fails, start
 the failed jobs again: a package that is there already is used again when it is
 the same, and stops the run when it is not. Only the run of the newest commit on
-`main` goes through, and no list replaces a newer one, so an old run that is
+its branch goes through, and no list replaces a newer one, so an old run that is
 started again cannot free a blocked version.
+
+The run on `staging` could write into the part of `main` on the site, since nobody
+approves it. It cannot make a list there that Athena takes: it does not have the key,
+and Athena takes no older list. The worst is that the list of `main` cannot be loaded
+for a while, and Athena keeps the one it has.
+
+### What must not be deleted
+
+- **The tag of a release.** Its version could no longer be downloaded, and the next run
+  would sign the same version again. When old commits are to go, move the tags to new
+  ones: the addresses have only the names of the tags.
+- **The branch `site`.** The next run would start with an empty one, and put a site
+  online that has no list of the other branch.
 
 ## Trying plugins in Athena first
 
@@ -98,8 +151,12 @@ its checksum. TypeScript finds the types only with `"moduleResolution": "bundler
 `pnpm build:packages sdk`. The tests install them in an empty folder and pack plugins
 there.
 
+Their tags are the same on both branches, so the versions differ: `staging` releases only
+prereleases, such as `1.2.0-beta.1`, and `main` only versions without a `-`. The run
+stops at any other.
+
 To release one, raise the version in its `package.json`, merge, and start
-[`packages.yml`](../.github/workflows/packages.yml) on `main` for it:
+[`packages.yml`](../.github/workflows/packages.yml) for it on that branch:
 
 1. **Test** runs all tests. Nothing it makes is used.
 2. **Build** makes the package. It may write nothing.
@@ -108,8 +165,8 @@ To release one, raise the version in its `package.json`, merge, and start
 
 A tag that is there already ends the run, so the workflow never replaces a release.
 Somebody who may write to the repository still can, by hand; do not, and raise the
-version instead. When the run stops between the tag and the release, delete the tag and
-start it again.
+version instead. When the run stops between the tag and the release, nobody could
+download that version yet: delete this tag and start the run again.
 
 No plugin of this repository contains the version of a package, so raising it changes
 none. A change of the code in `sdk/` or `shared/` still does, as below.
@@ -146,7 +203,8 @@ none. A change of the code in `sdk/` or `shared/` still does, as below.
 
 ## Blocking a version
 
-Add it to `blocked.json` and merge:
+Add it to `blocked.json` and merge. For a version that everybody has, do that on `main`
+and merge `main` back into `staging`:
 
 ```json
 [
@@ -158,8 +216,27 @@ Add it to `blocked.json` and merge:
 ]
 ```
 
-A version that has no release here is taken for a typing error: `pnpm check` and the
-release stop. The exception is a version somebody signed with a stolen key. It is
+Both branches have the same file, and an entry is for both lists. When only `staging` has
+published the version, say so, or `main` could not publish any more:
+
+```json
+{
+  "id": "ai.phi.example",
+  "versions": ["1.0.1"],
+  "reason": { "en": "It loses drafts.", "zh_CN": "它会丢失草稿。" },
+  "branches": ["staging"]
+}
+```
+
+`branches` only decides which lists have the entry. **No branch signs a version that is
+blocked on any branch**, or what was found to be bad on `staging` would come to
+everybody from `main`. Raise the version of the plugin before the merge. The check and
+the run read the newest `blocked.json` of the other branch for that, also after a run has
+waited for its approval. A version that `main` published before stays as it is until
+an entry for `main` blocks it.
+
+A version that has no release on the branch is taken for a typing error: `pnpm check` and
+the release stop. The exception is a version somebody signed with a stolen key. It is
 only on people's computers, or its release was deleted, and still has to be
 blocked. Give it an entry of its own with `"unpublished": true`:
 
@@ -182,57 +259,92 @@ one if there is one. A blocked version is never published again: raise the versi
 
 ## The keys
 
-`node tools/generate-key.mts primary --out <file>` makes a key and prints its
-public half, which goes to `keys.json` and into Athena. `primary` is in the
-`publish` environment as `PLUGIN_SIGNING_KEY`; `backup` is only in a password
-manager.
+Each branch has two keys of its own, `primary` and `backup`, and none in common with the
+other. `node tools/generate-key.mts primary --out <file>` makes a key and prints its
+public half, which goes to the part of the branch in `keys.json` and into Athena.
+`primary` is the secret `PLUGIN_SIGNING_KEY` of the branch's environment; `backup` is only
+in a password manager. Delete the files afterwards.
 
-When `primary` is lost or stolen:
+```json
+{
+  "staging": { "primary": "<public key>", "backup": "<public key>" },
+  "main": { "primary": "<public key>", "backup": "<public key>" }
+}
+```
 
-1. Take it out of the `publish` environment, and find out how it got away.
-2. Compare the releases with the last list you know is good (the `signed` file of
-   its run, or the site's history), and delete every release that is not from
-   `main`. A package signed with the stolen key looks like ours, so what stays
-   here is listed again.
+A branch without keys can be checked, and its run stops at **Sign**.
+
+When a `primary` is lost or stolen, only its branch is concerned:
+
+1. Take it out of the environment, `publish` or `publish-staging`, and find out how it got
+   away.
+2. Compare the branch's releases with the last list you know is good (the `signed` file of
+   its run, or the history of the branch `site`), and delete every release that is not in
+   it and that no run made. The text of a release names the commit it was made from, but a
+   thief can write that too. A package signed with the stolen key looks like ours, so what
+   stays here is listed again.
 3. Put `backup` in its place, set the environment's variable
-   `PLUGIN_SIGNING_KEY_NAME` to `backup`, and run the workflow.
+   `PLUGIN_SIGNING_KEY_NAME` to `backup`, and run the workflow on the branch.
 4. Once Athena has seen a list signed with `backup`, it never takes one of
    `primary` again, whatever its `serial`.
-5. Replace both keys, as below.
+5. Replace both keys of the branch, as below.
 
 Between the theft and the new list we cannot protect anybody.
 
-### Replacing both keys
+### Replacing both keys of a branch
 
 1. Make two new keys. Publish an Athena that has the new public ones, and wait
    until most people have it: **an older Athena takes no list and no package from
    the new keys.** It keeps its plugins and its last list, and gets no update and
    no new block. The new Athena takes nothing from the old keys in turn, so weigh
    the two when you choose the day of the next steps.
-2. In one pull request, put the new public keys into `keys.json`, move the old
-   ones to its list `retired`, and raise the version of every plugin: a package
-   with an old signature is no longer listed. `pnpm check` names the plugins.
-3. Put the new `primary` into the `publish` environment, remove
+2. In one pull request, put the new public keys into the branch's part of `keys.json`, move
+   the old ones to its list `retired`, and raise the version of every plugin: a package
+   with an old signature is no longer listed. `pnpm check --branch <branch>` names the
+   plugins.
+3. Put the new `primary` into the branch's environment, remove
    `PLUGIN_SIGNING_KEY_NAME` there, and merge.
 
 ```json
-{ "primary": "<new>", "backup": "<new>", "retired": ["<old primary>", "<old backup>"] }
+{
+  "staging": { "primary": "<as before>", "backup": "<as before>" },
+  "main": {
+    "primary": "<new>",
+    "backup": "<new>",
+    "retired": ["<old primary>", "<old backup>"]
+  }
+}
 ```
 
 ## Setting up the repository
 
-These settings are not in the files, and the key is only as safe as they are.
-Make them before the key goes in:
+These settings are not in the files, and the keys are only as safe as they are. Make them
+in this order. The repository is public first: only then can a release wait for an
+approval.
 
-- **Branch `main`**: changes only by pull request, with one review and the check
-  **Check** green; no force push, no deletion, no exception for administrators.
-- **Environment `publish`**: only the branch `main` may use it. It has the secret
-  `PLUGIN_SIGNING_KEY`; a secret of the repository would be open to every
-  workflow. A required reviewer makes every release wait for a person.
-- **Environment `github-pages`**: only the branch `main`.
-- **Pages**: the source is **GitHub Actions**.
-- **Actions**: the token of a workflow may only read by default, and a pull
-  request of somebody new waits for approval.
-- **Variable** `PUBLISH_PLUGINS` of the repository: `true`. Without it nothing is
-  published, as in a fork. Set it last.
-- **Security**: private vulnerability reporting is on; `SECURITY.md` points there.
+1. **Security**: private vulnerability reporting is on; `SECURITY.md` points there.
+2. **Branch `main`**, in two rules:
+   - Only administrators may update it. The exception in the rule is for the role of the
+     repository's administrators alone, and only for pull requests.
+   - For everybody, administrators too: no force push, no deletion, changes only by pull
+     request, the check **check** green, and only merge commits.
+
+   No approval of a pull request is asked for: GitHub lets nobody approve their own, so an
+   administrator could not merge one. Try the rules: somebody who may only write must not
+   be able to merge into `main`, and an administrator must.
+
+3. **Branch `staging`**: no force push, no deletion, changes only by pull request, and
+   the check **check** green. No approval.
+4. **Environment `publish-staging`**: only the branch `staging` may use it. No approval.
+5. **Environment `publish`**: only the branch `main` may use it, and the repository's
+   administrators have to approve (GitHub takes up to six). They may approve a run they
+   started themselves.
+6. **Environment `github-pages`**: only the branches `main` and `staging`.
+7. **Pages**: the source is **GitHub Actions**.
+8. **Actions**: the token of a workflow may only read by default, and a pull
+   request of somebody new waits for approval.
+9. **Keys**: the `primary` of each branch goes into its environment as the secret
+   `PLUGIN_SIGNING_KEY`. A secret of the repository would be open to every workflow. The one
+   of `main` goes in only when `publish` asks for the approval.
+10. **Variable** `PUBLISH_PLUGINS` of the repository: `true`. Without it nothing is
+    published, as in a fork. Set it last, then start `publish.yml` by hand on `staging`.

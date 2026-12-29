@@ -69,6 +69,7 @@ export async function openLocalStore(options: {
     const now = new Date();
     const { index, files: shown } = buildIndex({
       packages,
+      branch: "staging",
       // These name plugins that may not be here.
       blocked: [],
       order: [],

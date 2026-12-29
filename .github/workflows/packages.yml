@@ -2,7 +2,8 @@ name: Packages
 
 # Releases the SDK, the shared code or the tools for those who build on them:
 # docs/publishing.md. Started by hand, for one package, in the version its
-# package.json has. Like publish.yml it does nothing in a fork.
+# package.json has: `staging` only releases versions such as 1.2.0-beta.1, and
+# `main` only the others. Like publish.yml it does nothing in a fork.
 on:
   workflow_dispatch:
     inputs:
@@ -21,7 +22,7 @@ concurrency:
 jobs:
   # Runs the code of the plugins. Nothing of this job goes on to another.
   test:
-    if: vars.PUBLISH_PLUGINS == 'true' && github.ref == 'refs/heads/main'
+    if: vars.PUBLISH_PLUGINS == 'true' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -38,7 +39,7 @@ jobs:
       - run: pnpm test
 
   build:
-    if: vars.PUBLISH_PLUGINS == 'true' && github.ref == 'refs/heads/main'
+    if: vars.PUBLISH_PLUGINS == 'true' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -84,6 +85,16 @@ jobs:
             echo "::error::This is not one package of $PACKAGE: $file"
             exit 1
           fi
+          # Nobody approves what is merged into `staging`.
+          case "$GITHUB_REF_NAME/$version" in
+            main/*-*)
+              echo "::error::main releases no prerelease: take what follows the - from the version $version."
+              exit 1 ;;
+            main/* | staging/*-*) ;;
+            *)
+              echo "::error::$GITHUB_REF_NAME releases only prereleases, such as $version-beta.1. $version comes from main."
+              exit 1 ;;
+          esac
           tag="$PACKAGE-v$version"
           # Fails when the tag is there, so a released version never changes. With
           # `gh release create --target` the package would go to the old tag.

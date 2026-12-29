@@ -4,7 +4,7 @@ name: Check
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [staging, main]
 
 permissions:
   contents: read
@@ -30,7 +30,25 @@ jobs:
       - run: pnpm lint
       - run: pnpm type-check
       - run: pnpm test
-      - run: pnpm check
+      - name: Get what the other branch has blocked
+        # As data: nothing of that branch is checked out or run. Without such a
+        # branch nothing is blocked there; whatever else goes wrong ends the run.
+        run: |
+          if [ "${GITHUB_BASE_REF:-$GITHUB_REF_NAME}" = main ]; then other=staging; else other=main; fi
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$other" \
+            --jq ".[] | select(.ref == \"refs/heads/$other\") | .object.sha")
+          if [ -z "$commit" ]; then
+            echo "There is no branch $other."
+            echo '[]' > "$RUNNER_TEMP/other-blocked.json"
+          else
+            gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/$GITHUB_REPOSITORY/contents/blocked.json?ref=$commit" \
+              > "$RUNNER_TEMP/other-blocked.json"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Against the branch the pull request is for: tools/names.mts, `branchOf`.
+      - run: pnpm check --other-blocked "$RUNNER_TEMP/other-blocked.json"
         env:
           # Only to read the releases without GitHub's low limit.
           GITHUB_TOKEN: ${{ github.token }}

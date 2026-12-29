@@ -1,19 +1,18 @@
 # Contributing
 
-Thank you for helping. Mistakes in our plugins, new vendors and your own plugins
-are all welcome.
+Thank you for helping. Repairs of our plugins and new vendors are welcome.
 
 - **A mistake in a plugin**: open an issue with the plugin's version and what the
   vendor said, or a pull request. Leave out keys and conversations.
-- **Your own plugin**: it goes to `community/`; read
-  [community/README.md](community/README.md), and the guide for what it brings:
-  [docs/model-providers.md](docs/model-providers.md),
-  [docs/tool-plugins.md](docs/tool-plugins.md) or
-  [docs/im-bot-plugins.md](docs/im-bot-plugins.md).
+- **Your own plugin**: not here, please. Community plugins get a repository of their
+  own, which is not open yet: [community/README.md](community/README.md).
 - **`shared/`, `sdk/` and `tools/`**: open an issue first. A change here can
   concern every plugin and Athena itself.
 
 ## Before you open a pull request
+
+It goes to the branch `staging`. From there we take it to `main`, which is for everybody:
+[docs/publishing.md](docs/publishing.md).
 
 ```bash
 pnpm install

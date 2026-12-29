@@ -344,11 +344,19 @@ describe("the three packages", { concurrency: true }, () => {
     await writePlugin(repository, "plugins/one", manifestOf("ai.phi.one"));
     await write(repository, "repository.json", {
       name: "someone/plugins",
-      site: "https://example.com/plugins/",
+      branches: {
+        main: { site: "https://example.com/plugins/", tagPrefix: "" },
+        staging: { site: "https://example.com/plugins/staging/", tagPrefix: "staging/" },
+      },
     });
     await write(repository, "blocked.json", "[]");
     await write(repository, "order.json", "[]");
-    await write(repository, "keys.json", publicKeys);
+    await write(repository, "keys.json", {
+      staging: publicKeys,
+      main: { primary: "", backup: "" },
+    });
+    const otherBlocked = path.join(elsewhere, "other-blocked.json");
+    await write(elsewhere, "other-blocked.json", "[]");
     // Stands in for GitHub and the site, where nothing is published yet.
     const asked = path.join(elsewhere, "asked.txt");
     await write(
@@ -372,23 +380,37 @@ describe("the three packages", { concurrency: true }, () => {
       return { said: stdout.trim(), asked: (await readFile(asked, "utf8")).trim() };
     };
     const [github, site] = ["api.github.com", "example.com"];
-    assert.deepEqual(await athena(["check"]), {
-      said: "Every plugin can be published.",
-      asked: github,
-    });
+    for (const args of [[], ["--branch", "main"], ["--other-blocked", otherBlocked]])
+      assert.deepEqual(await athena(["check", ...args]), {
+        said: "Every plugin can be published.",
+        asked: github,
+      });
     const packed = await athena(["package", "--all"]);
     assert.match(packed.said, /^\S*ai\.phi\.one-1\.0\.0\.athenapkg {2}\d+ bytes {2}[0-9a-f]{64}$/);
     assert.equal(packed.asked, "");
     assert.deepEqual(await readdir(path.join(repository, "dist")), ["ai.phi.one-1.0.0.athenapkg"]);
     assert.deepEqual(await athena(["release", "build", "work"]), {
-      said: "ai.phi.one-v1.0.0",
+      said: "staging/ai.phi.one-v1.0.0",
       asked: github,
     });
     assert.deepEqual(await readdir(path.join(elsewhere, "work")), ["published", "unsigned"]);
-    const signed = await athena(["sign", "work"], { PLUGIN_SIGNING_KEY: pem });
+    const branch = ["--branch", "staging"];
+    const sign = ["sign", "work", "--other-blocked", otherBlocked];
+    const signed = await athena([...sign, ...branch], { PLUGIN_SIGNING_KEY: pem });
     assert.match(signed.said, /^List \d+ with 1 plugins\.$/);
     assert.equal(signed.asked, site);
-    assert.deepEqual(await athena(["publish", "ready", "work"]), { said: "", asked: site });
+    assert.deepEqual(await athena(["publish", "ready", "work", ...branch]), {
+      said: "",
+      asked: site,
+    });
+    const place = await athena(["publish", "place", "work", "site"], {
+      GITHUB_REF_NAME: "staging",
+    });
+    assert.deepEqual(place, { said: "", asked: "" });
+    assert.deepEqual((await readdir(path.join(elsewhere, "site"))).sort(), [
+      ".nojekyll",
+      "staging",
+    ]);
 
     const refused = (args: string[]) =>
       run(command(everything), args, { cwd: elsewhere, env }).then(

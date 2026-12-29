@@ -9,6 +9,7 @@ function fakeGitHub() {
     id: number;
     tag_name: string;
     draft: boolean;
+    body: string;
     upload_url: string;
     assets: {
       name: string;
@@ -19,14 +20,17 @@ function fakeGitHub() {
   };
   const releases: Release[] = [];
   const files = new Map<string, Uint8Array>();
+  /** Of every tag, as Git has them. A draft has none yet. */
+  const tags = new Map<string, string>();
   const requests: { method: string; url: URL; token: string | null }[] = [];
   let failUpload = false;
-  const add = (tag: string, draft: boolean): Release => {
+  const add = (tag: string, draft: boolean, body = ""): Release => {
     const id = 100 + requests.length + releases.length;
     const release = {
       id,
       tag_name: tag,
       draft,
+      body,
       upload_url: `https://uploads.github.com/r/${id}/assets{?name,label}`,
       assets: [],
     };
@@ -34,7 +38,8 @@ function fakeGitHub() {
     return release;
   };
   const upload = (release: Release, name: string, bytes: Uint8Array) => {
-    const url = `https://github.com/download/${release.tag_name}/${name}`;
+    // A slash in the tag stays one.
+    const url = `https://github.com/someone/plugins/releases/download/${release.tag_name}/${name}`;
     files.set(url, bytes);
     release.assets.push({
       name,
@@ -62,13 +67,21 @@ function fakeGitHub() {
       return new Response(null, { status: 204 });
     }
     if (method === "POST") {
-      const { tag_name, draft } = JSON.parse(String(init.body));
-      return Response.json(add(tag_name, draft), { status: 201 });
+      const { tag_name, draft, body, target_commitish } = JSON.parse(String(init.body));
+      // For a commit whose workflows are not those of the default branch, a
+      // workflow's token may not do that.
+      if (target_commitish) return new Response("", { status: 403 });
+      return Response.json(add(tag_name, draft, body), { status: 201 });
     }
     if (method === "PATCH") {
       Object.assign(release!, { draft: JSON.parse(String(init.body)).draft });
+      if (!release!.draft && !tags.has(release!.tag_name))
+        tags.set(release!.tag_name, "the default branch");
       return Response.json(release);
     }
+    // What is not made here has no answer, such as one release by its tag.
+    if (url.pathname !== "/repos/someone/plugins/releases")
+      return new Response("", { status: 404 });
     const page = Number(url.searchParams.get("page"));
     return Response.json(releases.slice((page - 1) * 100, page * 100));
   };
@@ -77,11 +90,17 @@ function fakeGitHub() {
     add,
     upload,
     releases,
+    tags,
     requests,
     failUpload: (fail: boolean) => (failUpload = fail),
   };
 }
-const HERE = { name: "someone/plugins", site: "https://example.com/plugins/" };
+const HERE = {
+  name: "someone/plugins",
+  branch: "main",
+  site: "https://example.com/plugins/",
+  tagPrefix: "",
+} as const;
 const bytes = Buffer.from("a package");
 const NAME = "ai.phi.a-1.0.0.athenapkg";
 const TAG = "ai.phi.a-v1.0.0";
@@ -127,6 +146,29 @@ test("a release appears with its package or not at all", async () => {
   // The draft from before is gone.
   assert.equal(github.releases.length, 1);
   assert.equal((await releases.read(TAG))!.sha256, sha256(bytes));
+});
+
+test("a tag may have a slash, and a release says what it was made from", async () => {
+  const github = fakeGitHub();
+  const releases = githubReleases(HERE, github.ask, "token", "0123abc");
+  for (const [tag, content] of [
+    [TAG, bytes],
+    [`staging/${TAG}`, Buffer.from("of staging")],
+  ] as const) {
+    github.failUpload(true);
+    await assert.rejects(releases.create(tag, NAME, content), /502/);
+    github.failUpload(false);
+    assert.equal(await releases.create(tag, NAME, content), tag);
+  }
+  assert.deepEqual(await releases.tags(), [TAG, `staging/${TAG}`]);
+  assert.deepEqual([...github.tags.keys()], [TAG, `staging/${TAG}`]);
+  assert.deepEqual(
+    github.releases.map(({ body }) => body),
+    ["Made from 0123abc.", "Made from 0123abc."],
+  );
+  const read = async (tag: string) => Buffer.from(await (await releases.read(tag))!.bytes());
+  assert.deepEqual(await read(TAG), bytes);
+  assert.deepEqual(await read(`staging/${TAG}`), Buffer.from("of staging"));
 });
 
 test("an error names the request and not the token", async () => {

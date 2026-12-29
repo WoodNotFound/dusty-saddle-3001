@@ -1,7 +1,10 @@
 /**
  * What a pull request has to pass besides the types and the tests:
  *
- *   pnpm check
+ *   pnpm check [--branch staging|main] [--other-blocked <file>]
+ *
+ * It is compared with the releases of the branch it is for. The file is the
+ * `blocked.json` the other branch has now: sign.mts.
  *
  * Every plugin is packed and compared with what is published, so a change of
  * `shared/` or `sdk/` names every plugin that needs a new version.
@@ -21,8 +24,18 @@ import { checkFiles, type Problem } from "./check-files.mts";
 import { breakingChanges } from "./compatibility.mts";
 import { iconProblems } from "./icon.mts";
 import { githubReleases, type Releases } from "./github.mts";
-import { parseBlocked, readPackage, sha256 } from "./index.mts";
-import { readRepository, readTag, tagOf } from "./names.mts";
+import {
+  blockedOn,
+  mayNotBeSigned,
+  neverPublished,
+  NOT_SIGNED,
+  parseBlocked,
+  readOtherBlocked,
+  readPackage,
+  sha256,
+  type BlockedEntry,
+} from "./index.mts";
+import { branchOf, readRepository, readTag, tagOf, type Repository } from "./names.mts";
 import { readKeys, whoSigned } from "./online.mts";
 import { packPlugin } from "./pack.mts";
 import { download } from "./release.mts";
@@ -38,7 +51,10 @@ export interface PublishedPlugin {
   retired?: boolean;
 }
 
-/** What a pull request is compared with, from the releases and not the list. */
+/**
+ * What a pull request is compared with, from the releases of its branch and not
+ * the list.
+ */
 export interface Published {
   /** The versions there are, by the id of the plugin. */
   versions: ReadonlyMap<string, readonly string[]>;
@@ -48,21 +64,22 @@ export interface Published {
 
 /**
  * The list leaves out old, blocked and unusable versions, and may be the one of
- * a thief. A version that is only there would pass here and fail on `main`.
+ * a thief. A version that is only there would pass here and fail once merged.
  */
 export async function readPublished(
   root: string,
+  repository: Repository,
   releases: Releases,
   cache: string,
 ): Promise<Published> {
   const versions = new Map<string, string[]>();
   for (const tag of await releases.tags()) {
-    const name = readTag(tag);
+    const name = readTag(repository, tag);
     if (name) versions.set(name.id, [...(versions.get(name.id) ?? []), name.version]);
   }
   // Before the first release there are no keys either.
   if (!versions.size) return { versions, plugins: [] };
-  const keys = await readKeys(root);
+  const keys = await readKeys(root, repository.branch);
   const plugins: PublishedPlugin[] = [];
   for (const folder of pluginFolders(root)) {
     // A manifest that cannot be read is reported by `checkPlugins`.
@@ -72,7 +89,7 @@ export async function readPublished(
     );
     for (const version of all)
       if (version === all[0] || version === source!.version) {
-        const tag = tagOf(source!.id, version);
+        const tag = tagOf(repository, source!.id, version);
         const release = await releases.read(tag);
         if (!release) throw new Error(`release ${tag} has no package`);
         const bytes = await download(release, tag, cache);
@@ -91,15 +108,25 @@ export async function readPublished(
   return { versions, plugins };
 }
 
+const nameOf = (root: string, folder: string) =>
+  path.relative(root, folder).split(path.sep).join("/");
 const manifestIn = async (folder: string) =>
   readManifest(await readFile(path.join(folder, "athena-plugin.json"), "utf8"));
 
-/** blocked.json and order.json, which stop the release when they are wrong. */
+/**
+ * blocked.json and order.json, which stop the release when they are wrong, and
+ * the plugins whose version may not be signed any more.
+ */
 export async function checkLists(
   root: string,
+  { branch }: Repository,
   versions: Published["versions"],
+  /** What the other branch has in its blocked.json. */
+  otherBlocked: readonly BlockedEntry[] = [],
 ): Promise<Problem[]> {
   const problems: Problem[] = [];
+  const isPublished = (id: string, version: string) => Boolean(versions.get(id)?.includes(version));
+  let blocked = otherBlocked;
   const read = async (file: string, look: (value: unknown) => string[]) => {
     try {
       const value = JSON.parse(await readFile(path.join(root, file), "utf8"));
@@ -108,19 +135,22 @@ export async function checkLists(
       problems.push({ plugin: file, problem: (error as Error).message });
     }
   };
-  await read("blocked.json", (value) =>
-    parseBlocked(value).flatMap((blocked) =>
-      blocked.versions
-        .filter((version) => !blocked.unpublished && !versions.get(blocked.id)?.includes(version))
-        .map((version) => `${blocked.id} ${version} was never published`),
-    ),
-  );
+  await read("blocked.json", (value) => {
+    const own = parseBlocked(value);
+    blocked = [...own, ...otherBlocked];
+    return neverPublished(blockedOn(own, branch), branch, isPublished);
+  });
   const here = new Set(versions.keys());
-  for (const folder of pluginFolders(root))
-    await manifestIn(folder).then(
-      ({ id }) => here.add(id),
-      () => undefined,
-    );
+  for (const folder of pluginFolders(root)) {
+    // A manifest that cannot be read is reported by `checkPlugins`.
+    const source = await manifestIn(folder).catch(() => undefined);
+    if (!source) continue;
+    const { id, version } = source;
+    here.add(id);
+    // One this branch already published only leaves the list.
+    if (!isPublished(id, version) && mayNotBeSigned(blocked, id, version))
+      problems.push({ plugin: nameOf(root, folder), problem: `${version} ${NOT_SIGNED}` });
+  }
   await read("order.json", (value) =>
     Array.isArray(value)
       ? value.filter((id) => !here.has(id)).map((id) => `there is no ${String(id)}`)
@@ -139,7 +169,7 @@ export async function checkPlugins(
   const out = await mkdtemp(path.join(tmpdir(), "check-plugins-"));
   try {
     for (const folder of pluginFolders(root)) {
-      const plugin = path.relative(root, folder).split(path.sep).join("/");
+      const plugin = nameOf(root, folder);
       const report = (found: readonly string[]) =>
         problems.push(...found.map((problem) => ({ plugin, problem })));
       let manifest: PluginManifest;
@@ -240,17 +270,25 @@ function versionProblems(
 export async function main(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
-    options: { root: { type: "string", default: "." } },
+    options: {
+      root: { type: "string", default: "." },
+      branch: { type: "string" },
+      "other-blocked": { type: "string" },
+    },
   });
   const root = path.resolve(values.root);
+  const repository = await readRepository(root, branchOf(values.branch));
+  const other = values["other-blocked"];
+  const otherBlocked = other === undefined ? [] : await readOtherBlocked(other);
   const published = await readPublished(
     root,
-    githubReleases(await readRepository(root)),
+    repository,
+    githubReleases(repository),
     path.join(root, ".cache", "releases"),
   );
   const problems = [
     ...(await checkFiles(root)),
-    ...(await checkLists(root, published.versions)),
+    ...(await checkLists(root, repository, published.versions, otherBlocked)),
     ...(await checkPlugins(root, published.plugins, {
       cache: path.join(root, ".cache", "assets"),
     })),

@@ -2,22 +2,25 @@ name: Publish
 
 # docs/publishing.md says what each job may do, and why there are so many. It runs
 # only where the repository's variable PUBLISH_PLUGINS is true, so not in a fork.
+# Each branch has its own list, tags and keys; the tools choose them by the branch
+# of the run and stop on any other.
 on:
   push:
-    branches: [main]
+    branches: [staging, main]
   workflow_dispatch:
 
 permissions: {}
 
-# One after the other: a list never overtakes a newer one.
+# One after the other on each branch: a list never overtakes a newer one. The
+# other branch does not wait, since `main` may wait days for its approval.
 concurrency:
-  group: publish
+  group: publish-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   # Runs the code of the plugins. Nothing of this job goes on to another.
   test:
-    if: vars.PUBLISH_PLUGINS == 'true' && github.ref == 'refs/heads/main'
+    if: vars.PUBLISH_PLUGINS == 'true' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -36,7 +39,7 @@ jobs:
         run: pnpm package --all
 
   build:
-    if: vars.PUBLISH_PLUGINS == 'true' && github.ref == 'refs/heads/main'
+    if: vars.PUBLISH_PLUGINS == 'true' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -58,14 +61,17 @@ jobs:
           name: unsigned
           path: work
           if-no-files-found: error
-          retention-days: 3
+          # As long as an approval may take, which GitHub ends after 30 days.
+          retention-days: 31
 
-  # Has the private key: no install, no code of a dependency or a plugin.
+  # Has the private key: no install, no code of a dependency or a plugin. Each
+  # environment has the key of one branch and is closed to every other, whatever
+  # their copy of this file says. The one of `main` waits for an administrator.
   sign:
     needs: [test, build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: publish
+    environment: ${{ github.ref_name == 'main' && 'publish' || 'publish-staging' }}
     permissions:
       contents: read
     steps:
@@ -82,15 +88,33 @@ jobs:
           path: work
       - name: Stop unless this is the newest commit
         run: |
-          newest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          newest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" | cut -f1)
           if [ "$newest" != "$GITHUB_SHA" ]; then
-            echo "::error::main has moved on. The run of its newest commit publishes this one too."
+            echo "::error::$GITHUB_REF_NAME has moved on. The run of its newest commit publishes this one too."
             exit 1
           fi
+      - name: Get what the other branch has blocked
+        # As data: nothing of that branch is checked out or run. Without such a
+        # branch nothing is blocked there; whatever else goes wrong ends the run.
+        run: |
+          if [ "$GITHUB_REF_NAME" = main ]; then other=staging; else other=main; fi
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$other" \
+            --jq ".[] | select(.ref == \"refs/heads/$other\") | .object.sha")
+          if [ -z "$commit" ]; then
+            echo "There is no branch $other."
+            echo '[]' > "$RUNNER_TEMP/other-blocked.json"
+          else
+            gh api -H "Accept: application/vnd.github.raw+json" \
+              "repos/$GITHUB_REPOSITORY/contents/blocked.json?ref=$commit" \
+              > "$RUNNER_TEMP/other-blocked.json"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Sign
         run: |
           mkdir -p work/published work/unsigned
-          node tools/dist/sign.mjs work --key "$KEY_NAME"
+          node tools/dist/sign.mjs work --key "$KEY_NAME" \
+            --other-blocked "$RUNNER_TEMP/other-blocked.json"
         env:
           PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
           KEY_NAME: ${{ vars.PLUGIN_SIGNING_KEY_NAME || 'primary' }}
@@ -101,7 +125,8 @@ jobs:
             work/signed
             work/site
           if-no-files-found: error
-          retention-days: 3
+          # As long as an approval may take, which GitHub ends after 30 days.
+          retention-days: 31
 
   # May write to the repository, so it installs nothing either.
   upload:
@@ -122,21 +147,26 @@ jobs:
         with:
           name: signed
           path: work
+      # Or an old run that is started again would release what is outdated.
+      - name: Stop unless this is the newest commit
+        run: |
+          newest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" | cut -f1)
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "::error::$GITHUB_REF_NAME has moved on. The run of its newest commit publishes this one too."
+            exit 1
+          fi
       - run: mkdir -p work/signed && node tools/dist/publish.mjs upload work
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
-  deploy:
+  # The branch `site` has the whole site, with the lists of both branches. This
+  # puts the new list into it. May write to the repository, so it installs nothing.
+  site:
     needs: upload
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    environment:
-      name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}
+    timeout-minutes: 10
     permissions:
-      contents: read
-      pages: write
-      id-token: write
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -151,17 +181,97 @@ jobs:
           path: work
       - name: Stop unless this is the newest commit
         run: |
-          newest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          newest=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_REF" | cut -f1)
           if [ "$newest" != "$GITHUB_SHA" ]; then
-            echo "::error::main has moved on. The run of its newest commit publishes this one too."
+            echo "::error::$GITHUB_REF_NAME has moved on. The run of its newest commit publishes this one too."
             exit 1
           fi
       - run: node tools/dist/publish.mjs ready work
+      - name: Put the list into the branch `site`
+        # The other branch may do the same just now. Then the push is refused, and
+        # the list goes into what is there by then.
+        run: |
+          remote="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          site="$RUNNER_TEMP/site"
+          git init --quiet --initial-branch=site "$site"
+          git -C "$site" config user.name "github-actions[bot]"
+          git -C "$site" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Git asks this for the token when it pushes, and nothing else the
+          # computer may have for that. The token is written nowhere.
+          git -C "$site" config credential.helper ""
+          git -C "$site" config --add credential.helper \
+            '!f() { echo username=x-access-token; echo "password=$GITHUB_TOKEN"; }; f'
+          for try in 1 2 3 4 5; do
+            there=$(git ls-remote "$remote" refs/heads/site)
+            # The first time there is no such branch, and it starts empty.
+            if [ -n "$there" ]; then
+              git -C "$site" fetch --quiet --depth=1 "$remote" refs/heads/site
+              git -C "$site" checkout --quiet --force -B site FETCH_HEAD
+            fi
+            node tools/dist/publish.mjs place work "$site"
+            git -C "$site" add --all --force
+            if git -C "$site" diff --cached --quiet; then
+              echo "The list is there already."
+              exit 0
+            fi
+            git -C "$site" commit --quiet --message "Publish $GITHUB_REF_NAME from $GITHUB_SHA"
+            if git -C "$site" push "$remote" HEAD:refs/heads/site; then exit 0; fi
+            echo "Try $try: the branch site could not be pushed."
+          done
+          echo "::error::The branch site could not be pushed. Start the failed jobs again."
+          exit 1
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # Puts the whole site online as it is by now, so of two branches that publish at
+  # the same time the later one has both lists. An old run that is started again
+  # does no harm here.
+  pages:
+    needs: site
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      # The steps, the addresses and the keys are those of this commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: work
+      # Only files to upload: nothing in it is run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/site
+          path: pages
+          persist-credentials: false
+      - name: Stop when the site has a link
+        # The upload would follow it to any file of this computer.
+        run: |
+          links=$(find pages -type l)
+          if [ -n "$links" ]; then
+            echo "::error::The branch site has links: $links"
+            exit 1
+          fi
       # A job that is started again must not find the site of its first try.
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-${{ github.run_attempt }}
-          path: work/site
+          path: pages
       - id: pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:

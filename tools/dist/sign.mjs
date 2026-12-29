@@ -132,8 +132,8 @@ function parseJson(text) {
 
 // tools/index.mts
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import path2 from "node:path";
+import { readdir, readFile as readFile2 } from "node:fs/promises";
+import path3 from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 // node_modules/.pnpm/fflate@0.8.2/node_modules/fflate/esm/index.mjs
@@ -1646,12 +1646,56 @@ function localized(value) {
   return texts.length ? Object.fromEntries(texts) : void 0;
 }
 
+// tools/names.mts
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+var BRANCHES = ["staging", "main"];
+var isBranch = (value) => BRANCHES.includes(value);
+var folderOf = (branch) => branch === "main" ? "" : `${branch}/`;
+async function readRepository(root, branch) {
+  const { name, branches } = JSON.parse(
+    await readFile(path.join(root, "repository.json"), "utf8")
+  );
+  if (!name || !/^[\w.-]+\/[\w.-]+$/.test(name))
+    throw new Error("repository.json needs a name, as owner/name");
+  const read = (of) => {
+    const { site, tagPrefix } = branches?.[of] ?? {};
+    if (!site || !/^https:\/\/.+\/$/.test(site))
+      throw new Error(`repository.json needs a site for ${of}, from https:// to a last /`);
+    if (tagPrefix === void 0 || !/^(?:[a-z0-9-]+\/)?$/.test(tagPrefix))
+      throw new Error(`repository.json needs a tagPrefix for ${of}, which is "" or ends in /`);
+    return { name, branch: of, site, tagPrefix };
+  };
+  const [staging, main2] = [read("staging"), read("main")];
+  if (staging.site !== main2.site + folderOf("staging"))
+    throw new Error(`repository.json needs the site of staging at ${main2.site}staging/`);
+  if (staging.tagPrefix === main2.tagPrefix)
+    throw new Error("repository.json needs another tagPrefix for each branch");
+  return branch === "main" ? main2 : staging;
+}
+function publishingBranch(value, env = process.env) {
+  if (value !== void 0) return named(value);
+  const { GITHUB_REF_NAME: ref } = env;
+  if (isBranch(ref)) return ref;
+  throw new Error(
+    `only staging and main are published, ${ref ? `not ${ref}` : "so name one with --branch"}`
+  );
+}
+function named(value) {
+  if (isBranch(value)) return value;
+  throw new Error(`--branch is staging or main, not ${value}`);
+}
+var listUrl = ({ site }) => `${site}v1/index.json`;
+var tagOf = ({ tagPrefix }, id, version) => `${tagPrefix}${id}-v${version}`;
+var fileOf = (id, version) => `${id}-${version}.athenapkg`;
+var downloadUrl = (repository, id, version) => `https://github.com/${repository.name}/releases/download/${tagOf(repository, id, version)}/${fileOf(id, version)}`;
+
 // tools/plugins.mts
 import { globSync } from "node:fs";
-import path from "node:path";
+import path2 from "node:path";
 function pluginFolders(root) {
   return ["plugins/*", "community/*/*"].flatMap(
-    (folders) => globSync(`${folders}/athena-plugin.json`, { cwd: root }).map((file) => path.join(root, path.dirname(file))).sort()
+    (folders) => globSync(`${folders}/athena-plugin.json`, { cwd: root }).map((file) => path2.join(root, path2.dirname(file))).sort()
   );
 }
 var MAX_README_BYTES = 256 * 1024;
@@ -1691,12 +1735,12 @@ function buildIndex(input) {
       throw new Error(`${read.id} ${read.entry.version} is there twice`);
     plugins.set(read.id, [...versions, read]);
   }
-  for (const { id, versions, unpublished } of input.blocked)
-    for (const version of versions)
-      if (!unpublished && !plugins.get(id)?.some(({ entry }) => entry.version === version))
-        throw new Error(
-          `blocked.json: ${id} ${version} was never published; is it a typing error?`
-        );
+  const [problem] = neverPublished(
+    input.blocked,
+    input.branch,
+    (id, version) => Boolean(plugins.get(id)?.some(({ entry }) => entry.version === version))
+  );
+  if (problem) throw new Error(`blocked.json: ${problem}`);
   for (const id of input.order)
     if (!plugins.has(id)) throw new Error(`order.json: there is no ${id}`);
   const place = (id) => input.order.includes(id) ? input.order.indexOf(id) : input.order.length;
@@ -1798,60 +1842,76 @@ function readPackage({ url, bytes }) {
 function parseBlocked2(value) {
   if (!Array.isArray(value)) throw new Error("blocked.json must be a list");
   return value.map((item) => {
-    const { id, versions, reason, unpublished } = item ?? {};
+    const { id, versions, reason, branches, unpublished } = item ?? {};
     if (typeof id !== "string") throw new Error("blocked.json: an id is missing");
     if (!Array.isArray(versions) || !versions.length || !versions.every(isVersion))
       throw new Error(`blocked.json: ${id} needs a list of versions`);
     if (!reason?.en?.trim() || !Object.values(reason).every((text) => typeof text === "string"))
       throw new Error(`blocked.json: ${id} needs a reason in English`);
+    if (branches !== void 0 && !(Array.isArray(branches) && branches.length && branches.every(isBranch)))
+      throw new Error(`blocked.json: "branches" of ${id} must name staging, main or both`);
     return {
       id,
       versions,
       reason,
+      ...branches && { branches },
       ...unpublished === true && { unpublished }
     };
   });
 }
+var blockedOn = (entries, branch) => entries.filter(({ branches }) => !branches || branches.includes(branch));
+function neverPublished(blocked, branch, isPublished) {
+  const other = branch === "main" ? "staging" : "main";
+  return blocked.flatMap(
+    ({ id, versions, branches, unpublished }) => versions.filter((version) => !unpublished && !isPublished(id, version)).map(
+      (version) => `${id} ${version} was never published on ${branch}` + (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`)
+    )
+  );
+}
+var mayNotBeSigned = (entries, id, version) => entries.some(
+  // Two that differ in what follows a + are the same one to Athena.
+  (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0)
+);
+var NOT_SIGNED = "is blocked on staging or main: raise its version";
+async function readOtherBlocked(file) {
+  try {
+    return parseBlocked2(JSON.parse(await readFile2(file, "utf8")));
+  } catch (error) {
+    throw new Error(
+      `the blocked.json of the other branch cannot be used: ${error.message}`,
+      { cause: error }
+    );
+  }
+}
 async function packagesIn(work, folder) {
-  const names = (await readdir(path2.join(work, folder))).sort();
+  const names = (await readdir(path3.join(work, folder))).sort();
   return Promise.all(
     names.map(async (file) => ({
       file,
-      bytes: await readFile(path2.join(work, folder, file))
+      bytes: await readFile2(path3.join(work, folder, file))
     }))
   );
 }
 var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-// tools/names.mts
-import { readFile as readFile2 } from "node:fs/promises";
-import path3 from "node:path";
-async function readRepository(root) {
-  const { name, site } = JSON.parse(
-    await readFile2(path3.join(root, "repository.json"), "utf8")
-  );
-  if (!name || !/^[\w.-]+\/[\w.-]+$/.test(name))
-    throw new Error("repository.json needs a name, as owner/name");
-  if (!site || !/^https:\/\/.+\/$/.test(site))
-    throw new Error("repository.json needs a site, from https:// to a last /");
-  return { name, site };
-}
-var listUrl = ({ site }) => `${site}v1/index.json`;
-var tagOf = (id, version) => `${id}-v${version}`;
-var fileOf = (id, version) => `${id}-${version}.athenapkg`;
-var downloadUrl = ({ name }, id, version) => `https://github.com/${name}/releases/download/${tagOf(id, version)}/${fileOf(id, version)}`;
-
 // tools/online.mts
 import { readFile as readFile3 } from "node:fs/promises";
 import path4 from "node:path";
-async function readKeys(root) {
-  const {
-    primary,
-    backup,
-    retired = []
-  } = JSON.parse(await readFile3(path4.join(root, "keys.json"), "utf8"));
-  if (!primary || !backup) throw new Error("keys.json needs both public keys; see SECURITY.md");
-  return { current: { primary, backup }, retired };
+async function readKeys(root, branch) {
+  const file = JSON.parse(await readFile3(path4.join(root, "keys.json"), "utf8"));
+  const keysOf = (name) => {
+    const { primary = "", backup = "", retired = [] } = file[name] ?? {};
+    return { current: { primary, backup }, retired };
+  };
+  const keys = keysOf(branch);
+  if (!keys.current.primary || !keys.current.backup)
+    throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+  const [staging, main2] = BRANCHES.map(keysOf).map(
+    ({ current, retired }) => [current.primary, current.backup, ...retired].filter(Boolean)
+  );
+  if (staging.some((key) => main2.includes(key)))
+    throw new Error("keys.json: staging and main have a key in common");
+  return keys;
 }
 function whoSigned(bytes, { current, retired }) {
   const by = (keys) => checkPackage(bytes, keys).state === "signed";
@@ -1900,12 +1960,14 @@ function mayReplace(online, next, { current, retired }) {
 // tools/sign.mts
 async function signRelease(options) {
   const { work, root, repository, key, privateKey, keys, now = /* @__PURE__ */ new Date() } = options;
+  const json = async (name) => JSON.parse(await readFile4(path5.join(root, name), "utf8"));
+  const blocked = parseBlocked2(await json("blocked.json"));
   const sources = await sourcesOf(root);
   const packages = [];
   for (const { file, bytes } of await packagesIn(work, "published")) {
     const signer = whoSigned(bytes, keys);
     if (!signer) throw new Error(`${file} is published but not signed by us`);
-    const { id, version } = named(file, bytes);
+    const { id, version } = named2(file, bytes);
     const source = sources.get(id);
     if (source?.version === version) {
       if (signer === "retired")
@@ -1922,9 +1984,11 @@ async function signRelease(options) {
   await rm(signed, { recursive: true, force: true });
   await mkdir(signed, { recursive: true });
   for (const { file, bytes } of await packagesIn(work, "unsigned")) {
-    const { id, version } = named(file, bytes);
+    const { id, version } = named2(file, bytes);
     const source = sources.get(id);
     if (!source) throw new Error(`${file} is not of a plugin that is new here`);
+    if (mayNotBeSigned([...blocked, ...options.otherBlocked], id, version))
+      throw new Error(`${id} ${version} ${NOT_SIGNED}`);
     await refuseOthers(file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
@@ -1935,10 +1999,10 @@ async function signRelease(options) {
     await writeFile(path5.join(signed, file), result);
   }
   if (sources.size) throw new Error(`no package came of ${[...sources.keys()].join(", ")}`);
-  const json = async (name) => JSON.parse(await readFile4(path5.join(root, name), "utf8"));
   const { index, files } = buildIndex({
     packages,
-    blocked: parseBlocked2(await json("blocked.json")),
+    branch: repository.branch,
+    blocked: blockedOn(blocked, repository.branch),
     order: await json("order.json"),
     // Always above the one before, whatever that was.
     serial: Math.floor(now.getTime() / 1e3),
@@ -1966,7 +2030,7 @@ async function sourcesOf(root) {
   }
   return sources;
 }
-function named(file, bytes) {
+function named2(file, bytes) {
   const { id, manifest } = readPackage({ url: file, bytes });
   if (file !== fileOf(id, manifest.version))
     throw new Error(`${file} holds ${id} ${manifest.version}`);
@@ -1988,16 +2052,21 @@ async function main(argv) {
     allowPositionals: true,
     options: {
       key: { type: "string", default: "primary" },
-      root: { type: "string", default: "." }
+      root: { type: "string", default: "." },
+      branch: { type: "string" },
+      "other-blocked": { type: "string" }
     }
   });
   const [work] = positionals;
   const pem = process.env.PLUGIN_SIGNING_KEY;
-  if (!work || !pem || values.key !== "primary" && values.key !== "backup") {
-    console.error("Usage: PLUGIN_SIGNING_KEY=<pem> sign <work folder> [--key primary|backup]");
+  const other = values["other-blocked"];
+  if (!work || !pem || !other || values.key !== "primary" && values.key !== "backup") {
+    console.error(
+      "Usage: PLUGIN_SIGNING_KEY=<pem> sign <work folder> --other-blocked <file> [--key primary|backup] [--branch staging|main]"
+    );
     process.exit(2);
   }
-  const repository = await readRepository(values.root);
+  const repository = await readRepository(values.root, publishingBranch(values.branch));
   const here = process.env.GITHUB_REPOSITORY;
   if (here && here.toLowerCase() !== repository.name.toLowerCase())
     throw new Error(`repository.json names ${repository.name}, not ${here}`);
@@ -2007,7 +2076,8 @@ async function main(argv) {
     root: values.root,
     key: values.key,
     privateKey: createPrivateKey(pem),
-    keys: await readKeys(values.root),
+    keys: await readKeys(values.root, repository.branch),
+    otherBlocked: await readOtherBlocked(other),
     online: await onlineList(repository)
   });
   console.log(`List ${index.serial} with ${index.plugins.length} plugins.`);

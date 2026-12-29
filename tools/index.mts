@@ -20,6 +20,7 @@ import {
   type StoreVersion,
 } from "@phi-ai/athena-plugin-sdk/store-index";
 import { compareVersions, compatibleApi, isVersion } from "@phi-ai/athena-plugin-sdk/version";
+import { isBranch, type Branch } from "./names.mts";
 import { readManifest } from "./plugins.mts";
 
 /** Every minor version of the interface there has been, one of each. */
@@ -42,6 +43,8 @@ export interface PublishedPackage {
  */
 export function buildIndex(input: {
   packages: readonly PublishedPackage[];
+  branch: Branch;
+  /** Those of the branch: `blockedOn`. */
   blocked: readonly BlockedEntry[];
   /** Ids in the order they are shown; the others follow by id. */
   order: readonly string[];
@@ -57,12 +60,10 @@ export function buildIndex(input: {
       throw new Error(`${read.id} ${read.entry.version} is there twice`);
     plugins.set(read.id, [...versions, read]);
   }
-  for (const { id, versions, unpublished } of input.blocked)
-    for (const version of versions)
-      if (!unpublished && !plugins.get(id)?.some(({ entry }) => entry.version === version))
-        throw new Error(
-          `blocked.json: ${id} ${version} was never published; is it a typing error?`,
-        );
+  const [problem] = neverPublished(input.blocked, input.branch, (id, version) =>
+    Boolean(plugins.get(id)?.some(({ entry }) => entry.version === version)),
+  );
+  if (problem) throw new Error(`blocked.json: ${problem}`);
   for (const id of input.order)
     if (!plugins.has(id)) throw new Error(`order.json: there is no ${id}`);
 
@@ -187,6 +188,8 @@ export function readPackage({ url, bytes }: PublishedPackage): ReadPackage {
 }
 
 export interface BlockedEntry extends BlockedVersion {
+  /** The lists that have it. Without it, those of every branch. */
+  branches?: Branch[];
   /**
    * There is no release of these: they were signed with a stolen key. Without
    * it a version that is not there is taken for a typing error.
@@ -194,23 +197,81 @@ export interface BlockedEntry extends BlockedVersion {
   unpublished?: true;
 }
 
-/** `blocked.json`, held to more than Athena asks of the list. */
+/**
+ * `blocked.json`, held to more than Athena asks of the list. It has the entries
+ * of every branch.
+ */
 export function parseBlocked(value: unknown): BlockedEntry[] {
   if (!Array.isArray(value)) throw new Error("blocked.json must be a list");
   return value.map((item: Partial<BlockedEntry> | null) => {
-    const { id, versions, reason, unpublished } = item ?? {};
+    const { id, versions, reason, branches, unpublished } = item ?? {};
     if (typeof id !== "string") throw new Error("blocked.json: an id is missing");
     if (!Array.isArray(versions) || !versions.length || !versions.every(isVersion))
       throw new Error(`blocked.json: ${id} needs a list of versions`);
     if (!reason?.en?.trim() || !Object.values(reason).every((text) => typeof text === "string"))
       throw new Error(`blocked.json: ${id} needs a reason in English`);
+    if (
+      branches !== undefined &&
+      !(Array.isArray(branches) && branches.length && branches.every(isBranch))
+    )
+      throw new Error(`blocked.json: "branches" of ${id} must name staging, main or both`);
     return {
       id,
       versions,
       reason,
+      ...(branches && { branches }),
       ...(unpublished === true && { unpublished }),
     };
   });
+}
+
+/** What the list of one branch has of them. */
+export const blockedOn = (entries: readonly BlockedEntry[], branch: Branch): BlockedEntry[] =>
+  entries.filter(({ branches }) => !branches || branches.includes(branch));
+
+/** The versions of `blockedOn` that have no release, each with what to do. */
+export function neverPublished(
+  blocked: readonly BlockedEntry[],
+  branch: Branch,
+  isPublished: (id: string, version: string) => boolean,
+): string[] {
+  const other = branch === "main" ? "staging" : "main";
+  return blocked.flatMap(({ id, versions, branches, unpublished }) =>
+    versions
+      .filter((version) => !unpublished && !isPublished(id, version))
+      .map(
+        (version) =>
+          `${id} ${version} was never published on ${branch}` +
+          (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`),
+      ),
+  );
+}
+
+/**
+ * Whether a version may not be signed any more. This takes the entries of every
+ * branch, or main would give everybody what staging found to be bad.
+ */
+export const mayNotBeSigned = (
+  entries: readonly BlockedEntry[],
+  id: string,
+  version: string,
+): boolean =>
+  entries.some(
+    // Two that differ in what follows a + are the same one to Athena.
+    (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0),
+  );
+export const NOT_SIGNED = "is blocked on staging or main: raise its version";
+
+/** The `blocked.json` the other branch has now, which a workflow got as a file. */
+export async function readOtherBlocked(file: string): Promise<BlockedEntry[]> {
+  try {
+    return parseBlocked(JSON.parse(await readFile(file, "utf8")));
+  } catch (error) {
+    throw new Error(
+      `the blocked.json of the other branch cannot be used: ${(error as Error).message}`,
+      { cause: error },
+    );
+  }
 }
 
 /** The packages in one of the folders the steps of a release hand on. */

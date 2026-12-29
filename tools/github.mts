@@ -1,7 +1,7 @@
 import type { Repository } from "./names.mts";
 
 export interface Releases {
-  /** The tags of every release that has a package. */
+  /** The tags of every release that has a package, of both branches. */
   tags(): Promise<string[]>;
   read(
     tag: string,
@@ -23,7 +23,7 @@ interface Release {
   }[];
 }
 
-/** The releases of the repository. `GITHUB_TOKEN` is needed to make one. */
+/** The releases of both branches. `GITHUB_TOKEN` is needed to make one. */
 export function githubReleases(
   repository: Repository,
   ask: typeof fetch = fetch,
@@ -99,7 +99,9 @@ export function githubReleases(
             tag_name: tag,
             name: tag,
             draft: true,
-            ...(commit && { target_commitish: commit }),
+            // Not as `target_commitish`: a workflow's token may not use a commit
+            // whose workflows are not those of the default branch.
+            ...(commit && { body: `Made from ${commit}.` }),
           }),
         })
       ).json()) as Release;

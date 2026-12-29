@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { packageOf } from "./fixtures";
-import { buildIndex, parseBlocked, sha256 } from "./index.mts";
+import { blockedOn, buildIndex, parseBlocked, sha256 } from "./index.mts";
 
 const url = (id: string, version: string) => `https://downloads.test/${id}-${version}.athenapkg`;
 const published = (id: string, version = "1.0.0", ...more: any[]) => ({
@@ -15,6 +15,7 @@ const build = (
 ) =>
   buildIndex({
     packages,
+    branch: "main",
     blocked: [],
     order: [],
     serial: 7,
@@ -229,12 +230,21 @@ test("what cannot be right is refused", () => {
 test("blocked.json is held to its form", () => {
   const good = { id: "ai.phi.a", versions: ["1.0.0"], reason: { en: "Why" } };
   assert.deepEqual(parseBlocked([good]), [good]);
+  const staging = { ...good, branches: ["staging"] };
+  const all = parseBlocked([good, staging]);
+  assert.deepEqual(all, [good, staging]);
+  assert.deepEqual(blockedOn(all, "staging"), all);
+  assert.deepEqual(blockedOn(all, "main"), [good]);
   for (const [value, words] of [
     [{}, /must be a list/],
     [[null], /an id is missing/],
     [[{ ...good, versions: [] }], /needs a list of versions/],
     [[{ ...good, versions: ["1.x"] }], /needs a list of versions/],
     [[{ ...good, reason: { ja: "x" } }], /needs a reason in English/],
+    [[{ ...good, branches: [] }], /"branches" of ai\.phi\.a/],
+    [[{ ...good, branches: ["staging", "beta"] }], /"branches" of ai\.phi\.a/],
+    [[{ ...good, branches: "staging" }], /"branches" of ai\.phi\.a/],
+    [[{ ...good, branches: null }], /"branches" of ai\.phi\.a/],
   ] as const)
     assert.throws(() => parseBlocked(value), words);
 });

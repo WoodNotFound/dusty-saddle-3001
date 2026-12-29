@@ -26,7 +26,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 // tools/publish.mts
-import { readFile as readFile4 } from "node:fs/promises";
+import { cp, lstat, readFile as readFile4, rm, writeFile } from "node:fs/promises";
 import path4 from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -96,7 +96,9 @@ function githubReleases(repository, ask = fetch, token = process.env.GITHUB_TOKE
           tag_name: tag,
           name: tag,
           draft: true,
-          ...commit && { target_commitish: commit }
+          // Not as `target_commitish`: a workflow's token may not use a commit
+          // whose workflows are not those of the default branch.
+          ...commit && { body: `Made from ${commit}.` }
         })
       })).json();
       const upload = new URL(draft.upload_url.replace(/\{.*$/, ""));
@@ -119,8 +121,8 @@ function githubReleases(repository, ask = fetch, token = process.env.GITHUB_TOKE
 
 // tools/index.mts
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import path from "node:path";
+import { readdir, readFile as readFile2 } from "node:fs/promises";
+import path2 from "node:path";
 
 // node_modules/.pnpm/fflate@0.8.2/node_modules/fflate/esm/index.mjs
 import { createRequire } from "module";
@@ -1634,6 +1636,48 @@ function localized(value) {
   return texts.length ? Object.fromEntries(texts) : void 0;
 }
 
+// tools/names.mts
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+var BRANCHES = ["staging", "main"];
+var isBranch = (value) => BRANCHES.includes(value);
+var folderOf = (branch) => branch === "main" ? "" : `${branch}/`;
+async function readRepository(root, branch) {
+  const { name, branches } = JSON.parse(
+    await readFile(path.join(root, "repository.json"), "utf8")
+  );
+  if (!name || !/^[\w.-]+\/[\w.-]+$/.test(name))
+    throw new Error("repository.json needs a name, as owner/name");
+  const read = (of) => {
+    const { site, tagPrefix } = branches?.[of] ?? {};
+    if (!site || !/^https:\/\/.+\/$/.test(site))
+      throw new Error(`repository.json needs a site for ${of}, from https:// to a last /`);
+    if (tagPrefix === void 0 || !/^(?:[a-z0-9-]+\/)?$/.test(tagPrefix))
+      throw new Error(`repository.json needs a tagPrefix for ${of}, which is "" or ends in /`);
+    return { name, branch: of, site, tagPrefix };
+  };
+  const [staging, main2] = [read("staging"), read("main")];
+  if (staging.site !== main2.site + folderOf("staging"))
+    throw new Error(`repository.json needs the site of staging at ${main2.site}staging/`);
+  if (staging.tagPrefix === main2.tagPrefix)
+    throw new Error("repository.json needs another tagPrefix for each branch");
+  return branch === "main" ? main2 : staging;
+}
+function publishingBranch(value, env = process.env) {
+  if (value !== void 0) return named(value);
+  const { GITHUB_REF_NAME: ref } = env;
+  if (isBranch(ref)) return ref;
+  throw new Error(
+    `only staging and main are published, ${ref ? `not ${ref}` : "so name one with --branch"}`
+  );
+}
+function named(value) {
+  if (isBranch(value)) return value;
+  throw new Error(`--branch is staging or main, not ${value}`);
+}
+var listUrl = ({ site }) => `${site}v1/index.json`;
+var tagOf = ({ tagPrefix }, id, version) => `${tagPrefix}${id}-v${version}`;
+
 // tools/plugins.mts
 var MAX_README_BYTES = 256 * 1024;
 function readManifest(text) {
@@ -1700,43 +1744,34 @@ function readPackage({ url, bytes }) {
   };
 }
 async function packagesIn(work, folder) {
-  const names = (await readdir(path.join(work, folder))).sort();
+  const names = (await readdir(path2.join(work, folder))).sort();
   return Promise.all(
     names.map(async (file) => ({
       file,
-      bytes: await readFile(path.join(work, folder, file))
+      bytes: await readFile2(path2.join(work, folder, file))
     }))
   );
 }
 var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-// tools/names.mts
-import { readFile as readFile2 } from "node:fs/promises";
-import path2 from "node:path";
-async function readRepository(root) {
-  const { name, site } = JSON.parse(
-    await readFile2(path2.join(root, "repository.json"), "utf8")
-  );
-  if (!name || !/^[\w.-]+\/[\w.-]+$/.test(name))
-    throw new Error("repository.json needs a name, as owner/name");
-  if (!site || !/^https:\/\/.+\/$/.test(site))
-    throw new Error("repository.json needs a site, from https:// to a last /");
-  return { name, site };
-}
-var listUrl = ({ site }) => `${site}v1/index.json`;
-var tagOf = (id, version) => `${id}-v${version}`;
-
 // tools/online.mts
 import { readFile as readFile3 } from "node:fs/promises";
 import path3 from "node:path";
-async function readKeys(root) {
-  const {
-    primary,
-    backup,
-    retired = []
-  } = JSON.parse(await readFile3(path3.join(root, "keys.json"), "utf8"));
-  if (!primary || !backup) throw new Error("keys.json needs both public keys; see SECURITY.md");
-  return { current: { primary, backup }, retired };
+async function readKeys(root, branch) {
+  const file = JSON.parse(await readFile3(path3.join(root, "keys.json"), "utf8"));
+  const keysOf = (name) => {
+    const { primary = "", backup = "", retired = [] } = file[name] ?? {};
+    return { current: { primary, backup }, retired };
+  };
+  const keys = keysOf(branch);
+  if (!keys.current.primary || !keys.current.backup)
+    throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+  const [staging, main2] = BRANCHES.map(keysOf).map(
+    ({ current, retired }) => [current.primary, current.backup, ...retired].filter(Boolean)
+  );
+  if (staging.some((key) => main2.includes(key)))
+    throw new Error("keys.json: staging and main have a key in common");
+  return keys;
 }
 async function onlineList(repository, ask = fetch) {
   const response = await ask(listUrl(repository));
@@ -1779,11 +1814,11 @@ function mayReplace(online, next, { current, retired }) {
 
 // tools/publish.mts
 async function uploadPackages(options) {
-  const { work, releases } = options;
+  const { work, repository, releases } = options;
   const uploaded = [];
   for (const { file, bytes } of await packagesIn(work, "signed")) {
     const { id, manifest } = readPackage({ url: file, bytes });
-    const tag = tagOf(id, manifest.version);
+    const tag = tagOf(repository, id, manifest.version);
     const expected = sha256(bytes);
     const isThere = async () => {
       const release = await releases.read(tag);
@@ -1804,12 +1839,39 @@ async function readyToDeploy(options) {
   const { work, repository, keys } = options;
   mayReplace(await onlineList(repository, options.fetch), await newList(work), keys);
 }
+async function placeSite(options) {
+  const { work, site, repository, keys } = options;
+  const list = `${folderOf(repository.branch)}v1`;
+  const there = path4.join(site, list);
+  for (const name of /* @__PURE__ */ new Set([list.split("/")[0], list])) {
+    const file = await lstat(path4.join(site, name)).catch(orMissing);
+    if (file?.isSymbolicLink()) throw new Error(`${name} in the site is a link`);
+  }
+  const before = await readFile4(path4.join(there, "index.json"), "utf8").catch(orMissing);
+  mayReplace(before, await newList(work), keys);
+  await rm(there, { recursive: true, force: true });
+  await cp(path4.join(work, "site", "v1"), there, { recursive: true });
+  const plain = path4.join(site, ".nojekyll");
+  await rm(plain, { recursive: true, force: true });
+  await writeFile(plain, "");
+}
+function orMissing(error) {
+  if (error.code !== "ENOENT") throw error;
+}
 async function confirmRelease(options) {
-  const { work, repository, tries = 60, pause = 15e3 } = options;
+  const { work, repository, keys, tries = 60, pause = 15e3 } = options;
   const expected = await newList(work);
+  const follows = (online) => {
+    try {
+      mayReplace(expected, online, keys);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   for (let left = tries; left > 0; left--) {
     const online = await onlineList(repository, options.fetch).catch(() => void 0);
-    if (online === expected) return;
+    if (online !== void 0 && follows(online)) return;
     if (left > 1) await sleep(pause);
   }
   throw new Error("the new list is not online yet");
@@ -1818,29 +1880,29 @@ async function main(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { root: { type: "string", default: "." } }
+    options: { root: { type: "string", default: "." }, branch: { type: "string" } }
   });
-  const [command, work] = positionals;
-  const repository = () => readRepository(values.root);
-  if (work && command === "upload")
-    console.log(
-      (await uploadPackages({
-        work,
-        releases: githubReleases(await repository())
-      })).join("\n") || "Every package is there already."
+  const [command = "", work, site] = positionals;
+  if (!work || !["upload", "ready", "place", "confirm"].includes(command) || command === "place" !== Boolean(site)) {
+    console.error(
+      "Usage: publish <upload|ready|place|confirm> <work folder> [<site checkout, for place>] [--branch staging|main]"
     );
-  else if (work && command === "ready")
-    await readyToDeploy({
-      work,
-      repository: await repository(),
-      keys: await readKeys(values.root)
-    });
-  else if (work && command === "confirm")
-    await confirmRelease({ work, repository: await repository() });
-  else {
-    console.error("Usage: publish <upload|ready|confirm> <work folder>");
     process.exit(2);
   }
+  const repository = await readRepository(values.root, publishingBranch(values.branch));
+  if (command === "upload") {
+    const uploaded = await uploadPackages({
+      work,
+      repository,
+      releases: githubReleases(repository)
+    });
+    console.log(uploaded.join("\n") || "Every package is there already.");
+    return;
+  }
+  const keys = await readKeys(values.root, repository.branch);
+  if (command === "ready") await readyToDeploy({ work, repository, keys });
+  else if (command === "place") await placeSite({ work, site, repository, keys });
+  else await confirmRelease({ work, repository, keys });
 }
 
 // <stdin>

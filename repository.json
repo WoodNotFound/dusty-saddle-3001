@@ -1,4 +1,10 @@
 {
   "name": "phibrowser/athena-plugins",
-  "site": "https://phibrowser.github.io/athena-plugins/"
+  "branches": {
+    "main": { "site": "https://phibrowser.github.io/athena-plugins/", "tagPrefix": "" },
+    "staging": {
+      "site": "https://phibrowser.github.io/athena-plugins/staging/",
+      "tagPrefix": "staging/"
+    }
+  }
 }

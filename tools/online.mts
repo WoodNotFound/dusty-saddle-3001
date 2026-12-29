@@ -9,7 +9,7 @@ import {
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
 import { parseStoreIndex, type StoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
-import { listUrl, type Repository } from "./names.mts";
+import { BRANCHES, listUrl, type Branch, type Repository } from "./names.mts";
 
 export interface OurKeys {
   current: PublicKeys;
@@ -17,16 +17,25 @@ export interface OurKeys {
   retired: readonly string[];
 }
 
-export async function readKeys(root: string): Promise<OurKeys> {
-  const {
-    primary,
-    backup,
-    retired = [],
-  } = JSON.parse(await readFile(path.join(root, "keys.json"), "utf8")) as PublicKeys & {
-    retired?: string[];
+/** The keys of one branch. The other branch must have none of them. */
+export async function readKeys(root: string, branch: Branch): Promise<OurKeys> {
+  const file = JSON.parse(await readFile(path.join(root, "keys.json"), "utf8")) as Partial<
+    Record<Branch, Partial<PublicKeys> & { retired?: string[] }>
+  >;
+  const keysOf = (name: Branch): OurKeys => {
+    const { primary = "", backup = "", retired = [] } = file[name] ?? {};
+    return { current: { primary, backup }, retired };
   };
-  if (!primary || !backup) throw new Error("keys.json needs both public keys; see SECURITY.md");
-  return { current: { primary, backup }, retired };
+  const keys = keysOf(branch);
+  if (!keys.current.primary || !keys.current.backup)
+    throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+  // Or the Athena of everybody would take what staging signs without approval.
+  const [staging, main] = BRANCHES.map(keysOf).map(({ current, retired }) =>
+    [current.primary, current.backup, ...retired].filter(Boolean),
+  );
+  if (staging!.some((key) => main!.includes(key)))
+    throw new Error("keys.json: staging and main have a key in common");
+  return keys;
 }
 
 /** Whether a published package is ours, and whether Athena still takes it. */

@@ -1,25 +1,18 @@
 # Community plugins
 
-A plugin by somebody else than us goes to `community/<author>/<name>/`, where
+A plugin by somebody else than us has its folder at `community/<author>/<name>/`, where
 `<author>` is your GitHub user name in lower case. It has the same files as one in
-`plugins/`, the id `community.<author>.<name>`, and is checked, packed and signed
-in the same way.
+`plugins/`, the id `community.<author>.<name>`, and is checked and packed in the same way.
 
-Athena does not show community plugins yet. That starts when the review below
-and the blocking of a version have been tried out. Pull requests are welcome
-before that.
+**Not open yet.** Community plugins get a repository of their own. We say here when it takes
+them; until then please open no pull request with one, here or there. You can already
+write a plugin with our guides, and install its package from the file:
 
-- We take the source, in a pull request. We take no built packages and no links to
-  another repository: the reviewer has to see all the code.
-- Change only files in your own folder. A change of `shared/`, `sdk/` or `tools/`
-  is a pull request of its own.
-- You may use `sdk/` and `shared/`. Say in the pull request why you need a new
-  dependency.
-- Every change is a pull request with a higher version, and is reviewed again.
-- Give it a name and an icon that nobody takes for one of ours or for the
-  service's own.
+- [Writing a model provider](../docs/model-providers.md)
+- [Writing a tool plugin](../docs/tool-plugins.md)
+- [Writing an IM bot plugin](../docs/im-bot-plugins.md)
 
-## What the review looks at
+## What the review will look at
 
 1. It sends requests only to the addresses its introduction names, and a key only
    to the service it belongs to.
