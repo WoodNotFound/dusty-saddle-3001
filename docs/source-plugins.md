@@ -29,7 +29,12 @@ New content of these accounts is not watched yet: `watches` can only be `false`.
 
 There is no template of its own yet. Copy [`templates/tool`](../templates/tool) to
 `community/<author>/<name>/` as the [tool guide](tool-plugins.md#start-from-the-template)
-says, then replace `contributes` and the code with what follows.
+says. Take out `settings`, or people are asked for that key too, and replace `contributes` and
+the code with what follows.
+
+A whole plugin to read beside this guide is
+[`test-support/todoist-source`](../test-support/todoist-source): Todoist, connected with a key,
+with its tests. It is an example and is not published.
 
 ## The manifest
 
@@ -125,15 +130,18 @@ The plugin is given every value, the keys too. So a `secret` has neither `sendTo
 }
 ```
 
-| Field                          | What it is                                                                                                              |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `authorizationUrl`, `tokenUrl` | `https` addresses, without a user name or a `#`                                                                         |
-| `scopes`                       | One scope in each text. Ask only for what the actions need: people have to sign in again when you add one               |
-| `clientId`                     | Of the app you registered at the service. Without it, each person fills in the client ID and secret of an app of theirs |
-| `redirectPort`                 | 1024 to 65535, for a service that wants to know the whole address people come back to. Otherwise any free port is used  |
+| Field                          | What it is                                                                                                                                                                                                 |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authorizationUrl`, `tokenUrl` | `https` addresses, without a user name or a `#`. A query in `authorizationUrl` is kept: some services give a refresh token only when asked with `?access_type=offline`                                     |
+| `scopes`                       | One scope in each text; Athena puts spaces between them. For a service that wants commas, write all of them in one text. Ask only for what the actions need: people have to sign in again when you add one |
+| `clientId`                     | Of the app you registered at the service. Without it, each person fills in the client ID of an app of theirs, and its secret if it has one                                                                 |
+| `redirectPort`                 | 1024 to 65535, for a service that wants to know the whole address people come back to. Otherwise any free port is used                                                                                     |
 
 With a `redirectPort`, register exactly `http://127.0.0.1:<port>/oauth/callback` at the
 service. `localhost` is another address to it.
+
+`tokenUrl` has to answer with JSON that has `access_token` at its top level. Without `expires_in`
+Athena takes the token for one that never ends, and does not refresh it.
 
 There is no place for a client secret, because anybody can read a manifest. Register an
 app that needs none, or leave `clientId` out.
@@ -166,6 +174,7 @@ something about it seems wrong.
 | Add a task to the person's own list               | `false`         | Nobody else sees it                                  |
 | Mark something as read                            | `false`         | Only the person's own view changes                   |
 | Assign a task to somebody                         | leave it out    | The service tells them                               |
+| Complete a task that may be in a shared list      | leave it out    | Others see it, and whoever assigned it may be told   |
 | Comment on a shared page                          | leave it out    | Others read it, and some get a message               |
 | Add a task to any list, which may be a shared one | leave it out    | It depends on the input. When in doubt, leave it out |
 
@@ -183,37 +192,51 @@ can tell what they returned. So this is not `true` as for a tool, but says where
 | `records`  | Where the records are: one, or a list. Left out, `data` itself is the record or the list                       |
 | `objectId` | The id of a record. Required                                                                                   |
 | `link`     | The address of its page                                                                                        |
-| `thread`   | The id of the conversation or page it belongs to                                                               |
+| `thread`   | The id of what it is part of: a conversation, a page, a list or a project                                      |
 | `actor`    | The id of whoever wrote or made it                                                                             |
 | `absent`   | `"thread"`, `"actor"` or both: what the service does not have. Each of the two is either here or has its paths |
 
 `records` is one path; the others are lists of paths into one record. The parts of a path are
-divided by dots, such as `creator.id`. The first path that gives a text is taken. **Only text
-counts**: when the service gives a number, make a text of it before you return it.
+divided by dots, such as `creator.id`. The first path that has a value decides, and `null` is none.
+**Only text counts**: when that value is a number or a blank text, the whole answer is withheld,
+whatever a later path has. So make a text of a number before you return it, but not of what is
+missing: `String(null)` is the text `null`. A path that goes through a list finds nothing, so an
+`actor` cannot be a list of people.
 
 Use the ids the service itself gives, which never change, and the same ones everywhere: the
 `actor` of what the person wrote is the `id` that `identify` returned.
 
 **One record without what the marks promise, and Athena uses nothing of the whole answer.** It
 needs an `objectId`, and a `thread` and an `actor` unless they are in `absent`. So leave out a
-record that has none before you return the others.
+record that has none before you return the others, and return how many there were: in a
+conversation, people would miss them.
 
 `thread` and `actor` are for later. For now people can only tell Athena to leave out a whole
 account. Once accounts of these sources can be watched, they can leave out a conversation or
-somebody too, and an action that has it in `absent` is then not used for that account. So write
-`absent` only when the service really has no such thing.
+somebody too. Then Athena takes out those records, and with them all that stands beside the records,
+such as a cursor or a count. An action that has it in `absent` is still called, but its answer is
+withheld. So write `absent` only when the service really has no such thing. Example Tasks has one
+list for each person, and so no `thread`.
 
 ## The code
 
 ```ts
-import type { AthenaPlugin, SourceAccount } from "@phi-ai/athena-plugin-sdk/athena-plugin";
+import type {
+  AthenaPlugin,
+  PluginManifest,
+  SourceAccount,
+} from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { SourceSignInNeeded } from "@phi-ai/athena-plugin-sdk/errors";
+import manifest from "../athena-plugin.json";
 
 async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
   const response = await fetch(`https://api.example.com/v1${path}`, {
     ...init,
     // Of an oauth2 account: `Bearer ${await account.token()}`.
-    headers: { authorization: `Bearer ${account.fields.apiKey}` },
+    headers: {
+      authorization: `Bearer ${account.fields.apiKey}`,
+      "content-type": "application/json",
+    },
     redirect: "error",
   });
   if (response.status === 401) throw new SourceSignInNeeded();
@@ -246,6 +269,12 @@ const activate: AthenaPlugin["activate"] = (api) => {
     },
   });
 };
+
+export const plugin: AthenaPlugin = {
+  // TypeScript cannot see by itself that the file has exactly one source.
+  manifest: manifest as unknown as PluginManifest,
+  activate,
+};
 ```
 
 - **`account`** is the one account the call is for: its `id` and `name` in Athena, what the
@@ -263,12 +292,16 @@ const activate: AthenaPlugin["activate"] = (api) => {
   the service said.
 - **`revoke`** is optional. It withdraws the key or the token at the service when the account is
   disconnected. Athena waits ten seconds at most, for all accounts together, and forgets the
-  account in any case. Without it, people are told to do that at the service themselves.
-- **`signal`** is aborted when the person stops or the time is over. Pass it on to every request.
+  account in any case. Throw when the service did not do it. Then, and without `revoke`, people are
+  told to do it at the service themselves. `token()` may give a token here that was just refreshed,
+  and throws when the sign-in is no longer good.
+- **`signal`** is aborted when the person stops or the time is over, for an action after 60 seconds.
+  Pass it on to every request.
 - **Errors.** Throw `SourceSignInNeeded` when the service no longer takes the key or token: Athena
   then asks the person to sign in again. For anything else throw an `Error` whose message says
-  what went wrong and what can be done about it. Do not try a `write` again by yourself: it may
-  have worked.
+  what went wrong and what can be done about it. In a conversation the model reads the first 200
+  characters or so; in the background it reads only one fixed sentence. Do not try a `write` again
+  by yourself: it may have worked.
 
 ### You are given the keys
 
@@ -311,26 +344,40 @@ the data goes, tests, and an icon.
 
 `createTestApi` of `@phi-ai/athena-plugin-sdk/testing` has what was registered in `sources`. A test
 makes the account itself, and answers for the service with a server on `127.0.0.1` or a `fetch` of
-its own; no test asks the real one or holds a real key:
+its own; no test asks the real one or holds a real key. Your code asks with the global `fetch`, so
+that is the one to replace, not the one `createTestApi` is given:
 
 ```ts
-const { api, sources } = createTestApi({ manifest, fetch: async () => new Response() });
-await plugin.activate(api);
-const source = sources.get("tasks")!;
-const account = {
-  id: "1",
-  name: "Me",
-  fields: { apiKey: "a-key-for-tests" },
-  token: async () => assert.fail("this account has no token"),
-};
-const { signal } = new AbortController();
-assert.deepEqual(await source.identify(account, { signal }), { id: "7", name: "me@example.com" });
+test("an account is known by the service's own id", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "https://api.example.com/v1/me");
+    return Response.json({ id: 7, email: "me@example.com" });
+  });
+  const { api, sources } = createTestApi({
+    manifest: plugin.manifest,
+    fetch: async () => assert.fail("a source does not use this one"),
+  });
+  await plugin.activate(api);
+  const source = sources.get("tasks")!;
+  const account = {
+    id: "1",
+    name: "Me",
+    fields: { apiKey: "a-key-for-tests" },
+    token: async () => assert.fail("this account has no token"),
+  };
+  const { signal } = new AbortController();
+  assert.deepEqual(await source.identify(account, { signal }), { id: "7", name: "me@example.com" });
+});
 ```
+
+An action is called with
+`source.actions.find_tasks!({ text: "milk" } as never, { account, signal })`.
 
 Registering refuses a source or an action the manifest does not declare, and one that is missing.
 It does not check the input against `inputSchema`, nor the marks against what an action returned:
-test that each path leads to a text. Test at least a good answer, a key that is refused
-(`SourceSignInNeeded`), and that a failure is thrown.
+test that each path leads to a text, as `assertMarked` in the
+[tests of the example](../test-support/todoist-source/src/index.test.ts) does. Test at least a good
+answer, a key that is refused (`SourceSignInNeeded`), and that a failure is thrown.
 
 ## Try it in Athena
 
