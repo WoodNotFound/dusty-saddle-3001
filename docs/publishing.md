@@ -211,10 +211,10 @@ none. A change of the code in `sdk/` or `shared/` still does, as below.
   changed. The check names the plugins.
 - An update inside a major version is installed without asking. So these need a new
   major version, and the check finds them:
-  - **Fields**: one that is gone, has another type or is newly required; another
-    address for a key; another `default` of a `url`; an option of a `select` that is
-    gone or has another address; a `number` that takes fewer numbers; a
-    `modelChoice` that needs more of a model.
+  - **Fields** of settings, connections and bots: one that is gone, has another type or
+    is newly required; another address for a key; another `default` of a `url`; an
+    option of a `select` that is gone or has another address; a `number` that takes
+    fewer numbers; a `modelChoice` that needs more of a model.
   - **Providers**: one that is gone, no longer has one of its abilities, or starts
     or stops having connections.
   - **Tools**: one that is gone, a new or old one that now changes things, one that
@@ -222,7 +222,9 @@ none. A change of the code in `sdk/` or `shared/` still does, as below.
   - **Data sources with their own code**: an action that is gone, now changes things, no
     longer asks each time or may now be used in investigations; an input that is newly
     required; and whatever makes every account sign in again
-    ([the list](source-plugins.md#when-a-new-major-version-is-needed)).
+    ([the list](source-plugins.md#when-a-new-major-version-is-needed)). In its form that
+    is a field that is newly required or has another type, or an option that is gone.
+    A field that is gone is not.
   - **Others**: a new host of an IM channel, a data source that now watches the
     accounts, and a key the plugin is newly given itself.
 - Data the plugin saved itself in another form needs one too; no check sees that.

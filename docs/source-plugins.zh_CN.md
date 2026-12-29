@@ -100,7 +100,7 @@ Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `f
 
 ### 填表单
 
-`"type": "fields"` 让用户填 Key，以及区分账号需要的其他内容。字段只能是 `text`、`url`、`select` 和 `secret`，设置里的其他类型都会被拒绝。`label` 和 `description` 必须有英文。
+`"type": "fields"` 让用户填 Key，以及区分账号需要的其他内容。字段只能是 `text`、`url`、`select` 和 `secret`，设置里的其他类型都会被拒绝，选项里也不能写 `origin`。`label` 和 `description` 必须有英文。
 
 填的内容全部交给插件，包括 Key。所以 `secret` 不写 `sendTo`，也不写 `givenToPlugin`；用户安装前会看到插件能拿到这个 Key。
 
@@ -140,7 +140,7 @@ Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `f
 | `reachesOthers` | 只能写在 `write` 的操作上，而且只能是 `false`，见下文                                                              |
 | `investigation` | 只能写在 `read` 的操作上，见[下文](#investigation)                                                                 |
 
-Athena 会给每个操作加一个参数 `account`，写明用哪个账号，调用你的代码之前再去掉。操作自己不能有同名的参数。
+Athena 会给每个操作加一个参数 `account`，写明用哪个账号，调用你的代码之前再去掉。操作自己不能有同名的参数。为了看得出有没有，参数都要写在 `properties` 里：`inputSchema` 的最外层不能用 `$ref`、`then`、`else`、`dependencies` 和 `dependentSchemas`。
 
 ### `reachesOthers`
 
@@ -158,7 +158,7 @@ Athena 会给每个操作加一个参数 `account`，写明用哪个账号，调
 
 ### `investigation`
 
-Athena 在提醒用户之前，可能会先在后台核实情况，这时没有人可以问。它只用写了 `investigation` 的操作，而且要认得出返回的是什么，因为用户可以让 Athena 不看某个账号、某个会话或某个人。所以这里不像工具那样写 `true`，而是写明这些内容在 `data` 的什么位置：
+Athena 在提醒用户之前，可能会先在后台核实情况，这时没有人可以问。它只用写了 `investigation` 的操作，而且要认得出返回的是什么。所以这里不像工具那样写 `true`，而是写明这些内容在 `data` 的什么位置：
 
 | 字段       | 说明                                                                                 |
 | ---------- | ------------------------------------------------------------------------------------ |
@@ -171,9 +171,11 @@ Athena 在提醒用户之前，可能会先在后台核实情况，这时没有�
 
 `records` 是一个位置，其他几项是列表，写的是在一条记录里的位置。位置的各级用点隔开，例如 `creator.id`。从前往后，用第一个取得到文字的。**只认文字**：服务给的是数字时，先转成文字再返回。
 
-编号要用服务自己给的、不会变的那一种，而且处处一致：用户自己写的内容，`actor` 就是 `identify` 返回的 `id`。如果一处用邮箱，另一处用编号，用户不想让 Athena 看的人就挡不住了。
+编号要用服务自己给的、不会变的那一种，而且处处一致：用户自己写的内容，`actor` 就是 `identify` 返回的 `id`。
 
-按这些位置取不到内容的记录，Athena 不会用。某一项写在 `absent` 里，而用户又对这个账号设过不看哪个会话或哪个人，对应的操作也不会用。所以服务确实没有这一项时，才写进 `absent`。
+**只要有一条记录缺了这里写明的内容，整次返回的结果 Athena 都不会用**。每条记录都要有 `objectId`；`thread` 和 `actor` 没有写进 `absent` 的，也必须有。所以返回之前，先去掉缺内容的记录。
+
+`thread` 和 `actor` 是给以后用的。现在用户只能让 Athena 不看整个账号。等这类账号可以关注新内容以后，用户还能让 Athena 不看某个会话或某个人；到那时，如果操作把对应的那一项写进了 `absent`，这个账号就不会用这个操作。所以服务确实没有这一项时，才写进 `absent`。
 
 ## 写代码
 
@@ -236,14 +238,14 @@ const activate: AthenaPlugin["activate"] = (api) => {
 
 大版本要用户同意后才会更新，更新前会告诉用户有什么变化。下面这些改动要升大版本：
 
-- 登录方式变了，每个账号都要重新登录：新增权限，换了 `authorizationUrl`、`tokenUrl` 或 `clientId`，在填表单和网页登录之间换了，多了必填的字段，或者把字段改成 `secret`、把 `secret` 改成别的类型；
+- 登录方式变了，每个账号都要重新登录：新增权限，换了 `authorizationUrl`、`tokenUrl` 或 `clientId`，在填表单和网页登录之间换了，多了必填的字段，字段换了类型，或者 `select` 少了一个选项；
 - 新增一个 `write` 操作，或者把操作从 `read` 改成 `write`；
 - 给原来没有 `"reachesOthers": false` 的操作加上它；
 - 给原来没有 `investigation` 的操作加上它；
 - 多要一个原来不要的 Key；
 - 删掉操作、给操作改名，或者多了一个必填的参数。
 
-换 `redirectPort`、改文字、减少权限、去掉一个字段都不用。这些改动 `pnpm check` 都查得出来。
+换 `redirectPort`、改文字、减少权限、增加选项、增加可以不填的字段（`secret` 除外）、去掉一个字段都不用。这些改动 `pnpm check` 都查得出来。
 
 ## 审查时看什么
 

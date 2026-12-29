@@ -105,7 +105,7 @@ A part Athena does not know is refused here rather than ignored.
 
 `"type": "fields"` asks the person for a key, and for whatever else tells the account
 apart. A field is a `text`, `url`, `select` or `secret`; the other types of the settings
-are refused. Labels and descriptions need English.
+are refused, and so is an `origin` on an option. Labels and descriptions need English.
 
 The plugin is given every value, the keys too. So a `secret` has neither `sendTo` nor
 `givenToPlugin`, and people are told before they install the plugin that it gets the key.
@@ -150,7 +150,9 @@ An action has the `name`, `title`, `description` and `inputSchema` of a
 | `investigation` | Only on a `read`. See [below](#investigation)                                                                                                      |
 
 Athena adds an input `account` to every action, with the name of the account, and takes it
-out again before your code is called. An action cannot have an input of that name.
+out again before your code is called. An action cannot have an input of that name. So that this
+can be seen, all inputs are in `properties`: the top level of `inputSchema` takes no `$ref`,
+`then`, `else`, `dependencies` or `dependentSchemas`.
 
 ### `reachesOthers`
 
@@ -172,9 +174,9 @@ A wrong `false` lets Athena write to people without a question. A review looks a
 ### `investigation`
 
 Before Athena tells a person about something, it may look into it in the background, where
-nobody is there to ask. It uses only actions with `investigation`, and only as far as it can
-tell what they returned: people can tell Athena to leave out an account, a conversation or
-somebody. So it is not `true` as for a tool, but says where these are in `data`:
+nobody is there to ask. It uses only actions with `investigation`, and only answers in which it
+can tell what they returned. So this is not `true` as for a tool, but says where things are in
+`data`:
 
 | Field      | What it is                                                                                                     |
 | ---------- | -------------------------------------------------------------------------------------------------------------- |
@@ -190,12 +192,16 @@ divided by dots, such as `creator.id`. The first path that gives a text is taken
 counts**: when the service gives a number, make a text of it before you return it.
 
 Use the ids the service itself gives, which never change, and the same ones everywhere: the
-`actor` of what the person wrote is the `id` that `identify` returned. With an email address in
-one place and an id in the other, somebody the person wanted left out would not be.
+`actor` of what the person wrote is the `id` that `identify` returned.
 
-A record without what the marks promise is not used, and neither is an action for an account
-where the person left out something of a kind that is in `absent`. So write `absent` only when
-the service really has no such thing.
+**One record without what the marks promise, and Athena uses nothing of the whole answer.** It
+needs an `objectId`, and a `thread` and an `actor` unless they are in `absent`. So leave out a
+record that has none before you return the others.
+
+`thread` and `actor` are for later. For now people can only tell Athena to leave out a whole
+account. Once accounts of these sources can be watched, they can leave out a conversation or
+somebody too, and an action that has it in `absent` is then not used for that account. So write
+`absent` only when the service really has no such thing.
 
 ## The code
 
@@ -278,14 +284,16 @@ when you
 
 - need another way to sign in, so that every account has to do it again: a new scope, another
   `authorizationUrl`, `tokenUrl` or `clientId`, a form instead of a web page or the other way
-  round, a field that is newly required, or one that becomes a `secret` or stops being one;
+  round, a field that is newly required or has another type, or a `select` that has lost an
+  option;
 - add a `write` action, or change one from `read` to `write`;
 - put `"reachesOthers": false` on an action that did not have it;
 - set `investigation` on an action that did not have it;
 - ask for a key you did not ask for before;
 - remove or rename an action, or require an input it did not need before.
 
-Another `redirectPort`, other texts, fewer scopes and a field that is gone need none.
+Another `redirectPort`, other texts, fewer scopes, a new option, a new field that may be left
+empty and is no `secret`, and a field that is gone need none.
 `pnpm check` finds all of these.
 
 ## What a review looks at
