@@ -1,6 +1,6 @@
 {
   "name": "@phi-ai/athena-plugin-sdk",
-  "version": "1.1.0",
+  "version": "1.2.0-beta.1",
   "private": true,
   "description": "The interface between Athena and its plugins",
   "license": "Apache-2.0",
@@ -16,6 +16,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
     "./address-class": "./src/address-class.ts",
     "./athena-plugin": "./src/athena-plugin.ts",
@@ -33,6 +34,7 @@
     "./package-format": "./src/package-format.ts",
     "./request-images": "./src/request-images.ts",
     "./socket-request": "./src/socket-request.ts",
+    "./source-changes": "./src/source-changes.ts",
     "./store-index": "./src/store-index.ts",
     "./testing": "./src/testing.ts",
     "./version": "./src/version.ts",

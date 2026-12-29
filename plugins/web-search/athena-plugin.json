@@ -1,7 +1,7 @@
 {
   "manifestVersion": 1,
   "id": "ai.phi.web-search",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "engines": { "athenaPluginApi": "^1.1.0" },
   "meta": {
     "name": { "en": "Tavily Web Search", "zh_CN": "Tavily 网页搜索" },

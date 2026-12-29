@@ -99,6 +99,50 @@ test("no version is for another service, nor are two plugins for one", async (t)
   ]);
 });
 
+test("two plugins may bring a source of one name, and each asks for a major version", async (t) => {
+  const source = (id: string, version = "1.0.0", scopes = ["read"]) =>
+    manifestOf(id, version, {
+      engines: { athenaPluginApi: "^1.2.0" },
+      contributes: {
+        toolSummary: "Finds tasks.",
+        sources: [
+          {
+            id: "tasks",
+            name: { en: "Tasks" },
+            auth: {
+              type: "oauth2",
+              authorizationUrl: "https://a.test/authorize",
+              tokenUrl: "https://a.test/token",
+              scopes,
+            },
+            actions: [
+              {
+                name: "find",
+                title: { en: "Find" },
+                description: "Finds.",
+                effect: "read",
+                inputSchema: { type: "object" },
+              },
+            ],
+          },
+        ],
+      },
+    });
+  const root = await workspace(t);
+  await writePlugin(root, "plugins/a", source("ai.phi.a"));
+  await writePlugin(root, "plugins/b", source("ai.phi.b"));
+  assert.deepEqual(await checkPlugins(root, []), []);
+  const before = { manifest: source(ID) };
+  only(
+    await check(t, { manifest: source(ID, "1.1.0", ["read", "write"]) }, before),
+    /sign in again, for the scopes write: this needs a new major version/,
+  );
+  assert.deepEqual(
+    await check(t, { manifest: source(ID, "2.0.0", ["read", "write"]) }, before),
+    [],
+  );
+});
+
 test("a change of shared code names every plugin that has it", async (t) => {
   const root = await workspace(t);
   const code = `import { word } from "../../../shared/word";

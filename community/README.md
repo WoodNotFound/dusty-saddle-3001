@@ -10,6 +10,7 @@ write a plugin with our guides, and install its package from the file:
 
 - [Writing a model provider](../docs/model-providers.md)
 - [Writing a tool plugin](../docs/tool-plugins.md)
+- [Writing a data source plugin](../docs/source-plugins.md)
 - [Writing an IM bot plugin](../docs/im-bot-plugins.md)
 
 ## What the review will look at

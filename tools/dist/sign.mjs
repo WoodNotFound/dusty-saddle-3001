@@ -602,9 +602,6 @@ function unzipSync(data, opts) {
   return files;
 }
 
-// sdk/src/speech.ts
-var SPEECH_JOBS = ["hearLive", "hearFile", "speak"];
-
 // sdk/src/address-class.ts
 import { BlockList, isIP } from "node:net";
 var nonPublic = new BlockList();
@@ -911,6 +908,36 @@ function parseFields(value, warnings, options) {
   }
   return fields;
 }
+var SOURCE_FIELD_PARTS = {
+  text: [],
+  url: ["default"],
+  select: ["options"],
+  secret: []
+};
+function parseSourceFields(value) {
+  const warnings = [];
+  const fields = parseFields(value, warnings, {
+    in: "form",
+    english: true,
+    handsOverSecrets: true
+  });
+  for (const [name, field] of Object.entries(fields)) {
+    const parts = SOURCE_FIELD_PARTS[field.type];
+    if (!parts)
+      throw new ManifestError(
+        "unsupported_field_type",
+        `field ${name} has the type ${field.type}, and the form of a source takes only text, url, select and secret`
+      );
+    const known = ["type", "label", "description", "required", ...parts];
+    const extra = Object.keys(field).find((part) => !known.includes(part));
+    if (extra !== void 0)
+      throw new ManifestError("invalid_field", `${field.type} field ${name} takes no ${extra}`);
+    if (selectOptions(field).some(({ origin }) => origin !== void 0))
+      throw new ManifestError("invalid_field", `the options of field ${name} take no origin`);
+  }
+  if (warnings.length) throw new ManifestError("invalid_field", warnings[0]);
+  return fields;
+}
 
 // sdk/src/tool-schema.ts
 var TYPES = /* @__PURE__ */ new Set([
@@ -1057,71 +1084,218 @@ function at(schema, ref) {
 // sdk/src/manifest-contributions.ts
 var TOOL_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 var SERVICE = /^[a-z0-9][a-z0-9_]{0,63}$/;
-var CHANNEL = /^[a-z0-9][a-z0-9-]{0,63}$/;
+var CONTRIBUTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 var HOST = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+var SCOPE = /^[\x21\x23-\x5b\x5d-\x7e]+$/;
+var CLIENT_ID = /^[\x21-\x7e]{1,512}$/;
+var PATH = /^(?=.{1,200}$)[^.\p{Cc}]+(?:\.[^.\p{Cc}]+)*$/u;
 var MAX_SCHEMA_BYTES = 16 * 1024;
 var only = (value) => Array.isArray(value) && value.length === 1 ? object(value[0]) : void 0;
+function parseToolSummary(value, refuse) {
+  if (typeof value !== "string" || !value.trim() || value.length > 200 || /[\p{Cc}\u2028\u2029]/u.test(value))
+    return refuse("toolSummary must be one line of at most 200 characters");
+  return value;
+}
+function parseCalls(values, kind, refuse, parseOwn) {
+  if (!Array.isArray(values) || values.length < 1 || values.length > 32)
+    return refuse(`there must be 1 to 32 ${kind}s`);
+  const names = /* @__PURE__ */ new Set();
+  return values.map((raw) => {
+    const value = object(raw) ?? {};
+    const { name, title, description } = value;
+    if (typeof name !== "string" || !TOOL_NAME.test(name))
+      return refuse(`invalid ${kind} name ${String(name)}`);
+    if (names.has(name)) return refuse(`${kind} ${name} is declared twice`);
+    names.add(name);
+    if (!englishText(title, 100)) return refuse(`${kind} ${name} needs a title in English`);
+    if (typeof description !== "string" || !description.trim() || description.length > 1e3)
+      return refuse(`${kind} ${name} needs a description of at most 1000 characters`);
+    const own = parseOwn(value, name);
+    const inputSchema = object(value.inputSchema);
+    if (inputSchema?.type !== "object" || new TextEncoder().encode(JSON.stringify(inputSchema)).length > MAX_SCHEMA_BYTES)
+      return refuse(
+        `the inputSchema of ${kind} ${name} must be a JSON Schema of type object, at most 16 KB`
+      );
+    const problem = schemaProblem(inputSchema);
+    if (problem) return refuse(`the inputSchema of ${kind} ${name} ${problem}`);
+    return { name, title, description, ...own, inputSchema };
+  });
+}
 function parseTools(contributes) {
   const refuse = (what) => {
     throw new ManifestError("invalid_tool", what);
   };
-  const { toolSummary, tools } = contributes;
-  if (typeof toolSummary !== "string" || !toolSummary.trim() || toolSummary.length > 200 || /[\p{Cc}\u2028\u2029]/u.test(toolSummary))
-    return refuse("toolSummary must be one line of at most 200 characters");
-  if (!Array.isArray(tools) || tools.length < 1 || tools.length > 32)
-    return refuse("there must be 1 to 32 tools");
-  const names = /* @__PURE__ */ new Set();
   return {
-    toolSummary,
-    tools: tools.map((raw) => {
-      const tool = object(raw) ?? {};
-      const { name, title, description, effect, investigation } = tool;
-      if (typeof name !== "string" || !TOOL_NAME.test(name))
-        return refuse(`invalid tool name ${String(name)}`);
-      if (names.has(name)) return refuse(`tool ${name} is declared twice`);
-      names.add(name);
-      if (!englishText(title, 100)) return refuse(`tool ${name} needs a title in English`);
-      if (typeof description !== "string" || !description.trim() || description.length > 1e3)
-        return refuse(`tool ${name} needs a description of at most 1000 characters`);
+    toolSummary: parseToolSummary(contributes.toolSummary, refuse),
+    tools: parseCalls(contributes.tools, "tool", refuse, (tool, name) => {
+      const { effect, investigation, reachesOthers } = tool;
       if (effect !== "local" && effect !== "read" && effect !== "write")
         return refuse(`the effect of tool ${name} is local, read or write`);
       if (investigation !== void 0 && investigation !== true)
         return refuse(`investigation of tool ${name} can only be true`);
       if (investigation && effect === "write")
         return refuse(`tool ${name} changes things: no investigation uses it`);
-      const inputSchema = object(tool.inputSchema);
-      if (inputSchema?.type !== "object" || new TextEncoder().encode(JSON.stringify(inputSchema)).length > MAX_SCHEMA_BYTES)
-        return refuse(
-          `the inputSchema of tool ${name} must be a JSON Schema of type object, at most 16 KB`
-        );
-      const problem = schemaProblem(inputSchema);
-      if (problem) return refuse(`the inputSchema of tool ${name} ${problem}`);
-      return {
-        name,
-        title,
-        description,
-        effect,
-        ...investigation && { investigation },
-        inputSchema
-      };
+      if (reachesOthers !== void 0)
+        return refuse(`tool ${name} cannot have reachesOthers: only an action of a source can`);
+      return { effect, ...investigation && { investigation } };
     })
   };
 }
-function parseSources(value, byPhi) {
-  const source = only(value);
+var refuseSource = (what) => {
+  throw new ManifestError("invalid_contributes", what);
+};
+function refuseOthers(value, known, what) {
+  const other = Object.keys(value).find((key) => value[key] !== void 0 && !known.includes(key));
+  if (other !== void 0) refuseSource(`${what} has the unknown part ${other}`);
+}
+var OWN_SOURCE_PARTS = ["id", "name", "auth", "actions"];
+function isOwnSource(sources) {
+  const source = only(sources);
+  return source?.service === void 0 || OWN_SOURCE_PARTS.some((part) => source[part] !== void 0);
+}
+function parseSources(contributes, byPhi) {
+  const source = only(contributes.sources);
   if (!source) throw new ManifestError("invalid_contributes", "there must be one source");
   const { service, watches } = source;
-  if (service === void 0)
-    throw new ManifestError(
-      "unsupported_contribution",
-      "a source with its own code is not supported yet"
-    );
-  if (!byPhi)
+  if (service !== void 0 && !byPhi)
     throw new ManifestError("service_not_allowed", "only plugins Phi publishes name a service");
+  if (isOwnSource(contributes.sources)) {
+    if (service !== void 0)
+      return refuseSource("a source names a service or has its own code, not both");
+    return {
+      toolSummary: parseToolSummary(contributes.toolSummary, refuseSource),
+      sources: [parseOwnSource(source)]
+    };
+  }
   if (typeof service !== "string" || !SERVICE.test(service) || watches !== void 0 && typeof watches !== "boolean")
     throw new ManifestError("invalid_contributes", "invalid source");
-  return [{ service, watches: watches === true }];
+  return { sources: [{ service, watches: watches === true }] };
 }
+function parseOwnSource(source) {
+  const { id, name, watches } = source;
+  refuseOthers(source, [...OWN_SOURCE_PARTS, "watches"], "the source");
+  if (typeof id !== "string" || !CONTRIBUTION_ID.test(id))
+    return refuseSource("the source needs an id of small letters, digits and -");
+  if (!englishText(name, 100)) return refuseSource("the source needs a name in English");
+  if (watches !== void 0 && watches !== false)
+    return refuseSource("the accounts of a source with its own code cannot be watched yet");
+  return {
+    id,
+    name,
+    auth: parseAuth(source.auth),
+    actions: parseCalls(source.actions, "action", refuseSource, parseActionParts),
+    watches: false
+  };
+}
+function parseAuth(value) {
+  const auth = object(value);
+  if (auth?.type === "fields") {
+    refuseOthers(auth, ["type", "fields"], "auth");
+    return { type: "fields", fields: parseSourceFields(auth.fields) };
+  }
+  if (auth?.type !== "oauth2") return refuseSource("the type of auth is fields or oauth2");
+  const { authorizationUrl, tokenUrl, scopes, clientId, redirectPort } = auth;
+  refuseOthers(
+    auth,
+    ["type", "authorizationUrl", "tokenUrl", "scopes", "clientId", "redirectPort"],
+    "auth"
+  );
+  if (!isEndpoint(authorizationUrl) || !isEndpoint(tokenUrl))
+    return refuseSource("authorizationUrl and tokenUrl of auth must be https addresses");
+  if (!strings(scopes) || !scopes.every((scope) => SCOPE.test(scope)))
+    return refuseSource("scopes of auth must be a list with one scope in each text");
+  if (clientId !== void 0 && (typeof clientId !== "string" || !CLIENT_ID.test(clientId)))
+    return refuseSource("invalid clientId of auth");
+  if (redirectPort !== void 0 && (typeof redirectPort !== "number" || !Number.isInteger(redirectPort) || redirectPort < 1024 || redirectPort > 65535))
+    return refuseSource("redirectPort of auth must be from 1024 to 65535");
+  return {
+    type: "oauth2",
+    authorizationUrl,
+    tokenUrl,
+    scopes,
+    ...clientId !== void 0 && { clientId },
+    ...redirectPort !== void 0 && { redirectPort }
+  };
+}
+function isEndpoint(value) {
+  if (typeof value !== "string" || /\s/.test(value) || !URL.canParse(value)) return false;
+  const { protocol, username, password, hash } = new URL(value);
+  return protocol === "https:" && !username && !password && !hash;
+}
+var ACTION_PARTS = [
+  "name",
+  "title",
+  "description",
+  "effect",
+  "investigation",
+  "reachesOthers",
+  "inputSchema"
+];
+var HIDES_INPUTS = [
+  "$ref",
+  "$dynamicRef",
+  "$recursiveRef",
+  "then",
+  "else",
+  "dependencies",
+  "dependentRequired",
+  "dependentSchemas"
+];
+function parseActionParts(action, name) {
+  const { effect, investigation, reachesOthers } = action;
+  refuseOthers(action, ACTION_PARTS, `action ${name}`);
+  if (effect !== "read" && effect !== "write")
+    return refuseSource(`the effect of action ${name} is read or write`);
+  if (investigation !== void 0 && effect === "write")
+    return refuseSource(`action ${name} changes things: no investigation uses it`);
+  if (reachesOthers !== void 0 && (reachesOthers !== false || effect !== "write"))
+    return refuseSource(`reachesOthers of action ${name} can only be false, and only on a write`);
+  const schema = object(action.inputSchema) ?? {};
+  const hides = HIDES_INPUTS.find((key) => Object.hasOwn(schema, key));
+  if (hides)
+    return refuseSource(`the inputSchema of action ${name} cannot have ${hides} at its top level`);
+  const { properties, required } = schema;
+  if (Object.hasOwn(object(properties) ?? {}, "account") || Array.isArray(required) && required.includes("account"))
+    return refuseSource(`action ${name} cannot have an input account: Athena adds one`);
+  return {
+    effect,
+    ...investigation !== void 0 && { investigation: parseMarks(investigation, name) },
+    ...reachesOthers === false && { reachesOthers }
+  };
+}
+function parseMarks(value, action) {
+  const what = `investigation of action ${action}`;
+  const marks = object(value);
+  if (!marks) return refuseSource(`${what} must say where the content is in its data`);
+  refuseOthers(marks, ["records", "objectId", "link", "thread", "actor", "absent"], what);
+  const { records, absent = [] } = marks;
+  if (records !== void 0 && !isPath(records))
+    return refuseSource(`records in the ${what} must be a path`);
+  const paths = (key) => {
+    const all = marks[key];
+    if (all === void 0) return void 0;
+    if (!strings(all) || all.length < 1 || all.length > 8 || !all.every(isPath))
+      return refuseSource(`${key} in the ${what} must be a list of 1 to 8 paths`);
+    return all;
+  };
+  const objectId = paths("objectId");
+  if (!objectId) return refuseSource(`the ${what} needs objectId`);
+  const [link, thread, actor] = [paths("link"), paths("thread"), paths("actor")];
+  const missing = (key) => key === "thread" || key === "actor";
+  if (!Array.isArray(absent) || !absent.every(missing))
+    return refuseSource(`absent in the ${what} is a list of thread and actor`);
+  if (!thread !== absent.includes("thread") || !actor !== absent.includes("actor"))
+    return refuseSource(`the ${what} has thread and actor each either as paths or in absent`);
+  return {
+    ...records !== void 0 && { records },
+    objectId,
+    ...link && { link },
+    ...thread && { thread },
+    ...actor && { actor },
+    ...absent.length && { absent }
+  };
+}
+var isPath = (value) => typeof value === "string" && PATH.test(value);
 function parseChannels(value, byPhi, warnings, mode) {
   const channel = only(value);
   if (!channel) throw new ManifestError("invalid_contributes", "there must be one IM channel");
@@ -1134,7 +1308,7 @@ function parseChannels(value, byPhi, warnings, mode) {
       "channel_id_not_allowed",
       "only plugins Phi publishes name their channel"
     );
-  if (id !== void 0 && (typeof id !== "string" || !CHANNEL.test(id)))
+  if (id !== void 0 && (typeof id !== "string" || !CONTRIBUTION_ID.test(id)))
     return refuse("invalid channel id");
   if (!Array.isArray(hosts) || hosts.length < 1 || hosts.length > 16 || !hosts.every((host) => typeof host === "string" && HOST.test(host)))
     return refuse("hosts must be 1 to 16 host names");
@@ -1179,274 +1353,6 @@ function parseChannels(value, byPhi, warnings, mode) {
       ...setup && { setup: { hint: setup.hint } }
     }
   ];
-}
-
-// sdk/src/athena-plugin.ts
-var PLUGIN_API_VERSION = "1.1.0";
-var PLUGIN_CATEGORIES = {
-  model: ["vendor", "cloud", "local", "decision"],
-  source: ["mail", "files", "communication", "development", "other"],
-  tool: ["search", "content", "life", "development", "other"],
-  im: []
-};
-var PROVIDER_OFFERS = [
-  "chat",
-  "vision",
-  "embedding",
-  "image",
-  "speech",
-  "listen",
-  "decision"
-];
-function pluginKind({ contributes }) {
-  if (contributes.sources) return "source";
-  if (contributes.tools) return "tool";
-  if (contributes.imChannels) return "im";
-  return "model";
-}
-function providersOf({
-  contributes
-}) {
-  return contributes.providers ?? [];
-}
-function pluginActions({
-  contributes
-}) {
-  return (contributes.tools ?? []).map(({ name, title, effect, investigation }) => ({
-    name,
-    title,
-    effect,
-    ...investigation && { investigation }
-  }));
-}
-function pluginBinding({
-  id,
-  contributes: { sources, imChannels }
-}) {
-  if (sources) return `source:${sources[0].service}`;
-  if (imChannels) return `im:${imChannels[0].id ?? id}`;
-  return void 0;
-}
-function secretsGivenToPlugin({
-  id,
-  settings = {},
-  contributes
-}) {
-  const given = (place, fields, all = false) => Object.entries(fields).flatMap(
-    ([name, field]) => field.type === "secret" && (all || field.givenToPlugin) ? [
-      {
-        name: `${place}.${name}`,
-        ...field.label && { label: field.label }
-      }
-    ] : []
-  );
-  return [
-    ...given("settings", settings),
-    ...providersOf({ contributes }).flatMap(
-      (provider) => given(`providers.${provider.id}`, provider.instances?.fields ?? {})
-    ),
-    // A bot connects by itself.
-    ...(contributes.imChannels ?? []).flatMap(
-      (channel) => given(`imChannels.${channel.id ?? id}`, channel.fields, true)
-    )
-  ];
-}
-var ID = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/;
-var CONTRIBUTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-var SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-var PROVIDER_ABILITIES = /* @__PURE__ */ new Set([
-  "responses",
-  "chat",
-  "embeddings",
-  "decisions",
-  "images",
-  "images.edit",
-  "image",
-  "speech",
-  "transcribe",
-  ...SPEECH_JOBS,
-  "videos.submit",
-  "videos.status",
-  "videos.content"
-]);
-function iconPath(value) {
-  return /\.(svg|png)$/.test(value) && !/[\\:\0]/.test(value) && value.split("/").every((segment) => segment && segment !== "." && segment !== "..");
-}
-function parseOffers(value, provider, warnings) {
-  if (value === void 0) return void 0;
-  if (!Array.isArray(value)) {
-    warnings.push(`invalid offers on provider ${provider}`);
-    return void 0;
-  }
-  return value.filter((offer) => {
-    if (PROVIDER_OFFERS.includes(offer)) return true;
-    warnings.push(`unknown offer ${String(offer)} on provider ${provider}`);
-    return false;
-  });
-}
-var CONTRIBUTIONS = {
-  providers: "model",
-  sources: "source",
-  tools: "tool",
-  imChannels: "im"
-};
-function parseManifest(json, options = {}) {
-  try {
-    const root = object(json);
-    if (!root || root.manifestVersion !== 1)
-      throw new ManifestError("manifest_version", "manifestVersion must be 1");
-    if (typeof root.id !== "string" || root.id.length > 128)
-      throw new ManifestError("invalid_id", "plugin id must be a reverse-domain id");
-    if (!ID.test(root.id))
-      throw new ManifestError("invalid_id", "plugin id must be a reverse-domain id");
-    if (!options.trusted && root.id.startsWith("ai.phi."))
-      throw new ManifestError("reserved_id", "ai.phi. ids are for the plugins Phi publishes");
-    if (typeof root.version !== "string" || !SEMVER.test(root.version))
-      throw new ManifestError("invalid_version", "plugin version must be strict semver");
-    const engines = object(root.engines);
-    if (!engines || typeof engines.athenaPluginApi !== "string")
-      throw new ManifestError("invalid_engine", "engines.athenaPluginApi is required");
-    if (engines.athenaPluginApi.length > 64)
-      throw new ManifestError("invalid_engine", "engines.athenaPluginApi is too long");
-    const meta = object(root.meta);
-    if (!meta || !localeMap(meta.name))
-      throw new ManifestError("invalid_meta", "meta.name is required");
-    const contributes = object(root.contributes);
-    if (!contributes) throw new ManifestError("invalid_contributes", "providers are required");
-    const unavailableContributions = [];
-    const warnings = [];
-    const dropsBadMeta = options.mode === "load";
-    const badMeta = (message) => {
-      if (!dropsBadMeta) throw new ManifestError("invalid_meta", message);
-      warnings.push(message);
-    };
-    let summary;
-    if (localeMap(meta.summary, 80)) summary = meta.summary;
-    else if (meta.summary !== void 0)
-      badMeta("meta.summary must be at most 80 characters in each language");
-    let icon;
-    if (typeof meta.icon === "string") {
-      if (iconPath(meta.icon)) icon = meta.icon;
-      else badMeta("meta.icon must be an .svg or .png file in the package");
-    }
-    const kinds = Object.keys(CONTRIBUTIONS).filter((key) => Object.hasOwn(contributes, key));
-    const type = kinds.length === 1 || options.mode === "load" && kinds.includes("providers") ? kinds.find((key) => key === "providers") ?? kinds[0] : void 0;
-    if (kinds.length > 1 && !type)
-      throw new ManifestError("invalid_contributes", "a plugin brings one kind of contribution");
-    for (const [key, entries] of Object.entries(contributes)) {
-      if (key === type || key === "toolSummary" && type === "tools") continue;
-      if (options.mode !== "load")
-        throw new ManifestError("unsupported_contribution", `${key} is not supported yet`);
-      warnings.push(`unsupported contribution type ${key}`);
-      if (!Array.isArray(entries)) continue;
-      for (const entry of entries) {
-        const id = object(entry)?.id;
-        if (typeof id === "string")
-          unavailableContributions.push({
-            type: key,
-            id,
-            reason: "unsupported_contribution"
-          });
-      }
-    }
-    if (!type && options.mode !== "load")
-      throw new ManifestError("invalid_contributes", "providers are required");
-    const kind = type ? CONTRIBUTIONS[type] : "model";
-    const rawProviders = kind !== "model" || !type && options.mode === "load" ? [] : contributes.providers;
-    if (!Array.isArray(rawProviders))
-      throw new ManifestError("invalid_contributes", "providers must be an array");
-    const providers = rawProviders.map((raw) => {
-      try {
-        const provider = object(raw);
-        if (!provider || typeof provider.id !== "string" || !CONTRIBUTION_ID.test(provider.id))
-          throw new ManifestError("invalid_contribution_id");
-        if (!localeMap(provider.name) || !strings(provider.supports) || provider.supports.some((ability) => !PROVIDER_ABILITIES.has(ability)))
-          throw new ManifestError("invalid_supports");
-        const instances = provider.instances === void 0 ? void 0 : object(provider.instances);
-        if (instances && (instances.fields === void 0 || !object(instances.fields)))
-          throw new ManifestError("invalid_instances");
-        const offers = parseOffers(provider.offers, provider.id, warnings);
-        return {
-          id: provider.id,
-          name: provider.name,
-          supports: provider.supports,
-          ...offers ? { offers } : {},
-          ...instances ? {
-            instances: {
-              ...localeMap(instances.label, 200) ? { label: instances.label } : {},
-              fields: parseFields(instances.fields, warnings, {
-                mode: options.mode,
-                in: "form"
-              })
-            }
-          } : {}
-        };
-      } catch (error) {
-        if (options.mode !== "load") throw error;
-        const provider = object(raw);
-        const id = typeof provider?.id === "string" && CONTRIBUTION_ID.test(provider.id) ? provider.id : "unavailable";
-        const name = localeMap(provider?.name) ? provider.name : { en: id };
-        warnings.push(`unavailable provider ${id}`);
-        return {
-          id,
-          name,
-          supports: [],
-          unavailable: {
-            reason: error instanceof ManifestError ? error.code : "invalid"
-          }
-        };
-      }
-    });
-    const contributionIds = /* @__PURE__ */ new Set();
-    for (const provider of providers) {
-      if (provider.unavailable?.reason === "invalid_contribution_id") continue;
-      if (contributionIds.has(provider.id)) throw new ManifestError("duplicate_contribution_id");
-      contributionIds.add(provider.id);
-    }
-    const byPhi = root.id.startsWith("ai.phi.");
-    const contributions = kind === "tool" ? parseTools(contributes) : kind === "source" ? { sources: parseSources(contributes.sources, byPhi) } : kind === "im" ? {
-      imChannels: parseChannels(contributes.imChannels, byPhi, warnings, options.mode)
-    } : { providers };
-    if (kind === "source" ? root.main !== void 0 : !root.main)
-      throw new ManifestError(
-        "invalid_main",
-        kind === "source" ? "a source of a service Athena connects to has no main" : "main is required"
-      );
-    if (root.main !== void 0 && typeof root.main !== "string")
-      throw new ManifestError("invalid_main", "main is a file name");
-    const settings = root.settings === void 0 ? void 0 : parseFields(root.settings, warnings, {
-      mode: options.mode,
-      in: "settings",
-      english: kind !== "model",
-      ...kind === "source" && { list: "accounts" },
-      ...kind === "im" && { list: "bots" }
-    });
-    const headings = PLUGIN_CATEGORIES[kind];
-    let category = headings.find((item) => item === meta.category);
-    if (meta.category !== void 0 && !category) {
-      warnings.push(`unknown category ${String(meta.category)}`);
-      category = headings.find((item) => item === "other");
-    }
-    const manifest = {
-      manifestVersion: 1,
-      id: root.id,
-      version: root.version,
-      engines: { athenaPluginApi: engines.athenaPluginApi },
-      meta: {
-        name: meta.name,
-        ...icon === void 0 ? {} : { icon },
-        ...summary ? { summary } : {},
-        ...category ? { category } : {}
-      },
-      ...root.main !== void 0 && { main: root.main },
-      ...object(root.ui)?.entry && typeof object(root.ui)?.entry === "string" ? { ui: { entry: object(root.ui).entry } } : {},
-      ...settings ? { settings } : {},
-      contributes: contributions
-    };
-    return { manifest, warnings, unavailableContributions };
-  } catch (error) {
-    return error instanceof ManifestError ? error : new ManifestError("invalid_manifest", String(error));
-  }
 }
 
 // sdk/src/version.ts
@@ -1517,6 +1423,295 @@ function compatibleApi(range, apiVersion = PLUGIN_API_VERSION) {
     const tokens = part.trim().replace(/([<>=~^]+) +/g, "$1").replace(/(\S+) +- +(\S+)/g, ">=$1 <=$2").split(/\s+/);
     return tokens.length > 0 && tokens.every(accepts);
   });
+}
+
+// sdk/src/athena-plugin.ts
+var PLUGIN_API_VERSION = "1.2.0";
+var PLUGIN_CATEGORIES = {
+  model: ["vendor", "cloud", "local", "decision"],
+  source: ["mail", "files", "communication", "development", "other"],
+  tool: ["search", "content", "life", "development", "other"],
+  im: []
+};
+var PROVIDER_OFFERS = [
+  "chat",
+  "vision",
+  "embedding",
+  "image",
+  "speech",
+  "listen",
+  "decision"
+];
+function pluginKind({ contributes }) {
+  if (contributes.sources) return "source";
+  if (contributes.tools) return "tool";
+  if (contributes.imChannels) return "im";
+  return "model";
+}
+function providersOf({
+  contributes
+}) {
+  return contributes.providers ?? [];
+}
+function ownSourceOf({
+  contributes
+}) {
+  const [source] = contributes.sources ?? [];
+  return source && !("service" in source) ? source : void 0;
+}
+function pluginActions({
+  contributes
+}) {
+  const calls = contributes.tools ?? ownSourceOf({ contributes })?.actions ?? [];
+  return calls.map(({ name, title, effect, investigation }) => ({
+    name,
+    title,
+    effect,
+    ...investigation && { investigation: true }
+  }));
+}
+function pluginBinding({
+  id,
+  contributes: { sources, imChannels }
+}) {
+  if (sources) return "service" in sources[0] ? `source:${sources[0].service}` : void 0;
+  if (imChannels) return `im:${imChannels[0].id ?? id}`;
+  return void 0;
+}
+function secretsGivenToPlugin({
+  id,
+  settings = {},
+  contributes
+}) {
+  const auth = ownSourceOf({ contributes })?.auth;
+  const given = (place, fields, all = false) => Object.entries(fields).flatMap(
+    ([name, field]) => field.type === "secret" && (all || field.givenToPlugin) ? [
+      {
+        name: `${place}.${name}`,
+        ...field.label && { label: field.label }
+      }
+    ] : []
+  );
+  return [
+    ...given("settings", settings),
+    ...providersOf({ contributes }).flatMap(
+      (provider) => given(`providers.${provider.id}`, provider.instances?.fields ?? {})
+    ),
+    // A bot connects by itself.
+    ...(contributes.imChannels ?? []).flatMap(
+      (channel) => given(`imChannels.${channel.id ?? id}`, channel.fields, true)
+    ),
+    // So does a source with its own code. Its id is left out: the keys stay the
+    // same when the author gives it another one.
+    ...auth?.type === "fields" ? given("sources", auth.fields, true) : []
+  ];
+}
+var ID = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/;
+var CONTRIBUTION_ID2 = /^[a-z0-9][a-z0-9-]{0,63}$/;
+var SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+var PROVIDER_ABILITIES = {
+  responses: true,
+  chat: true,
+  embeddings: true,
+  decisions: true,
+  images: true,
+  "images.edit": true,
+  image: true,
+  speech: true,
+  transcribe: true,
+  hearLive: true,
+  hearFile: true,
+  speak: true,
+  "videos.submit": true,
+  "videos.status": true,
+  "videos.content": true
+};
+function iconPath(value) {
+  return /\.(svg|png)$/.test(value) && !/[\\:\0]/.test(value) && value.split("/").every((segment) => segment && segment !== "." && segment !== "..");
+}
+function parseOffers(value, provider, warnings) {
+  if (value === void 0) return void 0;
+  if (!Array.isArray(value)) {
+    warnings.push(`invalid offers on provider ${provider}`);
+    return void 0;
+  }
+  return value.filter((offer) => {
+    if (PROVIDER_OFFERS.includes(offer)) return true;
+    warnings.push(`unknown offer ${String(offer)} on provider ${provider}`);
+    return false;
+  });
+}
+var CONTRIBUTIONS = {
+  providers: "model",
+  sources: "source",
+  tools: "tool",
+  imChannels: "im"
+};
+function parseManifest(json, options = {}) {
+  try {
+    const root = object(json);
+    if (!root || root.manifestVersion !== 1)
+      throw new ManifestError("manifest_version", "manifestVersion must be 1");
+    if (typeof root.id !== "string" || root.id.length > 128)
+      throw new ManifestError("invalid_id", "plugin id must be a reverse-domain id");
+    if (!ID.test(root.id))
+      throw new ManifestError("invalid_id", "plugin id must be a reverse-domain id");
+    if (!options.trusted && root.id.startsWith("ai.phi."))
+      throw new ManifestError("reserved_id", "ai.phi. ids are for the plugins Phi publishes");
+    if (typeof root.version !== "string" || !SEMVER.test(root.version))
+      throw new ManifestError("invalid_version", "plugin version must be strict semver");
+    const engines = object(root.engines);
+    if (!engines || typeof engines.athenaPluginApi !== "string")
+      throw new ManifestError("invalid_engine", "engines.athenaPluginApi is required");
+    if (engines.athenaPluginApi.length > 64)
+      throw new ManifestError("invalid_engine", "engines.athenaPluginApi is too long");
+    const meta = object(root.meta);
+    if (!meta || !localeMap(meta.name))
+      throw new ManifestError("invalid_meta", "meta.name is required");
+    const contributes = object(root.contributes);
+    if (!contributes) throw new ManifestError("invalid_contributes", "providers are required");
+    const unavailableContributions = [];
+    const warnings = [];
+    const dropsBadMeta = options.mode === "load";
+    const badMeta = (message) => {
+      if (!dropsBadMeta) throw new ManifestError("invalid_meta", message);
+      warnings.push(message);
+    };
+    let summary;
+    if (localeMap(meta.summary, 80)) summary = meta.summary;
+    else if (meta.summary !== void 0)
+      badMeta("meta.summary must be at most 80 characters in each language");
+    let icon;
+    if (typeof meta.icon === "string") {
+      if (iconPath(meta.icon)) icon = meta.icon;
+      else badMeta("meta.icon must be an .svg or .png file in the package");
+    }
+    const kinds = Object.keys(CONTRIBUTIONS).filter((key) => Object.hasOwn(contributes, key));
+    const type = kinds.length === 1 || options.mode === "load" && kinds.includes("providers") ? kinds.find((key) => key === "providers") ?? kinds[0] : void 0;
+    if (kinds.length > 1 && !type)
+      throw new ManifestError("invalid_contributes", "a plugin brings one kind of contribution");
+    const hasOwnSource = type === "sources" && isOwnSource(contributes.sources);
+    const hasToolSummary = type === "tools" || hasOwnSource;
+    for (const [key, entries] of Object.entries(contributes)) {
+      if (key === type || key === "toolSummary" && hasToolSummary) continue;
+      if (options.mode !== "load")
+        throw new ManifestError("unsupported_contribution", `${key} is not supported yet`);
+      warnings.push(`unsupported contribution type ${key}`);
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        const id = object(entry)?.id;
+        if (typeof id === "string")
+          unavailableContributions.push({
+            type: key,
+            id,
+            reason: "unsupported_contribution"
+          });
+      }
+    }
+    if (!type && options.mode !== "load")
+      throw new ManifestError("invalid_contributes", "providers are required");
+    const kind = type ? CONTRIBUTIONS[type] : "model";
+    const rawProviders = kind !== "model" || !type && options.mode === "load" ? [] : contributes.providers;
+    if (!Array.isArray(rawProviders))
+      throw new ManifestError("invalid_contributes", "providers must be an array");
+    const providers = rawProviders.map((raw) => {
+      try {
+        const provider = object(raw);
+        if (!provider || typeof provider.id !== "string" || !CONTRIBUTION_ID2.test(provider.id))
+          throw new ManifestError("invalid_contribution_id");
+        if (!localeMap(provider.name) || !strings(provider.supports) || provider.supports.some((ability) => !Object.hasOwn(PROVIDER_ABILITIES, ability)))
+          throw new ManifestError("invalid_supports");
+        const instances = provider.instances === void 0 ? void 0 : object(provider.instances);
+        if (instances && (instances.fields === void 0 || !object(instances.fields)))
+          throw new ManifestError("invalid_instances");
+        const offers = parseOffers(provider.offers, provider.id, warnings);
+        return {
+          id: provider.id,
+          name: provider.name,
+          supports: provider.supports,
+          ...offers ? { offers } : {},
+          ...instances ? {
+            instances: {
+              ...localeMap(instances.label, 200) ? { label: instances.label } : {},
+              fields: parseFields(instances.fields, warnings, {
+                mode: options.mode,
+                in: "form"
+              })
+            }
+          } : {}
+        };
+      } catch (error) {
+        if (options.mode !== "load") throw error;
+        const provider = object(raw);
+        const id = typeof provider?.id === "string" && CONTRIBUTION_ID2.test(provider.id) ? provider.id : "unavailable";
+        const name = localeMap(provider?.name) ? provider.name : { en: id };
+        warnings.push(`unavailable provider ${id}`);
+        return {
+          id,
+          name,
+          supports: [],
+          unavailable: {
+            reason: error instanceof ManifestError ? error.code : "invalid"
+          }
+        };
+      }
+    });
+    const contributionIds = /* @__PURE__ */ new Set();
+    for (const provider of providers) {
+      if (provider.unavailable?.reason === "invalid_contribution_id") continue;
+      if (contributionIds.has(provider.id)) throw new ManifestError("duplicate_contribution_id");
+      contributionIds.add(provider.id);
+    }
+    const byPhi = root.id.startsWith("ai.phi.");
+    const contributions = kind === "tool" ? parseTools(contributes) : kind === "source" ? parseSources(contributes, byPhi) : kind === "im" ? {
+      imChannels: parseChannels(contributes.imChannels, byPhi, warnings, options.mode)
+    } : { providers };
+    const hasNoCode = kind === "source" && !hasOwnSource;
+    if (hasNoCode ? root.main !== void 0 : !root.main)
+      throw new ManifestError(
+        "invalid_main",
+        hasNoCode ? "a source of a service Athena connects to has no main" : "main is required"
+      );
+    if (hasOwnSource && compatibleApi(engines.athenaPluginApi, "1.1.0"))
+      throw new ManifestError(
+        "invalid_engine",
+        "a source with its own code needs an engines.athenaPluginApi that begins with 1.2.0"
+      );
+    if (root.main !== void 0 && typeof root.main !== "string")
+      throw new ManifestError("invalid_main", "main is a file name");
+    const settings = root.settings === void 0 ? void 0 : parseFields(root.settings, warnings, {
+      mode: options.mode,
+      in: "settings",
+      english: kind !== "model",
+      ...kind === "source" && { list: "accounts" },
+      ...kind === "im" && { list: "bots" }
+    });
+    const headings = PLUGIN_CATEGORIES[kind];
+    let category = headings.find((item) => item === meta.category);
+    if (meta.category !== void 0 && !category) {
+      warnings.push(`unknown category ${String(meta.category)}`);
+      category = headings.find((item) => item === "other");
+    }
+    const manifest = {
+      manifestVersion: 1,
+      id: root.id,
+      version: root.version,
+      engines: { athenaPluginApi: engines.athenaPluginApi },
+      meta: {
+        name: meta.name,
+        ...icon === void 0 ? {} : { icon },
+        ...summary ? { summary } : {},
+        ...category ? { category } : {}
+      },
+      ...root.main !== void 0 && { main: root.main },
+      ...object(root.ui)?.entry && typeof object(root.ui)?.entry === "string" ? { ui: { entry: object(root.ui).entry } } : {},
+      ...settings ? { settings } : {},
+      contributes: contributions
+    };
+    return { manifest, warnings, unavailableContributions };
+  } catch (error) {
+    return error instanceof ManifestError ? error : new ManifestError("invalid_manifest", String(error));
+  }
 }
 
 // sdk/src/store-index.ts
@@ -1724,7 +1919,7 @@ function readManifest(text) {
 }
 
 // tools/index.mts
-var API_VERSIONS = [PLUGIN_API_VERSION];
+var API_VERSIONS = ["1.1.0", PLUGIN_API_VERSION];
 var NEWEST = 3;
 function buildIndex(input) {
   const files = /* @__PURE__ */ new Map();
@@ -1823,7 +2018,7 @@ function readPackage({ url, bytes }) {
     shown,
     stands: {
       kind: pluginKind(manifest),
-      ...source && { service: source.service },
+      ...source && "service" in source && { service: source.service },
       ...channel && { channel }
     },
     entry: {
@@ -2015,7 +2210,7 @@ async function signRelease(options) {
     const source = sources.get(id);
     if (!source) throw new Error(`${file} is not of a plugin that is new here`);
     if (mayNotBeSigned(onAnyBranch, id, version)) throw new Error(`${id} ${version} ${NOT_SIGNED}`);
-    await refuseOthers(file, bytes, source);
+    await refuseOthers2(file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
     const check = checkPackage(result, keys.current);
@@ -2063,7 +2258,7 @@ function named2(file, bytes) {
     throw new Error(`${file} holds ${id} ${manifest.version}`);
   return { id, version: manifest.version };
 }
-async function refuseOthers(file, bytes, source) {
+async function refuseOthers2(file, bytes, source) {
   const { manifestText, entry } = readPackage({ url: file, bytes });
   if (manifestText !== source.manifest)
     throw new Error(`the manifest in ${file} is not the one of its source`);

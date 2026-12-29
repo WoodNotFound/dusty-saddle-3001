@@ -103,7 +103,7 @@ pnpm package community/<作者>/<名字>
 
 ## 代码
 
-`src/index.ts` 导出一个对象，包含声明和 `activate`。`activate` 只注册 provider，不发请求，10 秒内完成。
+`src/index.ts` 导出一个对象，包含声明和 `activate`。`activate` 只注册 provider，不发请求，10 秒内完成。这里不解析声明，这样包里就不会带上解析器；声明写错时，由 `pnpm check` 和仓库的测试指出。
 
 ```ts
 import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";

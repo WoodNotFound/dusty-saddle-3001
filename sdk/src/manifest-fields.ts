@@ -1,15 +1,7 @@
 /** The fields of a manifest: what a form shows, and what it saves. */
 import { addressClass } from "./address-class";
+import type { LocalizedText } from "./localized-text";
 import { MODEL_NEEDS, type ModelNeed } from "./model-needs";
-
-export type LocalizedText = Record<string, string>;
-
-/** The text in `language`, else its primary language, English, or any. */
-export function localizedText(text: LocalizedText, language: string): string {
-  for (const key of [language, language.split(/[-_]/)[0]!, "en"])
-    if (Object.hasOwn(text, key)) return text[key]!;
-  return Object.values(text)[0] ?? "";
-}
 
 export class ManifestError extends Error {
   readonly code: string;
@@ -65,6 +57,19 @@ export type PluginField = {
   | { type: "status"; action: string; required?: undefined }
   /** Where Athena's own list goes; without one it is first. */
   | { type: "list"; of: "accounts" | "bots"; required?: undefined }
+);
+
+/** A field of the form for an account of a plugin's own source: its value is a text. */
+export type SourceField = {
+  label?: LocalizedText;
+  description?: LocalizedText;
+  required?: boolean;
+} & (
+  | { type: "text" }
+  | { type: "url"; default?: string }
+  | { type: "select"; options: readonly (string | { value: string; label?: LocalizedText })[] }
+  /** The plugin is given it. */
+  | { type: "secret" }
 );
 
 /** Whether a form fills the field in, rather than only showing it. */
@@ -412,4 +417,38 @@ export function parseFields(
           `select field ${name} is required and has nothing to choose`,
         );
   return fields;
+}
+
+const SOURCE_FIELD_PARTS: Partial<Record<string, readonly string[]>> = {
+  text: [],
+  url: ["default"],
+  select: ["options"],
+  secret: [],
+} satisfies Record<SourceField["type"], readonly string[]>;
+
+/** Unlike the other forms, nothing in it is left out with a warning. */
+export function parseSourceFields(value: unknown): Record<string, SourceField> {
+  const warnings: string[] = [];
+  const fields = parseFields(value, warnings, {
+    in: "form",
+    english: true,
+    handsOverSecrets: true,
+  });
+  for (const [name, field] of Object.entries(fields)) {
+    const parts = SOURCE_FIELD_PARTS[field.type];
+    if (!parts)
+      throw new ManifestError(
+        "unsupported_field_type",
+        `field ${name} has the type ${field.type}, and the form of a source takes only text, url, select and secret`,
+      );
+    const known = ["type", "label", "description", "required", ...parts];
+    const extra = Object.keys(field).find((part) => !known.includes(part));
+    if (extra !== undefined)
+      throw new ManifestError("invalid_field", `${field.type} field ${name} takes no ${extra}`);
+    // Athena sends no key of a source anywhere, so it would decide nothing.
+    if (selectOptions(field).some(({ origin }) => origin !== undefined))
+      throw new ManifestError("invalid_field", `the options of field ${name} take no origin`);
+  }
+  if (warnings.length) throw new ManifestError("invalid_field", warnings[0]);
+  return fields as Record<string, SourceField>;
 }

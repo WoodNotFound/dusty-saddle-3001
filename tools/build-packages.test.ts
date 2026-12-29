@@ -111,7 +111,7 @@ async function markedSdk(): Promise<string> {
   await run("tar", ["-xzf", packages.sdk, "-C", folder]);
   const sdk = path.join(folder, "package");
   const manifest = JSON.parse(await readFile(path.join(sdk, "package.json"), "utf8"));
-  await write(sdk, "package.json", { ...manifest, version: "1.1.1" });
+  await write(sdk, "package.json", { ...manifest, version: "1.2.1" });
   await appendFile(
     path.join(sdk, manifest.exports["./im-helpers"].default),
     `\nglobalThis.sdkMark = ${JSON.stringify(MARK)};\n`,
@@ -277,6 +277,9 @@ describe("the three packages", { concurrency: true }, () => {
     assert.deepEqual([...tool!.started.tools.keys()], ["look_up_word"]);
     assert.deepEqual([...bot!.started.channels.keys()], ["community.me.im-bot"]);
     assert.deepEqual([...model!.started.providers.keys()], ["example"]);
+    // The parser of the manifest stays in the SDK.
+    const code = await readFile(path.join(model!.folder, "index.mjs"), "utf8");
+    assert.doesNotMatch(code, /\bparseManifest\b|invalid_contribution_id/);
     assert.equal(mail!.manifest.id, "ai.phi.mail");
     assert.equal((await readdir(mail!.folder)).includes("index.mjs"), false);
     // The tools bring the license that this package does not have itself.
@@ -440,7 +443,7 @@ describe("the three packages", { concurrency: true }, () => {
     const files = unzipSync(await readFile(path.join(out, "community.me.im-bot-1.0.0.athenapkg")));
     const text = (name: string) => new TextDecoder().decode(files[name]);
     assert.ok(text("index.mjs").includes(MARK));
-    assert.match(text("LICENSES.txt"), /^@phi-ai\/athena-plugin-sdk 1\.1\.1$/m);
+    assert.match(text("LICENSES.txt"), /^@phi-ai\/athena-plugin-sdk 1\.2\.1$/m);
     assert.match(text("LICENSES.txt"), /Copyright \(c\) 2026 xmanrui/);
     await readFile(path.join(out, "ai.phi.mail-1.0.0.athenapkg"));
   });

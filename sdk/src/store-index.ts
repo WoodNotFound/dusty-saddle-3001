@@ -26,7 +26,10 @@ export const PLUGIN_LANGUAGES = [
 
 export interface StoreIndex {
   schemaVersion: 1;
-  /** One more with every list that is published. */
+  /**
+   * The time the list was made, in seconds since 1970 for a published one, so a
+   * newer list has a higher number.
+   */
   serial: number;
   publishedAt: string;
   /** In the order they are shown. */
@@ -41,7 +44,7 @@ export interface StorePlugin {
   author?: { name: string; url: string };
   /** This and the next two are the same in every version. */
   kind: PluginKind;
-  /** Of a source: whose accounts it stands for. */
+  /** Of a source Athena connects to: whose accounts it stands for. */
   service?: string;
   /** Of an IM bot. */
   channel?: string;
@@ -56,7 +59,7 @@ export interface StoreVersion {
   meta: { name: LocalizedText; summary?: LocalizedText; category?: string };
   /** Of a source: new content of its accounts can be watched. */
   watches?: true;
-  /** What its tools can do. */
+  /** What its tools or the actions of its source can do. */
   actions?: ReturnType<typeof pluginActions>;
   offers?: string[];
   /**

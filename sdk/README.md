@@ -21,12 +21,13 @@ recognised by its name or code, never with `instanceof`.
 | `/mask-secrets`                                          | Takes keys out of a text before it is shown or logged                                             |
 | `/errors`                                                | Errors a plugin throws for Athena to recognise                                                    |
 | `/package-format`                                        | A package and the list of plugins: their signatures and limits                                    |
+| `/source-changes`                                        | What an update of a data source changes for its accounts, such as having to sign in again         |
 | `/store-index`                                           | What is in the list of plugins                                                                    |
 | `/version`                                               | Compares versions, and says which interface a plugin works with                                   |
 
-A plugin brings one kind of thing: models, tools, the use of a connected
-service, or an IM channel. `api.host.supports(kind)` says whether this Athena
-runs that kind.
+A plugin brings one kind of thing: models, tools, a data source, or an IM
+channel. A data source has its own code, or only names a service that Athena
+connects. `api.host.supports(kind)` says whether this Athena runs that kind.
 
 A plugin says which version of the interface it needs in
 `engines.athenaPluginApi`. An addition raises the minor version; a change that

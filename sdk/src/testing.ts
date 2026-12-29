@@ -4,6 +4,7 @@ import type { ImChannelDriver } from "./im-channel";
 import { httpAddress, socketRequest } from "./socket-request";
 import { speechMatches } from "./speech";
 import {
+  ownSourceOf,
   PLUGIN_API_VERSION,
   pluginKind,
   providersOf,
@@ -15,6 +16,7 @@ import {
   type PluginManifest,
   type PluginProvider,
   type PluginWebSocketConstructor,
+  type SourceImplementation,
 } from "./athena-plugin";
 
 export type LogLevel = keyof AthenaPluginApi["log"];
@@ -51,14 +53,16 @@ type Tool = Parameters<AthenaPluginApi["tools"]["register"]>[1];
  * be a public https one, an address on this computer or the local network must
  * come from the settings, no redirect is followed, and no whole key comes back
  * in an error. Athena also takes out a key the vendor repeats in part, and in a
- * good answer. Two things only Athena checks: the input of a tool against its
- * inputSchema, and that everything the manifest declares is registered.
+ * good answer. Two things only Athena checks: the input of a tool or an action
+ * against its inputSchema, and that everything the manifest declares is
+ * registered. The accounts of a source are made by the test itself.
  */
 export function createTestApi(options: TestApiOptions): {
   api: AthenaPluginApi;
   /** What the plugin registered, by id. */
   providers: Map<string, PluginProvider>;
   tools: Map<string, Tool>;
+  sources: Map<string, SourceImplementation>;
   channels: Map<string, ImChannelDriver>;
   /** What answers the buttons and states of the settings, by action. */
   actions: Map<string, Action>;
@@ -68,6 +72,7 @@ export function createTestApi(options: TestApiOptions): {
   const { manifest, settings = {}, secrets = {}, instances = [] } = options;
   const providers = new Map<string, PluginProvider>();
   const tools = new Map<string, Tool>();
+  const sources = new Map<string, SourceImplementation>();
   const channels = new Map<string, ImChannelDriver>();
   const actions = new Map<string, Action>();
   const keep = <T>(what: string, map: Map<string, T>, name: string, value: T) => {
@@ -292,6 +297,16 @@ export function createTestApi(options: TestApiOptions): {
         return keep("tool", tools, name, run);
       },
     },
+    sources: {
+      register(id, source) {
+        const declared = ownSourceOf(manifest);
+        if (declared?.id !== id) throw new Error("source_not_declared");
+        const names = declared.actions.map(({ name }) => name).sort();
+        if (Object.keys(source.actions).sort().join() !== names.join())
+          throw new Error("source_actions_mismatch");
+        keep("source", sources, id, source);
+      },
+    },
     imChannels: {
       register(id, driver) {
         const channel = manifest.contributes.imChannels?.[0];
@@ -322,7 +337,7 @@ export function createTestApi(options: TestApiOptions): {
         }
       : testCatalogs((url, init) => send(url, init)),
   };
-  return { api, providers, tools, channels, actions, account, logs };
+  return { api, providers, tools, sources, channels, actions, account, logs };
 }
 
 /** Names are not looked up: only an address or `localhost` can be private. */

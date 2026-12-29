@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { packageOf } from "./fixtures";
-import { blockedOn, buildIndex, parseBlocked, sha256 } from "./index.mts";
+import { API_VERSIONS, blockedOn, buildIndex, parseBlocked, sha256 } from "./index.mts";
 
 const url = (id: string, version: string) => `https://downloads.test/${id}-${version}.athenapkg`;
 const published = (id: string, version = "1.0.0", ...more: any[]) => ({
@@ -186,6 +186,60 @@ test("the three newest stay, and the newest this interface can run", () => {
     versionsOf(list(["1.0.0"], ["1.1.0"], ["2.0.0", later], ["2.1.0", later], ["2.2.0", later])),
     ["2.2.0", "2.1.0", "2.0.0", "1.1.0"],
   );
+});
+
+test("the newest for each version of the interface stays, for an older Athena", () => {
+  assert.deepEqual(API_VERSIONS, ["1.1.0", "1.2.0"]);
+  const needs = (athenaPluginApi: string) => ({ engines: { athenaPluginApi } });
+  const later = needs("^2.0.0");
+  const list = (...versions: [string, object][]) =>
+    versionsOf(build(versions.map(([version, more]) => published("ai.phi.a", version, {}, more))));
+  const newest = (["2.0.0", "2.1.0", "2.2.0"] as const).map((v): [string, object] => [v, later]);
+  assert.deepEqual(
+    list(
+      ["1.0.0", needs("~1.1.0")],
+      ["1.1.0", needs("~1.1.0")],
+      ["1.2.0", needs("~1.2.0")],
+      ["1.3.0", needs("~1.2.0")],
+      ...newest,
+    ),
+    ["2.2.0", "2.1.0", "2.0.0", "1.3.0", "1.1.0"],
+  );
+});
+
+test("the list tells a source with its own code from one of a service", () => {
+  const action = {
+    name: "find",
+    title: { en: "Find" },
+    effect: "read",
+  };
+  const more = {
+    engines: { athenaPluginApi: "^1.2.0" },
+    contributes: {
+      toolSummary: "Finds tasks.",
+      sources: [
+        {
+          id: "gmail",
+          name: { en: "Tasks" },
+          auth: { type: "fields", fields: { key: { type: "secret" } } },
+          actions: [
+            {
+              ...action,
+              description: "Finds.",
+              inputSchema: { type: "object" },
+              investigation: { objectId: ["id"], absent: ["thread", "actor"] },
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const { index } = build([published("community.me.tasks", "1.0.0", {}, more)]);
+  const [{ service, kind, versions }] = index.plugins as [(typeof index.plugins)[number]];
+  assert.deepEqual([kind, service], ["source", undefined]);
+  const [{ actions, givenToPlugin, watches }] = versions as [(typeof versions)[number]];
+  assert.deepEqual(actions, [{ ...action, investigation: true }]);
+  assert.deepEqual([givenToPlugin, watches], [["sources.key"], undefined]);
 });
 
 test("a blocked version is not offered, and its plugin stays known", () => {
