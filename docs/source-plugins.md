@@ -226,10 +226,10 @@ import { SourceSignInNeeded } from "@phi-ai/athena-plugin-sdk/errors";
 import manifest from "../athena-plugin.json";
 
 async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
-  // A `write` may have worked. The error of `json()` would repeat the answer, so it is left out.
+  const hint = init.method ? " It may have worked: look before trying again." : "";
+  // The error of `json()` would repeat the answer, so it is left out.
   const lost = (): never => {
     init.signal?.throwIfAborted();
-    const hint = init.method ? " It may have worked: look before trying again." : "";
     throw new Error(`The service's answer was lost or could not be read.${hint}`);
   };
   const response = await fetch(`https://api.example.com/v1${path}`, {
@@ -242,8 +242,11 @@ async function ask(account: SourceAccount, path: string, init: RequestInit): Pro
     redirect: "error",
   }).catch(lost);
   if (response.status === 401) throw new SourceSignInNeeded();
-  if (!response.ok) throw new Error(`The service answered with status ${response.status}.`);
-  return response.json().catch(lost);
+  if (!response.ok)
+    throw new Error(
+      `The service answered with status ${response.status}.${response.status < 500 ? "" : hint}`,
+    );
+  return response.status === 204 ? undefined : response.json().catch(lost);
 }
 
 const activate: AthenaPlugin["activate"] = (api) => {
@@ -304,7 +307,8 @@ export const plugin: AthenaPlugin = {
   then asks the person to sign in again. For anything else throw an `Error` whose message says
   what went wrong and what can be done about it. In a conversation the model reads the first 200
   characters or so; in the background only a fixed sentence of Athena's. Do not try a `write` again
-  by yourself. When its answer is lost, it may have worked: say so, or the model tries again.
+  by yourself. When its answer is lost or is a 5xx, it may have worked: say so, or the model tries
+  again.
 
 ### You are given the keys
 

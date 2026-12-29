@@ -194,10 +194,10 @@ import { SourceSignInNeeded } from "@phi-ai/athena-plugin-sdk/errors";
 import manifest from "../athena-plugin.json";
 
 async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
-  // `write` 可能已经成功了。`json()` 的报错会带出服务的回答，所以不用它。
+  const hint = init.method ? " It may have worked: look before trying again." : "";
+  // `json()` 的报错会带出服务的回答，所以不用它。
   const lost = (): never => {
     init.signal?.throwIfAborted();
-    const hint = init.method ? " It may have worked: look before trying again." : "";
     throw new Error(`The service's answer was lost or could not be read.${hint}`);
   };
   const response = await fetch(`https://api.example.com/v1${path}`, {
@@ -210,8 +210,11 @@ async function ask(account: SourceAccount, path: string, init: RequestInit): Pro
     redirect: "error",
   }).catch(lost);
   if (response.status === 401) throw new SourceSignInNeeded();
-  if (!response.ok) throw new Error(`The service answered with status ${response.status}.`);
-  return response.json().catch(lost);
+  if (!response.ok)
+    throw new Error(
+      `The service answered with status ${response.status}.${response.status < 500 ? "" : hint}`,
+    );
+  return response.status === 204 ? undefined : response.json().catch(lost);
 }
 
 const activate: AthenaPlugin["activate"] = (api) => {
@@ -253,7 +256,7 @@ export const plugin: AthenaPlugin = {
 - **操作**：拿到的参数已经按 `inputSchema` 检查过，返回 `{ data }`，内容要能写成 JSON。只返回模型用得上的，不要把服务的回答原样全给。太长的结果会被截断，在后台截得更早。所以要分页返回，`cursor` 和条数放在记录前面。
 - **`revoke`**：可以不写。断开账号时，用它在服务那边取消 Key 或令牌。所有账号一共最多等 10 秒，不管结果如何，Athena 都会删掉这个账号。服务那边没有取消成功时，要抛出错误。这时，或者没有写 `revoke` 时，Athena 会告诉用户自己去服务那边取消。在这里调用 `token()`，拿到的可能是刚刷新的令牌；登录已经失效时，它会报错。
 - **`signal`**：用户点停止或者时间到了，它就会中止，操作的时间是 60 秒。每个请求都要带上它。
-- **出错**：服务不再接受这个 Key 或令牌时，抛出 `SourceSignInNeeded`，Athena 会请用户重新登录。其他情况抛出 `Error`，写清楚出了什么问题、能怎么办。在对话里，模型看得到大约前 200 个字符；在后台核实时，它只看得到 Athena 自己写的一句固定的话。`write` 的操作失败后不要自己重试。没有收到回答时，操作可能已经成功了，要在错误里写明，否则模型会再试一次。
+- **出错**：服务不再接受这个 Key 或令牌时，抛出 `SourceSignInNeeded`，Athena 会请用户重新登录。其他情况抛出 `Error`，写清楚出了什么问题、能怎么办。在对话里，模型看得到大约前 200 个字符；在后台核实时，它只看得到 Athena 自己写的一句固定的话。`write` 的操作失败后不要自己重试。没有收到回答，或者回答是 5xx 时，操作可能已经成功了，要在错误里写明，否则模型会再试一次。
 
 ### Key 会交到你手里
 
