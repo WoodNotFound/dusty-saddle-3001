@@ -1,6 +1,6 @@
 /**
- * Makes `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, or says whether
- * they still are what their sources give:
+ * Makes `sign.mjs`, `publish.mjs` and `status.mjs` in `tools/dist`, or says
+ * whether they still are what their sources give:
  *
  *   pnpm build:dist
  *   pnpm build:dist --check
@@ -14,7 +14,7 @@ import { parseArgs } from "node:util";
 import { build } from "esbuild";
 import { packageLicenses } from "./licenses.mts";
 
-export const STEPS = ["sign", "publish"] as const;
+export const STEPS = ["sign", "publish", "status"] as const;
 const DIST = path.join(import.meta.dirname, "dist");
 
 export async function stepBundle(step: (typeof STEPS)[number]): Promise<string> {
@@ -37,7 +37,7 @@ export async function stepBundle(step: (typeof STEPS)[number]): Promise<string> 
     Object.keys(metafile.inputs).map((file) => path.resolve(root, file)),
   );
   const notice = [
-    `Made from tools/${step}.mts by \`pnpm build:dist\`. It contains:`,
+    `Made from tools/${step}.mts by \`pnpm build:dist\`.${licenses.length ? " It contains:" : ""}`,
     ...licenses.flatMap(({ title, text }) => ["", title, "", text]),
   ].join("\n");
   const comment = notice

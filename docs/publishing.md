@@ -100,7 +100,8 @@ The last four run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, and
 `.github/scripts/other-blocked.sh`, which reads what the other branch has blocked. All
 three were reviewed and committed. After a change of `tools/sign.mts`,
 `tools/publish.mts` or what they import, run `pnpm build:dist` and commit both.
-The check of a pull request compares them.
+The check of a pull request compares them. `tools/dist/status.mjs` is for the community's
+repository alone.
 
 Until the last step people have the list from before. When a step fails, start
 the failed jobs again: a package that is there already is used again when it is

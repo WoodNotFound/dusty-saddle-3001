@@ -31,6 +31,24 @@ import path4 from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
+// tools/github-api.mts
+var sender = (ask, token) => async (url, init = {}) => {
+  const response = await ask(url, {
+    ...init,
+    headers: {
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      ...token && { authorization: `Bearer ${token}` },
+      ...init.headers
+    }
+  });
+  if (!response.ok)
+    throw new Error(
+      `GitHub answered ${response.status} to ${init.method ?? "GET"} ${new URL(url).pathname}`
+    );
+  return response;
+};
+
 // tools/index.mts
 import { createHash } from "node:crypto";
 import { readdir, readFile as readFile2 } from "node:fs/promises";
@@ -2003,22 +2021,7 @@ var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // tools/github.mts
 function githubReleases(repository, ask = fetch, token = process.env.GITHUB_TOKEN, commit = process.env.GITHUB_SHA) {
   const api = `https://api.github.com/repos/${repository.name}/releases`;
-  const send = async (url, init = {}) => {
-    const response = await ask(url, {
-      ...init,
-      headers: {
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        ...token && { authorization: `Bearer ${token}` },
-        ...init.headers
-      }
-    });
-    if (!response.ok)
-      throw new Error(
-        `GitHub answered ${response.status} to ${init.method ?? "GET"} ${new URL(url).pathname}`
-      );
-    return response;
-  };
+  const send = sender(ask, token);
   const all = async () => {
     const found = [];
     for (let page = 1; ; page++) {

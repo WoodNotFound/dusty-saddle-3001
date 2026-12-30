@@ -21,7 +21,9 @@ for (const step of STEPS)
       [],
     );
     // The license of what is in it asks to be there too.
-    assert.match(text, /^\/\/ fflate \d[^]*?^\/\/ Permission is hereby granted/m);
+    if (step === "status")
+      assert.ok(text.length < 20_000, "it needs none of the tools for packages");
+    else assert.match(text, /^\/\/ fflate \d[^]*?^\/\/ Permission is hereby granted/m);
 
     const folder = await mkdtemp(path.join(tmpdir(), "step-"));
     t.after(() => rm(folder, { recursive: true, force: true }));
@@ -33,7 +35,10 @@ for (const step of STEPS)
     for (const args of [[], [folder]])
       await assert.rejects(promisify(execFile)(process.execPath, [file, ...args], { env }), {
         code: 2,
-        stderr:
-          step === "sign" ? /^Usage: PLUGIN_SIGNING_KEY=[^\n]*\n$/ : /^Usage: publish [^\n]*\n$/,
+        stderr: {
+          sign: /^Usage: PLUGIN_SIGNING_KEY=[^\n]*\n$/,
+          publish: /^Usage: publish [^\n]*\n$/,
+          status: /^Usage: status [^\n]*\n$/,
+        }[step],
       });
   });

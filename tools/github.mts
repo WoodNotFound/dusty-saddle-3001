@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { sender } from "./github-api.mts";
 import { sha256 } from "./index.mts";
 import type { Repository } from "./names.mts";
 
@@ -34,22 +35,7 @@ export function githubReleases(
   commit: string | undefined = process.env.GITHUB_SHA,
 ): Releases {
   const api = `https://api.github.com/repos/${repository.name}/releases`;
-  const send = async (url: string, init: RequestInit = {}) => {
-    const response = await ask(url, {
-      ...init,
-      headers: {
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        ...(token && { authorization: `Bearer ${token}` }),
-        ...init.headers,
-      },
-    });
-    if (!response.ok)
-      throw new Error(
-        `GitHub answered ${response.status} to ${init.method ?? "GET"} ${new URL(url).pathname}`,
-      );
-    return response;
-  };
+  const send = sender(ask, token);
   const all = async (): Promise<Release[]> => {
     const found: Release[] = [];
     for (let page = 1; ; page++) {
