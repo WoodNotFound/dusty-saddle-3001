@@ -140,7 +140,9 @@ somebody else's.
 
 With the label `organization confirmed` a new folder may have another name, and with
 `high risk` two of us have to approve. An approval counts as long as the plugin and the list
-of its owners are the same as in the commit it was given for.
+of its owners are the same as in the commit it was given for. The owner of a plugin is known
+as the author of the pull request: when its branch is in a fork of somebody else, who can add
+to it, a note says so.
 
 A plugin needs a higher version than on `main` and than any that is published. It is like
 `1.2.3` or `1.2.3-beta.1`, since it is in the name of a tag and of a file. It may not

@@ -95,6 +95,16 @@ async function firstProblem({ repository, pull, changes }: Asked, author: string
   return undefined;
 }
 
+/** The author is who asked for the pull request. Its commits can be of whoever has the branch. */
+function branchNotes({ author, branchOwner }: PullRequest): string[] {
+  if (!branchOwner) return ["its branch is gone, and nobody knows whose repository it was in"];
+  if (branchOwner.id === author.id) return [];
+  return [
+    `its branch is in the repository of ${shown(branchOwner.login)}, so not all of it may be ` +
+      `the work of ${shown(author.login)}`,
+  ];
+}
+
 /**
  * An approval is for what it was given for: it counts as long as the plugin and the list
  * of its owners are still the same. Main may have gone on.
@@ -113,7 +123,7 @@ async function approvals(
   };
   const isOwner = (id: number) => owners.some((owner) => owner.id === id);
   const now = await files(pull.head);
-  const notes: string[] = [];
+  const notes = branchNotes(pull);
   const approved = { byUs: new Set<number>(), byOwner: new Set<number>() };
   for (const { id, byUs, approves, commit } of pull.reviews) {
     // Nobody approves what is his own.

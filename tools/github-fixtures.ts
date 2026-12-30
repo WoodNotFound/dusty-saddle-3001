@@ -12,7 +12,8 @@ export interface FakePull {
   number: number;
   state: string;
   user: { login: string; id: number } | null;
-  head: { sha: string; repo: { id: number } | null };
+  /** The repository is its author's own when no other owner is said. */
+  head: { sha: string; repo: { id: number; owner?: { login: string; id: number } } | null };
   base: { ref: string; sha: string; repo: { id: number } };
   labels: { name: string }[];
 }
@@ -85,7 +86,14 @@ export function answer(
   if (what !== "pulls") return undefined;
   if (!which) return page(github.pulls.filter(({ state }) => state === "open"));
   if (more === "reviews") return page(github.reviews[Number(which)] ?? []);
-  return github.pulls.find(({ number }) => number === Number(which));
+  const pull = github.pulls.find(({ number }) => number === Number(which));
+  const { repo } = pull?.head ?? {};
+  return repo
+    ? {
+        ...pull,
+        head: { ...pull!.head, repo: { owner: pull!.user ?? { login: "", id: 0 }, ...repo } },
+      }
+    : pull;
 }
 
 /** Answers for the repository and for `web`. Whatever else is asked for is an error. */

@@ -44,6 +44,7 @@ test("a pull request is read with the main of now", async () => {
     isOpen: true,
     author: ADA,
     fromHere: false,
+    branchOwner: ADA,
     head: HEAD,
     into: "main",
     main: MAIN,
@@ -124,6 +125,8 @@ test("the digest changes with all that the rules go by, and with nothing else", 
   await isNew("main");
   s.add(8);
   await isNew("another pull request with the commit");
+  pull.head.repo = { id: FORK, owner: BOB };
+  await isNew("the owner of the fork");
   pull.head.sha = OLD;
   await isNew("the head");
   pull.base.ref = "other";

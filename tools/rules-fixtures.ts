@@ -213,6 +213,7 @@ export async function setupRules(t: TestContext) {
         number: 7,
         author,
         byUs: false,
+        branchOwner: author,
         head,
         base: main(),
         labels: [],

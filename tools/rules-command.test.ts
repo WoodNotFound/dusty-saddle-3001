@@ -343,3 +343,25 @@ test("what the rules let through is published with a plugin of somebody else unc
     git(s.checkout, "checkout", "--quiet", main);
   }
 });
+
+test("a branch in the fork of somebody else than the author is said", async (t) => {
+  const s = await setup(t);
+  const head = await s.change(() => s.add("ada/notes", "1.0.1"));
+  for (const [repo, words] of [
+    [{ id: FORK, owner: ADA }, undefined],
+    [
+      { id: FORK, owner: EVE },
+      "its branch is in the repository of eve, so not all of it may be the work of Ada",
+    ],
+    [null, "its branch is gone, and nobody knows whose repository it was in"],
+  ] as const) {
+    s.open(7, head, ADA, { head: { sha: head, repo } });
+    s.approve(7, WE, head);
+    const { report, status } = await s.rules(7, head);
+    assert.deepEqual([status, report.notes], [0, words ? [words] : []]);
+  }
+  // To us it is nothing new when the branch is ours, as nobody else can add to it.
+  s.open(8, head, WE, { head: { sha: head, repo: { id: HERE } } });
+  s.github.pulls = s.github.pulls.filter(({ number }) => number === 8);
+  assert.deepEqual((await s.rules(8, head)).report.notes, []);
+});

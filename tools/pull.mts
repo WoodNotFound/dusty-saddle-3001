@@ -13,6 +13,8 @@ export interface PullState {
   author: Person;
   /** Its branch is in our repository. Into a fork its owner can push, whoever asked for the pull. */
   fromHere: boolean;
+  /** Whose repository its branch is in: they can add commits. None when it is gone. */
+  branchOwner?: Person;
   /** The newest commit. */
   head: string;
   /** The branch it is for. */
@@ -40,7 +42,7 @@ interface RawPull {
   number: number;
   state: string;
   user: Person | null;
-  head: { sha: string; repo: { id: number } | null };
+  head: { sha: string; repo: { id: number; owner: Person } | null };
   base: { ref: string; repo: { id: number } };
   labels: { name: string }[];
 }
@@ -62,6 +64,9 @@ export async function readPull(get: Get, number: number): Promise<PullState> {
     isOpen: pull.state === "open",
     author: user ? { login: user.login, id: user.id } : { login: "", id: 0 },
     fromHere: head.repo?.id === base.repo.id,
+    ...(head.repo && {
+      branchOwner: { login: head.repo.owner.login, id: head.repo.owner.id },
+    }),
     head: head.sha,
     into: base.ref,
     main: object.sha,
@@ -105,9 +110,11 @@ function lastWords(all: readonly RawReview[]): Review[] {
 }
 
 export function digestOf(pull: PullState): string {
-  const { number, isOpen, head, into, main, labels, reviews, others } = pull;
+  const { number, isOpen, branchOwner, head, into, main, labels, reviews, others } = pull;
   const said = reviews.map(({ id, review, approves, commit }) => [id, review, approves, commit]);
   return createHash("sha256")
-    .update(JSON.stringify([number, isOpen, head, into, main, labels, said, others]))
+    .update(
+      JSON.stringify([number, isOpen, branchOwner?.id, head, into, main, labels, said, others]),
+    )
     .digest("hex");
 }

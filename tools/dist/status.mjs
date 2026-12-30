@@ -53,6 +53,9 @@ async function readPull(get, number) {
     isOpen: pull.state === "open",
     author: user ? { login: user.login, id: user.id } : { login: "", id: 0 },
     fromHere: head.repo?.id === base.repo.id,
+    ...head.repo && {
+      branchOwner: { login: head.repo.owner.login, id: head.repo.owner.id }
+    },
     head: head.sha,
     into: base.ref,
     main: object.sha,
@@ -83,9 +86,11 @@ function lastWords(all) {
   })).sort((a, b) => a.id - b.id);
 }
 function digestOf(pull) {
-  const { number, isOpen, head, into, main: main2, labels, reviews, others } = pull;
+  const { number, isOpen, branchOwner, head, into, main: main2, labels, reviews, others } = pull;
   const said = reviews.map(({ id, review, approves, commit }) => [id, review, approves, commit]);
-  return createHash("sha256").update(JSON.stringify([number, isOpen, head, into, main2, labels, said, others])).digest("hex");
+  return createHash("sha256").update(
+    JSON.stringify([number, isOpen, branchOwner?.id, head, into, main2, labels, said, others])
+  ).digest("hex");
 }
 
 // tools/status.mts

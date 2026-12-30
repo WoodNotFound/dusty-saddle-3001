@@ -30,11 +30,12 @@ import { harmless } from "./words.mts";
 /** Who of these people is one of us. Whoever may write to the repository is not, by that alone. */
 export function pullRequestOf(state: PullState, maintainers: readonly Person[]): PullRequest {
   const isOneOfUs = (id: number) => maintainers.some((one) => one.id === id);
-  const { number, author, fromHere, head, main, labels, reviews } = state;
+  const { number, author, fromHere, branchOwner, head, main, labels, reviews } = state;
   return {
     number,
     author,
     byUs: fromHere && isOneOfUs(author.id),
+    branchOwner,
     head,
     base: main,
     labels,

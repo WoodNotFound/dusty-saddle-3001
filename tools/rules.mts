@@ -44,6 +44,8 @@ export interface PullRequest {
    * repository: into a fork its owner can push on.
    */
   byUs: boolean;
+  /** Whose repository its branch is in. None when that is gone. */
+  branchOwner?: { login: string; id: number };
   /** The commit that is checked. */
   head: string;
   /** The head of main now. What GitHub calls the base stays as it was when it was opened. */
