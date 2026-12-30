@@ -129,7 +129,7 @@ export async function openRegistry(
       path.join(home, folder, "config.yaml"),
       `fetchRetries: ${realNpm ? 2 : 0}\n` +
         "minimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n" +
-        "shamefullyHoist: true\npublicHoistPattern:\n  - '*'\n",
+        "virtualStoreDir: elsewhere\nmodulesDir: other_modules\nshamefullyHoist: true\npublicHoistPattern:\n  - '*'\n",
     );
   }
   const { HOME, COREPACK_HOME, PNPM_HOME } = process.env;

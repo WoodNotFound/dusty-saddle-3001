@@ -34,6 +34,7 @@ const OPTIONS = [
   "--config.package-import-method=clone-or-copy",
   // Where installed.mts looks for what each package gets.
   "--config.node-linker=isolated",
+  "--config.virtual-store-dir=node_modules/.pnpm",
   // Or a package that only tries whether it has another one would find it anywhere.
   "--config.hoist=false",
   "--config.update-notifier=false",
