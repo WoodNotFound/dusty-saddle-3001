@@ -112,7 +112,8 @@ asks GitHub for the releases of this repository. It installs, packs and starts n
 no plugin can change what the same job makes of another one. The rest of what `check` finds
 has to have been found before.
 
-An `athena-plugin.json` is at most 64 KB, and a plugin has one icon.
+An `athena-plugin.json` is at most 64 KB, and a plugin has one icon. `assets.json` may not
+list a README or an icon: the list shows these, so they have to be in the folder itself.
 
 `check` packs a plugin with its `SOURCE.json` too, and makes the list with it and the newest
 published versions, so that it finds what would stop a release: a package or a list that is
