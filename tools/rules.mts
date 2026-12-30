@@ -32,7 +32,8 @@ import { folderProblems, idProblems, readManifest } from "./plugins.mts";
 import type { Published } from "./published.mts";
 import { shownProblems, versionNameProblems, versionProblems } from "./static-check.mts";
 import { textIn } from "./text-in.mts";
-import { toolsProblems, touchesTools } from "./tools-package.mts";
+import { olderTools, toolsProblems, touchesTools } from "./tools-package.mts";
+import { topProblems } from "./top-files.mts";
 import { mayChange } from "./who-may.mts";
 import { shown } from "./words.mts";
 
@@ -141,7 +142,9 @@ export async function checkRules(input: {
       problems.push(...found.problems.map((problem) => `${shown(plugin)}: ${problem}`));
       notes.push(...found.notes.map((note) => `${shown(plugin)}: ${note}`));
     }
-    if (changes.others.some(touchesTools))
+    problems.push(...(await topProblems(repository, head, changes)));
+    if (changes.others.some(touchesTools)) {
+      notes.push(...(await olderTools(repository, base, head)));
       problems.push(
         ...(await toolsProblems({
           repository,
@@ -151,6 +154,7 @@ export async function checkRules(input: {
           download,
         })),
       );
+    }
   } finally {
     await rm(work, { recursive: true, force: true });
   }

@@ -9,11 +9,13 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
+import { compareVersions } from "@phi-ai/athena-plugin-sdk/version";
 import type { Changes } from "./changes.mts";
 import { filesOnDisk, gitFiles, type GitFile } from "./git-files.mts";
 import { readLockedTools } from "./lockfile.mts";
 import type { Download } from "./rules.mts";
 import { textIn } from "./text-in.mts";
+import { WORKSPACE } from "./top-files.mts";
 import { shown } from "./words.mts";
 
 /** In the package's `release/`, beside the scripts, and not in the community's. */
@@ -28,7 +30,7 @@ export interface Locked {
 }
 
 export const touchesTools = (file: string): boolean =>
-  file === "package.json" || file === "pnpm-lock.yaml" || file.startsWith("release/");
+  ["package.json", "pnpm-lock.yaml", WORKSPACE].includes(file) || file.startsWith("release/");
 
 export async function toolsProblems(options: {
   repository: string;
@@ -82,6 +84,23 @@ async function fetched(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
+}
+
+/** Going back can be right, when the new ones do not work. */
+export async function olderTools(
+  repository: string,
+  base: string,
+  commit: string,
+): Promise<string[]> {
+  const [before, now] = await Promise.all(
+    [base, commit].map(async (one) => {
+      const text = await textIn(repository, one, "package.json").catch(() => undefined);
+      return /\/tools-v(\d+\.\d+\.\d+)\//.exec(text ?? "")?.[1];
+    }),
+  );
+  return before && now && compareVersions(now, before) < 0
+    ? [`the tools ${now} are older than those on main, ${before}`]
+    : [];
 }
 
 /** The folder `release` of the package. Nothing else of it is written. */

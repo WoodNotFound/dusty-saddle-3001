@@ -208,6 +208,64 @@ test("the top of the repository has the tools and nothing else, and runs nothing
   }
 });
 
+test("nothing at the top tells pnpm how to install the tools, but what they need", async (t) => {
+  const s = await setup(t);
+  const workspace = "pnpm-workspace.yaml";
+  const onlyThat =
+    /^pnpm-workspace\.yaml must have `allowBuilds: \{ esbuild: false \}` and nothing else/;
+  for (const files of [
+    { [workspace]: "allowBuilds: { esbuild: true }\n" },
+    { [workspace]: "allowBuilds: { esbuild: false }\noverrides: { fflate: 0.1.0 }\n" },
+    { [workspace]: "allowBuilds: { esbuild: false }\n---\noverrides: {}\n" },
+    { [workspace]: "allowBuilds: [\n" },
+    { [workspace]: "" },
+    { [workspace]: undefined },
+  ])
+    // Beside new tools, and without them.
+    for (const head of [await s.upgrade(files), await s.change(() => s.write(files))]) {
+      const { problems } = await s.check(head);
+      assert.match(problems.join("\n"), new RegExp(onlyThat.source, "m"), JSON.stringify(files));
+    }
+  const written = { [workspace]: "# For the tools.\nallowBuilds: { esbuild: false }\n" };
+  assert.deepEqual((await s.check(await s.upgrade(written))).problems, []);
+
+  for (const name of [
+    ".npmrc",
+    ".pnpmfile.cjs",
+    ".pnpmfile.mjs",
+    "pnpmfile.js",
+    "package.yaml",
+    "PACKAGE.json5",
+    "pnpm-lock.main.yaml",
+    ".corepack.env",
+    "node_modules/esbuild/lib/main.js",
+  ]) {
+    const head = await s.change(() => s.write({ [name]: "" }));
+    const top = name.split("/")[0]!;
+    await s.finds(head, new RegExp(`^${top.replaceAll(".", "\\.")} may not be at the top`));
+    // Whoever finds one there may take it away.
+    const gone = await s.change(() => s.write({ [name]: undefined }), head);
+    assert.deepEqual((await s.rules(gone, WE, { byUs: true, base: head })).problems, []);
+  }
+  // Further down pnpm does not look at it.
+  const below = await s.change(() => s.write({ "docs/.npmrc": "" }));
+  assert.deepEqual((await s.check(below)).problems, []);
+});
+
+test("tools that are older than those on main are said to be", async (t) => {
+  const s = await setup(t);
+  const at = (version: string) => URL.replaceAll("2.0.0", version);
+  for (const [version, note] of [
+    ["1.9.0", undefined],
+    ["2.0.0", undefined],
+    ["2.10.0", "the tools 2.0.0 are older than those on main, 2.10.0"],
+  ] as const) {
+    await s.onMain(() => s.write({ "package.json": s.manifest(at(version)) }));
+    const { problems, notes } = await s.check(await s.upgrade());
+    assert.deepEqual([problems, notes], [[], note ? [note] : []]);
+  }
+});
+
 test("new tools come alone, and from nobody but us", async (t) => {
   const s = await setup(t);
   await s.finds(

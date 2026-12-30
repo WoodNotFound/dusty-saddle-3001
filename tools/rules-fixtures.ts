@@ -141,6 +141,7 @@ export async function setupRules(t: TestContext) {
     "approved-packages.json": "[]",
     "maintainers.json": JSON.stringify([WE]),
     "README.md": "# Plugins\n",
+    "pnpm-workspace.yaml": "allowBuilds:\n  esbuild: false\n",
     "plugins/ada/owners.json": owners(ADA),
     "plugins/bob/owners.json": owners(BOB),
   });

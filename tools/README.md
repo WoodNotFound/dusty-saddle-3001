@@ -159,6 +159,10 @@ have `@phi-ai/athena-plugin-tools` and nothing else, from a stable release of on
 { "packages": { "esbuild@0.28.2": "sha512-…" }, "pnpm": { "pnpm@12.15.0": "sha512-…" } }
 ```
 
+`pnpm-workspace.yaml` has `allowBuilds: { esbuild: false }`, without which pnpm does not
+install them, and nothing else. No other file at the top may tell pnpm anything: no `.npmrc`,
+no `.pnpmfile.cjs`, no `node_modules`. Tools that are older than those on `main` are a note.
+
 `release/status.mjs` writes the result to the commit as the status `rules`, together with a
 digest of all that the rules went by. An approval can be withdrawn after that, and nothing
 starts the rules then. So merge only with `merge`: it starts `rules.yml` once more, waits for
