@@ -45,6 +45,9 @@ import { startPackage } from "./start.mts";
 /** Git keeps every version of a file for ever, so a large one is downloaded. */
 const MAX_SOURCE_FILE_BYTES = 5 * 1024 * 1024;
 const ASSETS = "assets.json";
+const LICENSES_FILE = "LICENSES.txt";
+/** Written here, beside what comes from the plugin. */
+const WRITTEN = new Set([LICENSES_FILE, SOURCE_FILE].map(entryKey));
 /** The comment that a signature is: sdk/src/package-format.ts. */
 const SIGNATURE_BYTES = JSON.stringify({
   format: 1,
@@ -76,7 +79,10 @@ export interface PackOptions {
   load?: boolean;
   /** Ends an install that is going on. */
   signal?: AbortSignal;
-  /** Of the community: the tree of its folder, which only a release writes down. */
+  /**
+   * Of the community: the tree of its folder, which is written into what is released.
+   * The check has it too, or it would pass what a release cannot make.
+   */
   tree?: string;
 }
 
@@ -133,8 +139,10 @@ export async function packPlugin(
       ...options,
       ...(alone && { load: false }),
     });
+    const taken = (await readdir(folder)).find((name) => WRITTEN.has(entryKey(name)));
+    if (taken) throw new Error(`${taken} is a name that the tools need for a file of their own`);
     await writeFile(
-      path.join(folder, "LICENSES.txt"),
+      path.join(folder, LICENSES_FILE),
       await licensesOf(inputs, alone ? source : undefined),
     );
     if (options.tree) {
@@ -179,8 +187,8 @@ async function addAssets(
   if (text === undefined) return;
   if (alone) await refuseOutside(source, [path.join(source, ASSETS)]);
   await writeFile(path.join(folder, ASSETS), text);
-  const files = await filesIn(folder);
-  const taken = new Set([...files, SOURCE_FILE].map(entryKey));
+  const files = [...new Set([...(await filesIn(folder)), SOURCE_FILE])];
+  const taken = new Set(files.map(entryKey));
   const assets = parseAssets(text);
   for (const asset of assets) {
     if (taken.has(entryKey(asset.path)))

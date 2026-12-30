@@ -3,11 +3,14 @@ import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 
 import path from "node:path";
 import { test } from "node:test";
 import { unzipSync } from "fflate";
-import { signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
+import { signPackage, withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
 import { checkLists, checkPlugins } from "./check.mts";
-import { commit, git, manifestOf, packageOf, workspace, writePlugin } from "./fixtures";
+import { commit, git, manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
+import { sha256 } from "./index.mts";
 import { fileOf, tagOf } from "./names.mts";
+import { notPublished } from "./new-plugins.mts";
 import { packFor } from "./pack.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { COMMUNITY, setup } from "./release-fixtures";
 import { buildRelease } from "./release.mts";
 
@@ -233,22 +236,106 @@ const longName = (s: Setup, version: string, size: number) =>
     s.root,
     FOLDER,
     manifestOf(NOTES, version, { meta: { name: { en: "n".repeat(size) }, summary: { en: "A" } } }),
+    NO_DEPENDENCIES,
   );
 
-test("a list that would be too long to be signed stops the release", async (t) => {
+test("what the tools make is no name for a file or a folder of a plugin", async (t) => {
+  for (const name of ["SOURCE.json", "source.JSON", "LICENSES.txt", "licenses.TXT"]) {
+    const s = await setup(t, COMMUNITY);
+    await writePlugin(
+      s.root,
+      FOLDER,
+      manifestOf(NOTES, "1.0.0", { ui: { entry: `${name}/deep/index.html` } }),
+      { ...NO_DEPENDENCIES, [`${name}/deep/index.html`]: "<p>" },
+    );
+    const words = `${name} is a name that the tools need for a file of their own`;
+    assert.deepEqual(await check(s), [`${FOLDER}: it cannot be packed: ${words}`]);
+    await assert.rejects(s.build(), { message: words });
+  }
+});
+
+test("the check counts what a release puts into the package", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  const cache = path.join(s.cache, "assets");
+  const asset = { url: "https://example.com/a", size: 1, sha256: sha256(Buffer.from("a")) };
+  await mkdir(cache, { recursive: true });
+  await writeFile(path.join(cache, asset.sha256), "a");
+  await s.add("ada/notes");
+  // Beside athena-plugin.json, index.mjs, README.md, icon.svg, LICENSES.txt and assets.json.
+  const fill = async (entries: number) => {
+    const files = [];
+    // Folders count, and a deep one needs only one download.
+    for (let left = entries - 6; left > 0; left -= 200) {
+      const place = Array.from({ length: Math.min(left, 200) }, () => "a");
+      files.push({ ...asset, path: [`d${files.length}`, ...place.slice(1)].join("/") });
+    }
+    await writeFile(path.join(s.root, FOLDER, "assets.json"), JSON.stringify({ files }));
+    const { versions, plugins } = await s.published();
+    return checkPlugins(s.root, COMMUNITY, { versions, plugins }, { cache });
+  };
+  assert.deepEqual(await fill(9999), []);
+  await s.build();
+  const [problem] = await fill(10_000);
+  const words = /there are 10001 files and folders, and Athena takes 10000/;
+  assert.match(problem!.problem, words);
+  await assert.rejects(s.build(), words);
+});
+
+test("a list that would be too long to be signed is found by the check, and stops the release", async (t) => {
   const s = await setup(t, COMMUNITY);
   await s.add("ada/notes");
+  const tooLong = "the list would be over 5 MB, which is all that Athena reads";
   await longName(s, "1.0.0", 2_700_000);
   await s.release();
   // Each is right by itself. Together with the old one they are not.
   await longName(s, "1.0.1", 2_700_000);
-  await assert.rejects(s.build(), /the list would be over 5 MB/);
+  assert.deepEqual(await check(s), [`index.json: ${tooLong}`]);
+  await assert.rejects(s.build(), { message: tooLong });
   await longName(s, "1.0.1", 100);
+  assert.deepEqual(await check(s), []);
   await s.build();
   // Blocked, the old one is not in it.
   await longName(s, "1.0.1", 2_700_000);
   await s.block([{ id: NOTES, versions: ["1.0.0"], reason: { en: "Its name is too long." } }]);
+  assert.deepEqual(await check(s), []);
   await s.release();
+  // Nor are two new ones, each of which is right by itself.
+  await longName(s, "1.0.2", 1_300_000);
+  await s.add("bob/clock");
+  const clock = manifestOf("community.bob.clock", "1.0.0", {
+    meta: { name: { en: "n".repeat(1_300_000) }, summary: { en: "A" } },
+  });
+  await writeFile(path.join(s.root, "plugins/bob/clock/athena-plugin.json"), JSON.stringify(clock));
+  assert.deepEqual(await check(s), [`index.json: ${tooLong}`]);
+});
+
+test("only a package that we signed counts as published", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  await s.add("ada/notes");
+  await s.release();
+  const folder = path.join(s.root, FOLDER);
+  const left = () => notPublished(s.root, COMMUNITY, s.releases);
+  assert.deepEqual(await left(), []);
+  const tag = tagOf(COMMUNITY, NOTES, "1.0.0");
+  const right = s.stored.get(tag)!;
+  const source = { "SOURCE.json": JSON.stringify({ tree: treeIn(s), kind: "model" }) };
+  const thief = testKeys().privateKeys.primary;
+  for (const bytes of [
+    withoutSignature(right.bytes),
+    signPackage(withoutSignature(right.bytes), "primary", thief),
+    // Ours, and of another plugin.
+    signPackage(
+      packageOf("community.bob.clock", "1.0.0", source),
+      "primary",
+      s.privateKeys.primary,
+    ),
+    Buffer.from("no package"),
+  ]) {
+    s.stored.set(tag, { ...right, bytes });
+    assert.deepEqual(await left(), [folder]);
+  }
+  s.stored.set(tag, right);
+  assert.deepEqual(await left(), []);
 });
 
 test("a community without a plugin has a release with nothing in it", async (t) => {

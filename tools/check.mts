@@ -41,9 +41,11 @@ import {
   readPackage,
   sha256,
   type BlockedEntry,
+  type PublishedPackage,
 } from "./index.mts";
 import {
   branchOf,
+  downloadUrl,
   isOwnId,
   readPublisher,
   readRepository,
@@ -52,6 +54,7 @@ import {
   type Origin,
   type Repository,
 } from "./names.mts";
+import { refuseLongList } from "./next-list.mts";
 import {
   offersOf,
   onlineList,
@@ -84,6 +87,8 @@ export interface PublishedPlugin {
   sha256: string;
   /** Of the community, which is not packed again. */
   source?: PackageSource;
+  /** Of the community, to see how long the next list would be. */
+  bytes?: Uint8Array;
   /** One of ours, signed with a key that Athena no longer has. */
   retired?: boolean;
 }
@@ -154,7 +159,7 @@ export async function readPublished(
           id: item.id,
           version,
           ...(read && { manifest: read.manifest }),
-          ...(repository.publisher === "community" && { source: sourceOf(item) }),
+          ...(repository.publisher === "community" && { source: sourceOf(item), bytes }),
           sha256: sha256(withoutSignature(bytes)),
           ...(signer === "retired" && { retired: true }),
         });
@@ -346,7 +351,7 @@ export async function communityProblems(
 
 export async function checkPlugins(
   root: string,
-  origin: Origin,
+  origin: { publisher: "phi" } | Repository,
   published: Published,
   options: { cache?: string } = {},
 ): Promise<Problem[]> {
@@ -364,6 +369,7 @@ export async function checkPlugins(
   };
   const out = await mkdtemp(path.join(tmpdir(), "check-plugins-"));
   const cache = options.cache ?? path.join(out, "cache");
+  const packed: PublishedPackage[] = [];
   try {
     for (const folder of pluginFolders(root, publisher)) {
       const plugin = folderName(root, folder);
@@ -392,23 +398,54 @@ export async function checkPlugins(
         report(wrong);
         // It would be refused for the same reasons.
         if (wrong.length) continue;
-        const content = old ?? {
-          ...(await packFor(origin, folder, out, { cache }).catch((error: Error) => {
+        let now = old;
+        if (!now) {
+          const tree = publisher === "community" ? await treeHere(root, folder) : undefined;
+          const made = await packFor(origin, folder, out, { cache, tree }).catch((error: Error) => {
             throw new Error(`it cannot be packed: ${error.message}`, { cause: error });
-          })),
-          ...(publisher === "community" && {
-            source: { tree: await treeHere(root, folder), kind: pluginKind(manifest!) },
-          }),
-        };
-        report(versionProblems({ ...content, id, version, manifest }, published));
+          });
+          now = {
+            id,
+            version,
+            manifest: manifest!,
+            sha256: made.sha256,
+            ...(tree && { source: { tree, kind: pluginKind(manifest!) } }),
+          };
+          if (publisher === "community")
+            packed.push({
+              url: downloadUrl(origin, id, version),
+              bytes: await readFile(made.file),
+            });
+        }
+        report(versionProblems(now, published));
       } catch (error) {
         report([(error as Error).message]);
       }
     }
+    if (publisher === "community")
+      await refuseLongList(root, origin, nextContents(origin, published, packed)).catch(
+        (error: Error) => problems.push({ plugin: "index.json", problem: error.message }),
+      );
   } finally {
     await rm(out, { recursive: true, force: true });
   }
   return problems;
+}
+
+/** What the next list would be made from, as far as it was read: the newest of each plugin. */
+function nextContents(
+  repository: Repository,
+  { versions, plugins }: Published,
+  packed: readonly PublishedPackage[],
+) {
+  const old = plugins.flatMap(({ id, version, manifest, bytes }) =>
+    // One that cannot be read is not listed.
+    manifest && bytes ? [{ url: downloadUrl(repository, id, version), bytes }] : [],
+  );
+  const released = [...versions]
+    .filter(([id]) => isOwnId(repository.publisher, id))
+    .flatMap(([id, all]) => all.map((version) => ({ id, version })));
+  return { packages: [...old, ...packed], released };
 }
 
 /** A community plugin as it was published, when its folder is still what that was made from. */

@@ -7,21 +7,12 @@
  * It has no key and may write nothing. No code of a plugin runs here: that code
  * could change the package of another one.
  */
-import { generateKeyPairSync } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { sealIndex, withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
+import { withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
 import { download, githubReleases, type Releases } from "./github.mts";
-import {
-  buildIndex,
-  identityOf,
-  packagesIn,
-  parseBlocked,
-  readPackage,
-  sha256,
-  type PublishedPackage,
-} from "./index.mts";
+import { identityOf, packagesIn, readPackage, sha256, type PublishedPackage } from "./index.mts";
 import {
   branchOf,
   downloadUrl,
@@ -33,6 +24,7 @@ import {
   tagOf,
   type Repository,
 } from "./names.mts";
+import { refuseLongList } from "./next-list.mts";
 import { readApproved, readKeys, whoSigned } from "./online.mts";
 import { packFor, packPlugin } from "./pack.mts";
 import { pluginFolders } from "./plugins.mts";
@@ -133,34 +125,14 @@ async function buildCommunity(options: {
     if (sourceOf({ url: tag, bytes }).tree !== tree)
       throw new Error(`${id} changed, but ${version} is published: raise its version`);
   }
-  await refuseLongList(work, root, repository);
+  // Whatever else is wrong stops sign.mts, which says it and knows the keys.
+  const contents = await contentsOf(work, root, repository).catch(() => undefined);
+  if (contents) await refuseLongList(root, repository, contents);
   return added;
 }
 
-/**
- * Throws when the list with the new packages would be too long to be signed. A
- * single plugin can do that to everybody, with a package that is right by itself.
- */
-async function refuseLongList(work: string, root: string, repository: Repository): Promise<void> {
-  let index: object;
-  try {
-    index = await nextList(work, root, repository);
-  } catch {
-    // Whatever else is wrong stops sign.mts, which says it and knows the keys.
-    return;
-  }
-  const { privateKey } = generateKeyPairSync("ed25519");
-  try {
-    // As long as with the real key.
-    sealIndex(JSON.stringify(index), "primary", privateKey);
-  } catch (error) {
-    throw new Error("the list would be over 5 MB, which is all that Athena reads", {
-      cause: error,
-    });
-  }
-}
-
-async function nextList(work: string, root: string, repository: Repository): Promise<object> {
+/** What the next list is made from. Throws when something is wrong with it. */
+async function contentsOf(work: string, root: string, repository: Repository) {
   const packages: PublishedPackage[] = [];
   const released: { id: string; version: string }[] = [];
   const old = await packagesIn(work, "published");
@@ -179,19 +151,7 @@ async function nextList(work: string, root: string, repository: Repository): Pro
     const { id, version } = identityOf({ url: file, bytes });
     packages.push({ url: downloadUrl(repository, id, version), bytes });
   }
-  const now = new Date();
-  return buildIndex({
-    packages,
-    released,
-    repository,
-    blocked: parseBlocked(
-      JSON.parse(await readFile(path.join(root, "blocked.json"), "utf8")),
-      repository.publisher,
-    ),
-    order: [],
-    serial: Math.floor(now.getTime() / 1000),
-    publishedAt: now.toISOString(),
-  }).index;
+  return { packages, released };
 }
 
 function canBeRead(item: PublishedPackage): boolean {

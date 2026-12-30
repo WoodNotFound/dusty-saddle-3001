@@ -86,7 +86,8 @@ install there with pnpm 12.15.0, which has to be the `pnpm` in `PATH`. No script
 package runs, and a package that is less than a day old on npm stops the install; a day
 later the same lockfile passes. A package is made only from the copy and what is installed
 in it. A dependency without a license file needs one in `licenses/<package>.txt` of the
-plugin.
+plugin. The tools write `LICENSES.txt` and `SOURCE.json`, so nothing else at the top of a
+package may have one of these names, in capitals or not.
 
 All but `release build` then start the package in a process of its own: `activate()` has to
 return, and everything that the manifest declares has to be registered. `test` also runs
@@ -99,7 +100,11 @@ run that started a plugin.
 the plugin's folder and the kind of the plugin. So it needs a commit without changes in that
 folder. A version that is published is compared by that tree: it is neither read, installed
 nor packed again, also when the tools have changed. `package --all` and `test --all` leave
-it out too.
+it out too, when its release is signed with a key in use.
+
+`check` packs a plugin with its `SOURCE.json` too, and makes the list with it and the newest
+published versions, so that it finds what would stop a release: a package or a list that is
+too long.
 
 ## Packing
 
