@@ -27,7 +27,7 @@ import {
 import { refuseLongList } from "./next-list.mts";
 import { readApproved, readKeys, whoSigned } from "./online.mts";
 import { packFor, packPlugin } from "./pack.mts";
-import { pluginFolders } from "./plugins.mts";
+import { folderName, pluginFolders } from "./plugins.mts";
 import { identityHere, sourceOf, treeHere } from "./source.mts";
 
 /** Fills `published/` with every package of the branch and `unsigned/` with new ones. */
@@ -73,7 +73,7 @@ export async function buildRelease(options: {
     } = await packPlugin(folder, unsigned, {
       cache: path.join(cache, "assets"),
       load: false,
-    });
+    }).catch(sayWhich(root, folder));
     const tag = tagOf(repository, id, version);
     if (!tags.has(tag)) {
       added.push(tag);
@@ -86,6 +86,12 @@ export async function buildRelease(options: {
   }
   return added;
 }
+
+/** What stops the packing is told by a file and a line, which any plugin may have. */
+const sayWhich = (root: string, folder: string) => (error: Error) => {
+  const plugin = folderName(root, folder);
+  throw new Error(`${plugin} cannot be packed: ${error.message}`, { cause: error });
+};
 
 const ABOUT = `The packages of a release, handed from one step to the next.
 published/ has those that have a release already, unsigned/ the new ones.
@@ -117,7 +123,7 @@ async function buildCommunity(options: {
         cache: path.join(cache, "assets"),
         load: false,
         tree,
-      });
+      }).catch(sayWhich(root, folder));
       added.push(tag);
       continue;
     }

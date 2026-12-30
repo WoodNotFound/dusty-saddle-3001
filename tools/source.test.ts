@@ -249,7 +249,7 @@ test("what the tools make is no name for a file or a folder of a plugin", async 
     );
     const words = `${name} is a name that the tools need for a file of their own`;
     assert.deepEqual(await check(s), [`${FOLDER}: it cannot be packed: ${words}`]);
-    await assert.rejects(s.build(), { message: words });
+    await assert.rejects(s.build(), { message: `${FOLDER} cannot be packed: ${words}` });
   }
 });
 

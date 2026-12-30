@@ -397,7 +397,7 @@ test("what cannot be packed is taken back by us, and a block gets out with it", 
   const work = path.join(s.work, "release");
   await mkdir(work);
   const build = () => s.run(["release", "build", work, "--root", s.checkout, "--branch", "main"]);
-  assert.match((await build()).stderr, /src\/index\.ts/);
+  assert.match((await build()).stderr, /^plugins\/bob\/clock cannot be packed: [^]*src\/index\.ts/);
 
   const restore = () => git(s.root, "checkout", "--quiet", published, "--", "plugins/bob/clock");
   const block = () =>
