@@ -23,6 +23,7 @@ import { parseArgs } from "node:util";
 import { zipSync, type Zippable } from "fflate";
 import { pluginKind } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { MAX_PACKAGE_BYTES } from "@phi-ai/athena-plugin-sdk/package-format";
+import { ASSETS, isHttps, largeFiles, parseAssets, type Asset } from "./assets.mts";
 import { bundlePlugin } from "./bundle.mts";
 import { entryKey, entryProblems } from "./entries.mts";
 import { githubReleases } from "./github.mts";
@@ -42,9 +43,6 @@ import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
 import { SOURCE_FILE, sourceText } from "./source.mts";
 import { startPackage } from "./start.mts";
 
-/** Git keeps every version of a file for ever, so a large one is downloaded. */
-const MAX_SOURCE_FILE_BYTES = 5 * 1024 * 1024;
-const ASSETS = "assets.json";
 const LICENSES_FILE = "LICENSES.txt";
 /** Written here, beside what comes from the plugin. */
 const WRITTEN = new Set([LICENSES_FILE, SOURCE_FILE].map(entryKey));
@@ -61,14 +59,6 @@ export interface PackedPlugin {
   version: string;
   size: number;
   sha256: string;
-}
-
-interface Asset {
-  path: string;
-  url: string;
-  size: number;
-  sha256: string;
-  executable: boolean;
 }
 
 export interface PackOptions {
@@ -131,7 +121,8 @@ export async function packPlugin(
   const manifest = readManifest(await readFile(path.join(source, "athena-plugin.json"), "utf8"));
   const problems = await readmeProblems(source);
   if (problems.length) throw new Error(problems.join("; "));
-  await refuseLargeFiles(source);
+  const [large] = await largeFiles(source, await filesIn(source, ["node_modules", "dist"]));
+  if (large) throw new Error(large);
   const stage = await mkdtemp(path.join(tmpdir(), "athena-pack-"));
   try {
     const folder = path.join(stage, "plugin");
@@ -164,12 +155,6 @@ export async function packPlugin(
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
-}
-
-async function refuseLargeFiles(source: string): Promise<void> {
-  for (const file of await filesIn(source, ["node_modules", "dist"]))
-    if ((await stat(path.join(source, file))).size > MAX_SOURCE_FILE_BYTES)
-      throw new Error(`${file} is over 5 MB: put it on a server and list it in ${ASSETS}`);
 }
 
 /** Downloads what assets.json lists into the package, and assets.json itself. */
@@ -205,31 +190,6 @@ async function addAssets(
     await chmod(target, asset.executable ? 0o755 : 0o644);
   }
 }
-
-function parseAssets(text: string): Asset[] {
-  const refuse = (problem: string) => new Error(`${ASSETS}: ${problem}`);
-  const files = (JSON.parse(text) as { files?: unknown } | null)?.files;
-  if (!Array.isArray(files)) throw refuse("files must be a list");
-  return files.map((value) => {
-    const { path: name, url, size, sha256, executable = false } = value ?? {};
-    if (
-      typeof name !== "string" ||
-      !/^[^\\:\0]+$/.test(name) ||
-      name.split("/").some((part) => !part || part === "." || part === "..")
-    )
-      throw refuse(`${String(name)} is not a path in the package`);
-    if (typeof url !== "string" || !isHttps(url)) throw refuse(`the url of ${name} must be https`);
-    if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_PACKAGE_BYTES)
-      throw refuse(`the size of ${name} must be its bytes, at most 64 MB`);
-    if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256))
-      throw refuse(`the sha256 of ${name} must be 64 hex digits`);
-    if (typeof executable !== "boolean")
-      throw refuse(`executable of ${name} must be true or false`);
-    return { path: name, url, size, sha256, executable };
-  });
-}
-
-const isHttps = (url: string) => URL.canParse(url) && new URL(url).protocol === "https:";
 
 async function assetBytes(asset: Asset, cache: string, ask: typeof fetch): Promise<Uint8Array> {
   const kept = path.join(cache, asset.sha256);

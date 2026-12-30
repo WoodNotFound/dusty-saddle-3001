@@ -121,6 +121,12 @@ export async function checkRules(input: {
   const notes = [...allowed.notes];
   for (const { plugin, problem } of await checkCommit(repository, head))
     problems.push(`${plugin}: ${problem}`);
+  // `check --static` says the same of main, to everybody.
+  for (const file of changes.others) {
+    const [, folder] = /^(plugins\/[^/]+)\/athena-plugin\.json$/.exec(file) ?? [];
+    if (folder && (await textIn(repository, head, file)) !== undefined)
+      problems.push(`${shown(folder)}: a plugin has its place at plugins/<author>/<name>`);
+  }
   const work = await mkdtemp(path.join(tmpdir(), "rules-"));
   try {
     const settings = await settingsOf(repository, base, path.join(work, "main"));

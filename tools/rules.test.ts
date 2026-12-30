@@ -150,6 +150,16 @@ test("a folder that leads elsewhere is refused before anything is written", asyn
   );
 });
 
+test("a plugin without an author stops every check, so not even we add one", async (t) => {
+  const s = await setupRules(t);
+  const text = JSON.stringify(manifestOf("community.eve.tasks"));
+  const head = await s.change(() => s.write({ "plugins/eve/athena-plugin.json": text }));
+  only(
+    await s.check(head, WE, { byUs: true }),
+    /^plugins\/eve: a plugin has its place at plugins\/<author>\/<name>$/,
+  );
+});
+
 test("a version that cannot be the name of a release is refused", async (t) => {
   const s = await setupRules(t);
   for (const version of ["1.0.1-x.lock", "1.0.1-a..b", "1.0.1-a."]) {

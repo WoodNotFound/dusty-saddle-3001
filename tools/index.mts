@@ -155,7 +155,8 @@ export interface ReadPackage {
   shown: Map<string, Uint8Array>;
 }
 
-const SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
+/** The files of a package that a list shows before it is installed. */
+export const SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
 
 /** The id and the version alone, which can be told of a package of any time. */
 export const identityOf = ({ url, bytes }: PublishedPackage): { id: string; version: string } =>

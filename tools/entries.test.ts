@@ -51,6 +51,16 @@ test("a name that Athena leaves out or stops at is refused", () => {
   assert.equal(entryProblems(["a\n::error::b"]).join("").includes("\n"), false);
 });
 
+test("a name that is too long for a disk is refused", () => {
+  // As bytes, of which these have three each.
+  const name = (count: number) => `images/${"图".repeat(count)}`;
+  assert.deepEqual(entryProblems([name(82)]), []);
+  const [problem, ...more] = entryProblems([name(83)]);
+  assert.match(problem!, /^images\/图+… is longer than 255 bytes, with its folders$/);
+  assert.ok(problem!.length < 120);
+  assert.deepEqual(more, []);
+});
+
 test("folders count for the limit of 10,000 too", () => {
   const files = (count: number) => Array.from({ length: count }, (_, at) => `ui/${at}`);
   assert.deepEqual(entryProblems(files(9_999)), []);

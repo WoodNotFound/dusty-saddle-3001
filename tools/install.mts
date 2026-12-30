@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { copyFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { ASSETS, largeFiles, parseAssets } from "./assets.mts";
 import { fileProblems, filesOnDisk, type GitFile } from "./git-files.mts";
 import { dependencyProblems, lockfileToInstall, PNPM } from "./lockfile.mts";
 import { quoted } from "./words.mts";
@@ -51,7 +52,16 @@ export async function sourceProblems(
     problems.push("athena-plugin.json is over 64 KB, which is all that it may have");
   if (problems.length) return problems;
   const read = (name: string) => readFile(path.join(folder, name), "utf8");
-  return dependencyProblems(await read(MANIFEST), await read(LOCKFILE), packagesFrom);
+  const names = files.map((file) => file.path);
+  problems.push(...(await largeFiles(folder, names)));
+  if (names.includes(ASSETS))
+    try {
+      parseAssets(await read(ASSETS));
+    } catch (error) {
+      problems.push((error as Error).message);
+    }
+  problems.push(...dependencyProblems(await read(MANIFEST), await read(LOCKFILE), packagesFrom));
+  return problems;
 }
 
 /**

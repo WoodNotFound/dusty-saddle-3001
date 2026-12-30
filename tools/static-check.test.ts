@@ -12,6 +12,7 @@ import { COMMUNITY, setup } from "./release-fixtures";
 
 const NOTES = "community.ada.notes";
 const FOLDER = "plugins/ada/notes";
+const ASSET = { path: "a", url: "https://assets.test/a", size: 1, sha256: "0".repeat(64) };
 const ROOT = path.resolve(import.meta.dirname, "..");
 
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -46,6 +47,17 @@ test("the static check says all but what packing and starting would", async (t) 
     [manifestOf(NOTES, "1.0.1"), { "icon.svg": ICON.replace("<path", "<script/><path") }, /script/],
     [manifestOf(NOTES, "1.0.1"), { "package.json": '{"scripts":{}}' }, /scripts may not be there/],
     [manifestOf(NOTES, "1.0.1"), { ".npmrc": "" }, /\.npmrc may not be in the folder/],
+    [
+      manifestOf(NOTES, "1.0.1"),
+      { "assets.json": JSON.stringify({ files: [{ ...ASSET, path: "README.ja.md" }] }) },
+      /^assets\.json: README\.ja\.md is shown, so it has to be in the folder itself$/,
+    ],
+    [manifestOf(NOTES, "1.0.1"), { "assets.json": "{" }, /^assets\.json: it is not JSON$/],
+    [
+      manifestOf(NOTES, "1.0.1"),
+      { "src/large.bin": "a".repeat(5 * 1024 * 1024 + 1) },
+      /^src\/large\.bin is over 5 MB: put it on a server and list it in assets\.json$/,
+    ],
   ] as const) {
     await rm(path.join(s.root, FOLDER), { recursive: true });
     await write(s, manifest, files);
