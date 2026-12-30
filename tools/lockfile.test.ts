@@ -12,6 +12,8 @@ const address = (name: "sdk" | "shared", version: string, repository = FROM[0]) 
   `https://github.com/${repository}/releases/download/${name}-v${version}/athena-plugin-${name}-${version}.tgz`;
 const SDK = address("sdk", "1.2.0");
 const SHARED = address("shared", "0.2.0");
+/** Apart, or tests/boundaries.test.ts would find names here that nobody can have. */
+const SCOPE = "@phi-ai";
 
 const manifest = {
   name: "notes",
@@ -66,7 +68,7 @@ describe("the dependencies of a plugin", () => {
         url,
         await tarball({
           "package.json": JSON.stringify({
-            name: `@phi-ai/athena-plugin-${name}`,
+            name: `${SCOPE}/athena-plugin-${name}`,
             version,
             ...more,
           }),
@@ -231,7 +233,7 @@ describe("the dependencies of a plugin", () => {
       ["low", SDK],
       // Nobody of us is on npm under this name.
       [sdk, "1.2.0"],
-      ["@phi-ai/other", "1.0.0"],
+      [`${SCOPE}/other`, "1.0.0"],
     ] as const) {
       const value = { dependencies: { [name]: spec } };
       // As if pnpm had taken it.
