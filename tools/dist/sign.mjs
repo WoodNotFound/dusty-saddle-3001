@@ -27,8 +27,8 @@
 // SOFTWARE.
 // tools/sign.mts
 import { createPrivateKey } from "node:crypto";
-import { mkdir, readFile as readFile4, rm, writeFile } from "node:fs/promises";
-import path5 from "node:path";
+import { mkdir, readFile as readFile5, rm, writeFile } from "node:fs/promises";
+import path6 from "node:path";
 import { parseArgs } from "node:util";
 
 // sdk/src/package-format.ts
@@ -1066,16 +1066,16 @@ function isPattern(text) {
   }
 }
 function at(schema, ref) {
-  let path6;
+  let path7;
   try {
-    path6 = decodeURIComponent(ref.slice(1));
+    path7 = decodeURIComponent(ref.slice(1));
   } catch {
     return void 0;
   }
-  if (path6 === "") return schema;
-  if (!path6.startsWith("/")) return void 0;
+  if (path7 === "") return schema;
+  if (!path7.startsWith("/")) return void 0;
   let found = schema;
-  for (const part of path6.slice(1).split("/")) {
+  for (const part of path7.slice(1).split("/")) {
     const name = part.replaceAll("~1", "/").replaceAll("~0", "~");
     if (found === null || typeof found !== "object" || !Object.hasOwn(found, name))
       return void 0;
@@ -1899,8 +1899,8 @@ async function readRepository(root, branch) {
 var isRepositoryName = (value) => typeof value === "string" && /^[\w.-]+\/[\w.-]+$/.test(value);
 var isListOf = (value, isOne) => Array.isArray(value) && value.length > 0 && value.every(isOne);
 function isOfficialList(value) {
-  const { list, keys } = value ?? {};
-  return typeof list === "string" && /^https:\/\/./.test(list) && [keys?.primary, keys?.backup].every((key) => typeof key === "string" && key !== "");
+  const { list: list2, keys } = value ?? {};
+  return typeof list2 === "string" && /^https:\/\/./.test(list2) && [keys?.primary, keys?.backup].every((key) => typeof key === "string" && key !== "");
 }
 function publishingBranch(publisher, value, env = process.env) {
   const branches = branchesOf(publisher);
@@ -2001,9 +2001,9 @@ function buildIndex(input) {
       ({ entry, unusable }) => !unusable && !isBlocked(input.blocked, id, entry.version)
     );
     const kept = keptVersions(usable.map(({ entry }) => entry));
-    for (const { entry, shown } of usable)
+    for (const { entry, shown: shown2 } of usable)
       if (kept.includes(entry))
-        for (const [name, bytes] of shown)
+        for (const [name, bytes] of shown2)
           files.set(`plugins/${id}/${entry.version}/${name}`, bytes);
     const { stands } = all[0];
     if (all.some((one) => !isDeepStrictEqual(one.stands, stands)))
@@ -2043,8 +2043,8 @@ function keptVersions(versions) {
 }
 var isBlocked = (blocked, id, version) => blocked.some((item) => item.id === id && item.versions.includes(version));
 var SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
-function identityOf({ url, bytes }) {
-  const text = manifestIn(url, unzipSync(bytes, { filter: ({ name }) => name === MANIFEST }));
+var identityOf = ({ url, bytes }) => identityIn(url, manifestIn(url, unzipSync(bytes, { filter: ({ name }) => name === MANIFEST })));
+function identityIn(url, text) {
   let manifest;
   try {
     manifest = JSON.parse(text);
@@ -2068,14 +2068,14 @@ function readPackage({ url, bytes }) {
   const manifestText = manifestIn(url, unzipped);
   const manifest = readManifest(manifestText);
   const { id, version, engines, meta, contributes } = manifest;
-  const shown = new Map(
+  const shown2 = new Map(
     [...files].filter(([name]) => SHOWN.test(name)).sort(([a], [b]) => a < b ? -1 : 1)
   );
   const icon = meta.icon && files.get(meta.icon);
   if (icon) {
-    shown.delete("icon.svg");
-    shown.delete("icon.png");
-    shown.set(meta.icon.endsWith(".svg") ? "icon.svg" : "icon.png", icon);
+    shown2.delete("icon.svg");
+    shown2.delete("icon.png");
+    shown2.set(meta.icon.endsWith(".svg") ? "icon.svg" : "icon.png", icon);
   }
   const offers = [...new Set(providersOf(manifest).flatMap((item) => item.offers ?? []))];
   const [source] = contributes.sources ?? [];
@@ -2086,7 +2086,7 @@ function readPackage({ url, bytes }) {
     id,
     manifest,
     manifestText,
-    shown,
+    shown: shown2,
     stands: {
       kind: pluginKind(manifest),
       ...source && "service" in source && { service: source.service },
@@ -2105,7 +2105,7 @@ function readPackage({ url, bytes }) {
       ...offers.length && { offers },
       ...givenToPlugin.length && { givenToPlugin },
       package: { url, size: bytes.length, sha256: sha256(bytes) },
-      files: Object.fromEntries([...shown].map(([name, content]) => [name, sha256(content)]))
+      files: Object.fromEntries([...shown2].map(([name, content]) => [name, sha256(content)]))
     }
   };
 }
@@ -2280,12 +2280,12 @@ var isOurList = (envelope, { current, retired }) => [current, ...retired.map((ol
   }
 });
 function offersOf(online, keys, key) {
-  let list;
+  let list2;
   try {
-    list = online === void 0 ? void 0 : openList(online, keys);
+    list2 = online === void 0 ? void 0 : openList(online, keys);
   } catch {
   }
-  const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
+  const plugins = list2 && (!key || list2.key === key) ? list2.index.plugins : [];
   return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
 }
 function refuseBlockedOffers(online, next, { current }, repository, blocked) {
@@ -2315,12 +2315,107 @@ function mayReplace(online, next, keys) {
     );
 }
 
+// tools/git-files.mts
+import { execFile } from "node:child_process";
+import { createHash as createHash2 } from "node:crypto";
+import { lstat, readdir as readdir2, readFile as readFile4, readlink } from "node:fs/promises";
+import path5 from "node:path";
+import { isDeepStrictEqual as isDeepStrictEqual2, promisify } from "node:util";
+
+// tools/words.mts
+var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
+
+// tools/entries.mts
+var entryKey = (name) => name.normalize("NFC").toLowerCase();
+
+// tools/git-files.mts
+async function gitFiles(repository, commit, folder) {
+  const tree = folder === void 0 ? commit : await treeOf(repository, commit, folder);
+  return tree === void 0 ? [] : await list(repository, ["-r"], tree);
+}
+async function treeOf(repository, commit, folder) {
+  const [entry] = await list(repository, [], commit, folder.replace(/\/+$/, ""));
+  return entry?.mode === "040000" ? entry.sha : void 0;
+}
+async function list(repository, options, tree, ...paths) {
+  const { stdout } = await promisify(execFile)(
+    "git",
+    ["ls-tree", "-z", "--full-tree", ...options, "--end-of-options", tree, ...paths],
+    { cwd: repository, maxBuffer: 256 * 1024 * 1024 }
+  );
+  return stdout.split("\0").filter(Boolean).map((line) => {
+    const [about, name] = [line.slice(0, line.indexOf("	")), line.slice(line.indexOf("	") + 1)];
+    const [mode, , sha] = about.split(" ");
+    return { path: name, mode, sha };
+  });
+}
+var NOT_HERE = new Set(
+  ["node_modules", "dist", "pnpm-workspace.yaml", "tsconfig.json", "jsconfig.json"].map(entryKey)
+);
+async function filesOnDisk(folder, hash = "sha1") {
+  const found = [];
+  const visit = async (below) => {
+    for (const { name } of await readdir2(path5.join(folder, below), { withFileTypes: true })) {
+      const file = below ? `${below}/${name}` : name;
+      if (file === "node_modules" || name === ".DS_Store") continue;
+      const full = path5.join(folder, file);
+      const stat = await lstat(full);
+      if (stat.isDirectory()) {
+        await visit(file);
+        continue;
+      }
+      if (!stat.isFile() && !stat.isSymbolicLink()) throw new Error(`${shown(file)} is no file`);
+      const isLink = stat.isSymbolicLink();
+      const bytes = isLink ? await readlink(full, { encoding: "buffer" }) : await readFile4(full);
+      const sha = createHash2(hash).update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+      found.push({
+        path: file,
+        mode: isLink ? "120000" : stat.mode & 64 ? "100755" : "100644",
+        sha
+      });
+    }
+  };
+  await visit("");
+  return found;
+}
+async function committedTree(root, folder) {
+  const name = path5.relative(root, folder).split(path5.sep).join("/");
+  const tree = await treeOf(root, "HEAD", name);
+  if (!tree) return void 0;
+  const byPath = (files) => [...files].sort((a, b) => a.path < b.path ? -1 : 1).map(({ path: path7, mode, sha }) => ({ path: path7, mode, sha }));
+  const committed = await gitFiles(root, "HEAD", name);
+  const here = await filesOnDisk(folder, tree.length === 64 ? "sha256" : "sha1");
+  return isDeepStrictEqual2(byPath(committed), byPath(here)) ? tree : void 0;
+}
+
+// tools/source.mts
+var SOURCE_FILE = "SOURCE.json";
+function sourceOf({ url, bytes }) {
+  const file = unzipSync(bytes, { filter: ({ name }) => name === SOURCE_FILE })[SOURCE_FILE];
+  if (!file) throw new Error(`${url} has no ${SOURCE_FILE}`);
+  let value;
+  try {
+    value = JSON.parse(new TextDecoder().decode(file));
+  } catch {
+    throw new Error(`${url}: ${SOURCE_FILE} is not JSON`);
+  }
+  const { tree, kind } = value ?? {};
+  if (typeof tree !== "string" || !/^[0-9a-f]{40,64}$/.test(tree) || typeof kind !== "string")
+    throw new Error(`${url}: ${SOURCE_FILE} has no tree or no kind`);
+  return { tree, kind };
+}
+async function treeHere(root, folder) {
+  const tree = await committedTree(root, folder);
+  if (!tree) throw new Error(`${folderName(root, folder)} has changes that are not committed`);
+  return tree;
+}
+
 // tools/sign.mts
 async function signRelease(options) {
   const { work, root, repository, key, privateKey, keys, now = /* @__PURE__ */ new Date() } = options;
   const { publisher } = repository;
   if (!keys.current[key]) throw new Error(`keys.json has no ${key} key: sign with backup`);
-  const json = async (name) => JSON.parse(await readFile4(path5.join(root, name), "utf8"));
+  const json = async (name) => JSON.parse(await readFile5(path6.join(root, name), "utf8"));
   const blocked = parseBlocked2(await json("blocked.json"), publisher);
   const onAnyBranch = [...blocked, ...options.otherBlocked];
   const approved = await readApproved(root, publisher);
@@ -2348,7 +2443,7 @@ async function signRelease(options) {
   }
   const gone = goneButNotBlocked(released, (id) => withSource.has(id), blocked);
   if (publisher === "community" && gone.length) throw new Error(gone.join("\n"));
-  const signed = path5.join(work, "signed");
+  const signed = path6.join(work, "signed");
   await rm(signed, { recursive: true, force: true });
   await mkdir(signed, { recursive: true });
   for (const { file, bytes } of await packagesIn(work, "unsigned")) {
@@ -2358,13 +2453,14 @@ async function signRelease(options) {
     if (mayNotBeSigned(onAnyBranch, id, version))
       throw new Error(`${id} ${version} ${notSigned(publisher)}`);
     await refuseOthers2(file, bytes, source);
+    if (publisher === "community") await refuseOtherTree(root, file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
     const check = checkPackage(result, keys.current);
     if (check.state !== "signed" || check.key !== key)
       throw new Error(`the private key is not the one of ${key} in keys.json`);
     packages.push({ url: downloadUrl(repository, id, version), bytes: result });
-    await writeFile(path5.join(signed, file), result);
+    await writeFile(path6.join(signed, file), result);
   }
   if (sources.size) throw new Error(`no package came of ${[...sources.keys()].join(", ")}`);
   const { index, files } = buildIndex({
@@ -2381,11 +2477,11 @@ async function signRelease(options) {
   const envelope = sealIndex(JSON.stringify(index), key, privateKey);
   mayReplace(options.online, envelope, keys);
   refuseBlockedOffers(options.online, envelope, keys, repository, onAnyBranch);
-  const site = path5.join(work, "site");
+  const site = path6.join(work, "site");
   await rm(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)]]) {
-    const target = path5.join(site, "v1", name);
-    await mkdir(path5.dirname(target), { recursive: true });
+    const target = path6.join(site, "v1", name);
+    await mkdir(path6.dirname(target), { recursive: true });
     await writeFile(target, bytes);
   }
   return index;
@@ -2394,7 +2490,7 @@ async function sourcesOf(root, publisher) {
   const sources = /* @__PURE__ */ new Map();
   for (const folder of pluginFolders(root, publisher)) {
     const manifest = packedManifest(
-      await readFile4(path5.join(folder, "athena-plugin.json"), "utf8")
+      await readFile5(path6.join(folder, "athena-plugin.json"), "utf8")
     );
     const { id, version } = JSON.parse(manifest);
     const problems = idProblems(root, folder, publisher, id);
@@ -2413,10 +2509,16 @@ async function refuseOthers2(file, bytes, source) {
   if (manifestText !== source.manifest)
     throw new Error(`the manifest in ${file} is not the one of its source`);
   for (const [name, hash] of Object.entries(entry.files)) {
-    const same = await readFile4(path5.join(source.folder, name)).catch(() => void 0);
+    const same = await readFile5(path6.join(source.folder, name)).catch(() => void 0);
     if (!same || sha256(same) !== hash)
       throw new Error(`${name} in ${file} is not the one of its source`);
   }
+}
+async function refuseOtherTree(root, file, bytes, { folder }) {
+  const { tree, kind } = sourceOf({ url: file, bytes });
+  const { stands } = readPackage({ url: file, bytes });
+  if (tree !== await treeHere(root, folder) || kind !== stands.kind)
+    throw new Error(`${SOURCE_FILE} in ${file} is not the one of its source`);
 }
 async function main(argv) {
   const { values, positionals } = parseArgs({

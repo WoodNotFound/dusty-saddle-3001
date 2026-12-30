@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { zipSync, type Zippable } from "fflate";
+import { pluginKind } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { MAX_PACKAGE_BYTES } from "@phi-ai/athena-plugin-sdk/package-format";
 import { bundlePlugin } from "./bundle.mts";
 import { entryKey, entryProblems } from "./entries.mts";
@@ -30,6 +31,7 @@ import { installPlugin } from "./install.mts";
 import { licensesOf } from "./licenses.mts";
 import { readOrigin, readPublisher, type Origin } from "./names.mts";
 import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
+import { SOURCE_FILE, sourceText } from "./source.mts";
 
 /** Git keeps every version of a file for ever, so a large one is downloaded. */
 const MAX_SOURCE_FILE_BYTES = 5 * 1024 * 1024;
@@ -63,6 +65,10 @@ export interface PackOptions {
   fetch?: typeof fetch;
   /** Whether to run the code once, to see that it loads. */
   load?: boolean;
+  /** Ends an install that is going on. */
+  signal?: AbortSignal;
+  /** Of the community: the tree of its folder, which only a release writes down. */
+  tree?: string;
 }
 
 /**
@@ -78,7 +84,12 @@ export async function packFor(
   if (origin.publisher === "phi") return packPlugin(folder, out, options);
   const work = await mkdtemp(path.join(tmpdir(), "athena-install-"));
   try {
-    const copy = await installPlugin(folder, path.join(work, "plugin"), origin.packagesFrom);
+    const copy = await installPlugin(
+      folder,
+      path.join(work, "plugin"),
+      origin.packagesFrom,
+      options.signal,
+    );
     return await packPlugin(copy, out, { ...options, alone: true });
   } finally {
     await rm(work, { recursive: true, force: true });
@@ -110,6 +121,10 @@ export async function packPlugin(
       path.join(folder, "LICENSES.txt"),
       await licensesOf(inputs, alone ? source : undefined),
     );
+    if (options.tree) {
+      const about = { tree: options.tree, kind: pluginKind(manifest) };
+      await writeFile(path.join(folder, SOURCE_FILE), sourceText(about));
+    }
     await addAssets(source, folder, options);
     const zip = await zipFolder(folder);
     await mkdir(out, { recursive: true });
@@ -149,7 +164,7 @@ async function addAssets(
   if (alone) await refuseOutside(source, [path.join(source, ASSETS)]);
   await writeFile(path.join(folder, ASSETS), text);
   const files = await filesIn(folder);
-  const taken = new Set([...files, "SOURCE.json"].map(entryKey));
+  const taken = new Set([...files, SOURCE_FILE].map(entryKey));
   const assets = parseAssets(text);
   for (const asset of assets) {
     if (taken.has(entryKey(asset.path)))

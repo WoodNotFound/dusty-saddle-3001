@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { fileProblems, filesOnDisk } from "./git-files.mts";
+import { fileProblems, filesOnDisk, type GitFile } from "./git-files.mts";
 import { dependencyProblems, lockfileToInstall, PNPM } from "./lockfile.mts";
 import { quoted } from "./words.mts";
 
@@ -33,6 +33,23 @@ const OPTIONS = [
 ];
 
 /**
+ * What is against a plugin before anything is installed, of its files as a commit
+ * or a folder has them. Runs nothing and fetches nothing.
+ */
+export async function sourceProblems(
+  folder: string,
+  files: readonly GitFile[],
+  packagesFrom: readonly string[],
+): Promise<string[]> {
+  const problems = fileProblems(files);
+  for (const name of [MANIFEST, LOCKFILE])
+    if (!files.some((file) => file.path === name)) problems.push(`${name} is missing`);
+  if (problems.length) return problems;
+  const read = (name: string) => readFile(path.join(folder, name), "utf8");
+  return dependencyProblems(await read(MANIFEST), await read(LOCKFILE), packagesFrom);
+}
+
+/**
  * Copies the folder to `into`, which must not be there yet, and installs there, once
  * neither its files nor `dependencyProblems` say anything against it. Returns the copy.
  */
@@ -40,15 +57,10 @@ export async function installPlugin(
   folder: string,
   into: string,
   packagesFrom: readonly string[],
+  signal?: AbortSignal,
 ): Promise<string> {
   const files = await filesOnDisk(folder);
-  const problems = fileProblems(files);
-  for (const name of [MANIFEST, LOCKFILE])
-    if (!files.some((file) => file.path === name)) problems.push(`${name} is missing`);
-  if (problems.length) throw new Error(problems.join("; "));
-  const read = (name: string) => readFile(path.join(folder, name), "utf8");
-  const [manifest, lockfile] = [await read(MANIFEST), await read(LOCKFILE)];
-  problems.push(...dependencyProblems(manifest, lockfile, packagesFrom));
+  const problems = await sourceProblems(folder, files, packagesFrom);
   if (problems.length) throw new Error(problems.join("; "));
 
   await mkdir(into);
@@ -57,20 +69,22 @@ export async function installPlugin(
     await mkdir(path.dirname(path.join(copy, name)), { recursive: true });
     await copyFile(path.join(folder, name), path.join(copy, name));
   }
-  // Both as they were read, so that pnpm does not read them in another way.
+  const read = (name: string) => readFile(path.join(copy, name), "utf8");
+  const [manifest, lockfile] = [await read(MANIFEST), await read(LOCKFILE)];
+  // Both as they were read here, so that pnpm does not read them in another way.
   await writeFile(
     path.join(copy, MANIFEST),
     JSON.stringify({ ...JSON.parse(manifest), packageManager: `pnpm@${PNPM}` }),
   );
   await writeFile(path.join(copy, LOCKFILE), lockfileToInstall(lockfile));
-  const version = (await pnpm(copy, ["--version"])).trim();
+  const version = (await pnpm(copy, ["--version"], signal)).trim();
   if (version !== PNPM)
     throw new Error(`pnpm ${PNPM} is needed to install a plugin, and here it is ${version}`);
-  await pnpm(copy, ["install", ...OPTIONS]);
+  await pnpm(copy, ["install", ...OPTIONS], signal);
   return copy;
 }
 
-async function pnpm(cwd: string, args: readonly string[]): Promise<string> {
+async function pnpm(cwd: string, args: readonly string[], signal?: AbortSignal): Promise<string> {
   const env = Object.fromEntries(
     NEEDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])),
   );
@@ -80,6 +94,7 @@ async function pnpm(cwd: string, args: readonly string[]): Promise<string> {
     const { stdout } = await promisify(execFile)("pnpm", args, {
       cwd,
       env,
+      signal,
       timeout: 10 * 60_000,
       maxBuffer: 64 * 1024 * 1024,
     });

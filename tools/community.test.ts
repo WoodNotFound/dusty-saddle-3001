@@ -35,7 +35,7 @@ async function check({ root, repository, published, releases }: Setup): Promise<
   return [
     ...(await checkLists(root, repository, released.versions)),
     ...(await checkApproved(root, repository, releases)),
-    ...(await checkPlugins(root, repository.publisher, released)),
+    ...(await checkPlugins(root, repository, released)),
   ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
 }
 
@@ -62,7 +62,8 @@ function putRelease(
   options: { id?: string; more?: object; key?: "primary" | "backup"; tag?: string } = {},
 ): Uint8Array {
   const { id = NOTES, more = {}, key = "primary" } = options;
-  const bytes = signPackage(packageOf(id, version, {}, more), key, s.privateKeys[key]);
+  const source = { "SOURCE.json": JSON.stringify({ tree: "0".repeat(40), kind: "model" }) };
+  const bytes = signPackage(packageOf(id, version, source, more), key, s.privateKeys[key]);
   s.stored.set(options.tag ?? tagOf(COMMUNITY, id, version), { name: fileOf(id, version), bytes });
   return bytes;
 }

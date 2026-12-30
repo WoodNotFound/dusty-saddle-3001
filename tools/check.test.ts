@@ -20,7 +20,7 @@ const releasesOf = (plugins: PublishedPlugin[]): Published => ({
   plugins,
 });
 const checkOurs = (root: string, published: PublishedPlugin[]) =>
-  checkPlugins(root, "phi", releasesOf(published));
+  checkPlugins(root, { publisher: "phi" }, releasesOf(published));
 
 /** What `checkPlugins` says of one plugin, by itself or after another version. */
 async function check(

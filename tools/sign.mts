@@ -59,6 +59,7 @@ import {
   type OurKeys,
 } from "./online.mts";
 import { folderName, idProblems, packedManifest, pluginFolders } from "./plugins.mts";
+import { SOURCE_FILE, sourceOf, treeHere } from "./source.mts";
 
 export async function signRelease(options: {
   /** Has `published/` and `unsigned/`; gets `signed/` and `site/`. */
@@ -121,6 +122,7 @@ export async function signRelease(options: {
     if (mayNotBeSigned(onAnyBranch, id, version))
       throw new Error(`${id} ${version} ${notSigned(publisher)}`);
     await refuseOthers(file, bytes, source);
+    if (publisher === "community") await refuseOtherTree(root, file, bytes, source);
     sources.delete(id);
     const result = signPackage(bytes, key, privateKey);
     const check = checkPackage(result, keys.current);
@@ -194,6 +196,22 @@ async function refuseOthers(file: string, bytes: Uint8Array, source: Source): Pr
     if (!same || sha256(same) !== hash)
       throw new Error(`${name} in ${file} is not the one of its source`);
   }
+}
+
+/**
+ * The next releases go by what the package says of its source, so it has to be right.
+ * Its manifest is the reviewed one: `refuseOthers`.
+ */
+async function refuseOtherTree(
+  root: string,
+  file: string,
+  bytes: Uint8Array,
+  { folder }: Source,
+): Promise<void> {
+  const { tree, kind } = sourceOf({ url: file, bytes });
+  const { stands } = readPackage({ url: file, bytes });
+  if (tree !== (await treeHere(root, folder)) || kind !== stands.kind)
+    throw new Error(`${SOURCE_FILE} in ${file} is not the one of its source`);
 }
 
 export async function main(argv: string[]): Promise<void> {

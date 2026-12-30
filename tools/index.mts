@@ -158,8 +158,11 @@ export interface ReadPackage {
 const SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
 
 /** The id and the version alone, which can be told of a package of any time. */
-export function identityOf({ url, bytes }: PublishedPackage): { id: string; version: string } {
-  const text = manifestIn(url, unzipSync(bytes, { filter: ({ name }) => name === MANIFEST }));
+export const identityOf = ({ url, bytes }: PublishedPackage): { id: string; version: string } =>
+  identityIn(url, manifestIn(url, unzipSync(bytes, { filter: ({ name }) => name === MANIFEST })));
+
+/** The same of the text of a manifest. */
+export function identityIn(url: string, text: string): { id: string; version: string } {
   let manifest: { id?: unknown; version?: unknown } | null;
   try {
     manifest = JSON.parse(text);

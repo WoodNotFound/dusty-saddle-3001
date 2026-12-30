@@ -161,14 +161,14 @@ test("both keys can be replaced, and every plugin then needs a new version", asy
   const privateKey = next.privateKeys.primary;
   await s.build();
   await assert.rejects(s.sign({ privateKey }), /ai\.phi\.two 1\.0\.0 is signed with a retired key/);
-  assert.deepEqual(await checkPlugins(s.root, "phi", await s.published()), [
+  assert.deepEqual(await checkPlugins(s.root, { publisher: "phi" }, await s.published()), [
     {
       plugin: "plugins/two",
       problem: "1.0.0 is signed with a key that was replaced: raise the version above 1.0.0",
     },
   ]);
   await s.add("two", "1.0.1");
-  assert.deepEqual(await checkPlugins(s.root, "phi", await s.published()), []);
+  assert.deepEqual(await checkPlugins(s.root, { publisher: "phi" }, await s.published()), []);
   const { index } = await s.release({ privateKey });
   assert.deepEqual(
     index.plugins.map(({ versions }) => versions.map((v) => v.version)),
@@ -361,7 +361,7 @@ test("a pull request is compared with every release, listed or not", async (t) =
   const published = await read();
   assert.deepEqual([...published.versions], [["ai.phi.one", ["1.0.0"]]]);
   assert.match(
-    (await checkPlugins(s.root, "phi", published))[0]!.problem,
+    (await checkPlugins(s.root, { publisher: "phi" }, published))[0]!.problem,
     /it changed, but 1\.0\.0 is published/,
   );
   s.stored.set("ai.phi.one-v1.0.0", {
@@ -565,7 +565,7 @@ const problemsOf = async (
   return [
     ...(await checkLists(root, repository, versions, otherBlocked)),
     ...(await checkOffers(offers)),
-    ...(await checkPlugins(root, "phi", released)),
+    ...(await checkPlugins(root, { publisher: "phi" }, released)),
   ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
 };
 

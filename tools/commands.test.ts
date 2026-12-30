@@ -5,8 +5,9 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import type { KeyName } from "@phi-ai/athena-plugin-sdk/package-format";
-import { manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
+import { commit, manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { sha256 } from "./index.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { FROM_OURS } from "./release-fixtures";
 
 // What the workflows start: the commands, and the script that gets the
@@ -211,7 +212,8 @@ for (const lost of [false, true])
     const key = lost ? "backup" : "primary";
     const id = "community.ada.notes";
     const publish = async (version: string) => {
-      await writePlugin(root, "plugins/ada/notes", manifestOf(id, version));
+      await writePlugin(root, "plugins/ada/notes", manifestOf(id, version), NO_DEPENDENCIES);
+      commit(root, "plugins");
       for (const [args, said] of [
         [["check"], /^Every plugin can be published\.$/],
         [["release", "build", work], new RegExp(`^${id}-v${version}$`)],

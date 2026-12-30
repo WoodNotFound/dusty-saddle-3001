@@ -50,7 +50,7 @@ import {
 } from "@phi-ai/athena-plugin-sdk/package-format";
 import { buildIndex, type PublishedPackage } from "./index.mts";
 import { branchOf, readPublisher, readRepository, type Repository } from "./names.mts";
-import { packPlugin } from "./pack.mts";
+import { packFor } from "./pack.mts";
 import { pluginFolders } from "./plugins.mts";
 
 /** Always the same, since Athena's settings have it. */
@@ -95,7 +95,7 @@ export async function openLocalStore(options: {
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const { privateKey } = options;
     const packages: PublishedPackage[] = [];
-    for (const { name, bytes } of await packAll(options.folders, options.signal)) {
+    for (const { name, bytes } of await packAll(options)) {
       const signed = signPackage(bytes, "primary", privateKey);
       files.set(`/packages/${name}`, signed);
       packages.push({ url: `${origin}/packages/${name}`, bytes: signed });
@@ -127,17 +127,21 @@ export async function openLocalStore(options: {
 }
 
 /** The packages, not signed. They are kept in memory alone. */
-async function packAll(
-  folders: readonly string[],
-  signal?: AbortSignal,
-): Promise<{ name: string; bytes: Uint8Array }[]> {
+async function packAll({
+  folders,
+  repository,
+  signal,
+}: Pick<Parameters<typeof openLocalStore>[0], "folders" | "repository" | "signal">): Promise<
+  { name: string; bytes: Uint8Array }[]
+> {
   const work = await mkdtemp(path.join(tmpdir(), "local-store-"));
   try {
     const packed: { name: string; bytes: Uint8Array }[] = [];
     for (const folder of folders) {
       signal?.throwIfAborted();
-      const { file } = await packPlugin(folder, work, {
+      const { file } = await packFor(repository, folder, work, {
         cache: path.join(work, "cache"),
+        signal,
         fetch: (url, init) => fetch(url, { ...init, signal }),
       }).catch((error: Error) => {
         throw new Error(`${folder} cannot be packed: ${error.message}`, { cause: error });

@@ -4,12 +4,13 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TestContext } from "node:test";
 import { readPublished } from "./check.mts";
-import { manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
+import { commit, manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
 import type { Releases } from "./github.mts";
 import { sha256, type BlockedEntry } from "./index.mts";
 import { listUrl, type Repository } from "./names.mts";
 import type { OurKeys } from "./online.mts";
 import { readyToDeploy, uploadPackages } from "./publish.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { buildRelease } from "./release.mts";
 import { signRelease } from "./sign.mts";
 
@@ -89,10 +90,20 @@ export async function setup(
   const add = (name: string, version = "1.0.0", readme = "# One\n") => {
     const place = repository.publisher === "phi" ? "ai.phi" : "community";
     const id = `${place}.${name.replace("/", ".")}`;
-    return writePlugin(root, `plugins/${name}`, manifestOf(id, version), { "README.md": readme });
+    return writePlugin(root, `plugins/${name}`, manifestOf(id, version), {
+      "README.md": readme,
+      ...(repository.publisher === "community" && NO_DEPENDENCIES),
+    });
+  };
+  /** The community's tools go by the commit, so they are only started with one. */
+  const committed = () => {
+    if (repository.publisher === "community") commit(root);
   };
   const cache = path.join(root, "cache");
-  const build = () => buildRelease({ work, root, repository, releases, cache });
+  const build = async () => {
+    committed();
+    return buildRelease({ work, root, repository, releases, cache });
+  };
   const online = () => list;
   const site: typeof fetch = async (url) => {
     assert.equal(String(url), listUrl(repository));
@@ -132,7 +143,10 @@ export async function setup(
     sign,
     deploy,
     writeKeys,
-    published: () => readPublished(root, repository, releases, cache),
+    async published() {
+      committed();
+      return readPublished(root, repository, releases, cache);
+    },
     repository,
     site,
     publish,

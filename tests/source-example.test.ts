@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ManifestError,
@@ -14,20 +14,50 @@ import {
 import { createTestApi } from "@phi-ai/athena-plugin-sdk/testing";
 import { unzipSync } from "fflate";
 import { checkPlugins } from "../tools/check.mts";
-import { readPublisher } from "../tools/names.mts";
-import { packPlugin } from "../tools/pack.mts";
+import { buildPackage } from "../tools/build-packages.mts";
+import { commit } from "../tools/fixtures";
+import { packFor } from "../tools/pack.mts";
 import { pluginFolders } from "../tools/plugins.mts";
+import { lock, openRegistry } from "../tools/registry-fixtures";
 
 // The example of docs/source-plugins.md. Its own tests are beside its code.
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const example = path.join(root, "test-support", "todoist-source");
 
-/** What says that a repository is the community's. */
-const COMMUNITY = { publisher: "community" };
+const COMMUNITY = { publisher: "community", packagesFrom: ["phi/plugins"] } as const;
 
 const work = mkdtempSync(path.join(tmpdir(), "source-example-"));
-after(() => rmSync(work, { recursive: true, force: true }));
+// Those of a `before` would run right after it.
+const closing: (() => unknown)[] = [];
+after(async () => {
+  for (const close of closing) await close();
+  rmSync(work, { recursive: true, force: true });
+});
+/** Where an author has it, with what it needs. */
+const own = path.join(work, "plugins", "your-name", "todoist");
+
+before(async () => {
+  const sdk = await buildPackage("sdk", path.join(work, "sdk"));
+  const registry = await openRegistry({
+    after: (close) => void closing.push(close as () => unknown),
+  });
+  await registry.publish("marked", "17.0.1", { "index.js": "" });
+  const version = /-(\d[^/]*)\.tgz$/.exec(sdk)![1];
+  const address = `https://github.com/phi/plugins/releases/download/sdk-v${version}/${path.basename(sdk)}`;
+  registry.release(address, readFileSync(sdk));
+  cpSync(example, own, { recursive: true });
+  await writeFile(
+    path.join(own, "package.json"),
+    JSON.stringify({
+      private: true,
+      type: "module",
+      dependencies: { "@phi-ai/athena-plugin-sdk": address },
+    }),
+  );
+  await lock(own);
+  commit(work, "plugins");
+});
 
 test("the example is none of the plugins that are checked and published", () => {
   const folders = pluginFolders(root, "phi");
@@ -36,18 +66,12 @@ test("the example is none of the plugins that are checked and published", () => 
 });
 
 test("the example passes the check of plugins where an author would have it", async () => {
-  const copy = path.join(work, "plugins", "your-name", "todoist");
-  mkdirSync(path.dirname(copy), { recursive: true });
-  cpSync(example, copy, { recursive: true });
-  symlinkSync(path.join(root, "node_modules"), path.join(work, "node_modules"));
-  await writeFile(path.join(work, "repository.json"), JSON.stringify(COMMUNITY));
-  const publisher = await readPublisher(work);
-  assert.deepEqual(pluginFolders(work, publisher), [copy]);
-  assert.deepEqual(await checkPlugins(work, publisher, { versions: new Map(), plugins: [] }), []);
+  assert.deepEqual(pluginFolders(work, "community"), [own]);
+  assert.deepEqual(await checkPlugins(work, COMMUNITY, { versions: new Map(), plugins: [] }), []);
 });
 
 test("the package of the example is installed and starts", async (t) => {
-  const packed = await packPlugin(example, path.join(work, "packages"), {
+  const packed = await packFor(COMMUNITY, own, path.join(work, "packages"), {
     cache: path.join(work, "cache"),
   });
   assert.equal(path.basename(packed.file), "community.your-name.todoist-1.0.0.athenapkg");

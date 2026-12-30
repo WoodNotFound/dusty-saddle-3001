@@ -16,10 +16,12 @@ import {
   publicKeyText,
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
+import { unzipSync } from "fflate";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { ICON, manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { sha256 } from "./index.mts";
 import { localKey, openLocalStore } from "./local-store.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { COMMUNITY, NAME, SITES, STAGING } from "./release-fixtures";
 
 const { primary: privateKey } = testKeys().privateKeys;
@@ -269,7 +271,7 @@ test("in the community's repository it serves theirs, under settings of their ow
   const { name, packagesFrom, official } = COMMUNITY;
   const branches = { main: SITES.main };
   await inRepository(root, { publisher: "community", name, branches, packagesFrom, official });
-  await writePlugin(root, "plugins/ada/notes", manifestOf("community.ada.notes"));
+  await writePlugin(root, "plugins/ada/notes", manifestOf("community.ada.notes"), NO_DEPENDENCIES);
   await mkdir(path.join(root, ".cache"));
   await writeFile(path.join(root, ".cache/local-store-key.pem"), "broken");
   const { command, printed, end, ready } = await start(t, root);
@@ -285,6 +287,9 @@ test("in the community's repository it serves theirs, under settings of their ow
       ],
     ],
   );
+  // It says no tree: nobody committed this.
+  const files = unzipSync(await bytesOf(listed[0]!.versions[0]!.package.url));
+  assert.ok(files["index.mjs"] && !files["SOURCE.json"]);
   command.kill("SIGINT");
   await end;
   assert.match(printed.errors, /Athena needs the new PHI_PLUGIN_COMMUNITY_STORE_KEYS/);
