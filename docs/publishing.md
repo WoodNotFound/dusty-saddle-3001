@@ -192,6 +192,13 @@ packages, which are releases of this repository and not on npm:
 A `package.json` names the address of the `.tgz` in the release, and the lockfile keeps
 its checksum. TypeScript finds the types only with `"moduleResolution": "bundler"`.
 
+The package of the tools also has a folder `release/`: the committed `sign.mjs`,
+`publish.mjs` and `status.mjs` of `tools/dist/`, for the workflows of the community's
+repository, and `locked.json` with the checksums of all that the tools bring, from
+`pnpm-lock.yaml`. The community takes new tools only when its own files and checksums are
+the same ([Pull requests](../tools/README.md#pull-requests)). The address of the repository
+in the three packages is the one in `repository.json` when they are made.
+
 `pnpm build:packages` makes all three in `packages/`, or only those it is given:
 `pnpm build:packages sdk`. The tests install them in an empty folder and pack plugins
 there.

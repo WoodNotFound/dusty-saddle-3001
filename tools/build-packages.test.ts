@@ -19,6 +19,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { createTestApi } from "@phi-ai/athena-plugin-sdk/testing";
 import { unzipSync } from "fflate";
+import { parseAllDocuments } from "yaml";
 import { buildPackage, PACKAGES, type PackageName } from "./build-packages.mts";
 import { manifestOf, testKeys, writePlugin } from "./fixtures";
 import { packPlugin } from "./pack.mts";
@@ -474,6 +475,37 @@ describe("the three packages", { concurrency: true }, () => {
     assert.match(text("LICENSES.txt"), /^@phi-ai\/athena-plugin-sdk 1\.2\.1$/m);
     assert.match(text("LICENSES.txt"), /Copyright \(c\) 2026 xmanrui/);
     await readFile(path.join(out, "ai.phi.mail-1.0.0.athenapkg"));
+  });
+
+  test("the tools bring what runs beside the key, and the checksums of all that comes with them", async () => {
+    const steps = ["publish.mjs", "sign.mjs", "status.mjs"];
+    assert.deepEqual(
+      (await filesOf(packages.tools)).filter((file) => file.startsWith("release/")).sort(),
+      ["locked.json", ...steps].map((file) => `release/${file}`),
+    );
+    for (const step of steps)
+      assert.equal(
+        await readIn(packages.tools, `release/${step}`),
+        await readFile(path.join(root, "tools/dist", step), "utf8"),
+      );
+    const locked = JSON.parse(await readIn(packages.tools, "release/locked.json"));
+    // As pnpm found them on npm, for somebody who has nothing but the tools.
+    const [pnpm, own] = parseAllDocuments(
+      await readFile(path.join(toolsOnly, "pnpm-lock.yaml"), "utf8"),
+    ).map((document) =>
+      Object.fromEntries(
+        Object.entries<{ resolution: { integrity: string } }>(document.toJS().packages)
+          .filter(([id]) => !id.startsWith("@phi-ai/"))
+          .map(([id, { resolution }]) => [id, resolution.integrity]),
+      ),
+    );
+    assert.deepEqual(locked, { packages: own, pnpm });
+    for (const id of ["esbuild", "@esbuild/linux-x64", "@esbuild/darwin-arm64", "fflate", "yaml"])
+      assert.ok(
+        Object.keys(locked.packages).some((one) => one.startsWith(`${id}@`)),
+        id,
+      );
+    assert.ok(locked.pnpm[ours.packageManager]);
   });
 
   for (const name of PACKAGES)

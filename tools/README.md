@@ -149,7 +149,8 @@ reviews it. A plugin that is deleted needs every released version in `blocked.js
 New tools come in a pull request of their own. `package.json` and `pnpm-lock.yaml` at the top
 have `@phi-ai/athena-plugin-tools` and nothing else, from a stable release of one of
 `packagesFrom`. `release/` has the files of that package's `release/`, to the byte, without
-`locked.json`, which has the checksums of all that the tools bring with them:
+`locked.json`, which has the checksums of all that the tools bring with them. So copy
+`node_modules/@phi-ai/athena-plugin-tools/release/*.mjs` after the install:
 
 ```json
 { "packages": { "esbuild@0.28.2": "sha512-…" }, "pnpm": { "pnpm@12.15.0": "sha512-…" } }

@@ -113,7 +113,8 @@ export function readLockedTools(
   return { ...locked, problems: [...problems] };
 }
 
-const checksumsOf = (document: unknown): Record<string, string> =>
+/** The checksum of every package in a document, by its name and version. */
+export const checksumsOf = (document: unknown): Record<string, string> =>
   Object.fromEntries(
     Object.entries(
       (document as { packages?: Record<string, { resolution: { integrity: string } }> }).packages ??
@@ -133,7 +134,7 @@ export const lockfileToInstall = (lockfile: string): string =>
   });
 
 /** The lockfile of the plugin is the last document. pnpm may put one about itself before it. */
-function documentsOf(text: string): unknown[] {
+export function documentsOf(text: string): unknown[] {
   const documents = parseAllDocuments(text);
   const count = documents.length;
   if (count < 1 || count > 2) throw new Error(`it has ${count} documents, not one or two`);
@@ -347,7 +348,7 @@ const isIn = (targets: ReadonlySet<string>, name: string, version: unknown) =>
   targets.has(`${name}@${String(version)}`);
 
 /** `1.0.0(other@2.0.0)` is 1.0.0 beside that version of the other one. */
-const withoutPeers = (version: string) => version.split("(")[0]!;
+export const withoutPeers = (version: string) => version.split("(")[0]!;
 
 /**
  * All that is named in the parentheses, which may have more of them in it, as in

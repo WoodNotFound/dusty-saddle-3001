@@ -15,6 +15,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { build } from "esbuild";
+import { STEPS } from "./build-dist.mts";
+import { lockedOf } from "./locked.mts";
+import { LOCKED } from "./tools-package.mts";
 
 export const PACKAGES = ["sdk", "shared", "tools"] as const;
 export type PackageName = (typeof PACKAGES)[number];
@@ -24,6 +27,8 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const CODE: Record<PackageName, string> = { sdk: "sdk/src", shared: "shared", tools: "tools" };
 /** What a package has besides its code, when its folder has it. */
 const TEXTS = ["README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"];
+/** In the package of the tools: what the community's repository copies into its own `release/`. */
+const RELEASE = "release";
 const TSC = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 
 const run = promisify(execFile);
@@ -45,10 +50,10 @@ export async function buildPackage(name: PackageName, out: string): Promise<stri
     const stage = path.join(work, "package");
     const dist = path.join(stage, "dist");
     const entries = entriesOf(folder, source.exports);
-    const files = [...entries.map(([, file]) => file), ...Object.values(source.bin ?? {})];
+    const code = [...entries.map(([, file]) => file), ...Object.values(source.bin ?? {})];
     await compile(
       name,
-      files.map((file) => path.join(folder, file)),
+      code.map((file) => path.join(folder, file)),
       dist,
       source,
     );
@@ -59,7 +64,10 @@ export async function buildPackage(name: PackageName, out: string): Promise<stri
     const texts = TEXTS.filter((file) => existsSync(path.join(folder, file)));
     for (const file of texts) await copyFile(path.join(folder, file), path.join(stage, file));
 
-    const manifest = compiledManifest(name, source, entries, ["dist", ...texts]);
+    if (name === "tools") await writeRelease(path.join(stage, RELEASE));
+
+    const files = ["dist", ...(name === "tools" ? [RELEASE] : []), ...texts];
+    const manifest = compiledManifest(name, source, entries, files);
     const [{ packageManager }, repository] = await Promise.all(
       ["package.json", "repository.json"].map(async (file) =>
         JSON.parse(await readFile(path.join(ROOT, file), "utf8")),
@@ -81,6 +89,15 @@ export async function buildPackage(name: PackageName, out: string): Promise<stri
   } finally {
     await rm(work, { recursive: true, force: true });
   }
+}
+
+/** The reviewed steps as they are committed, and the checksums of what the tools bring. */
+async function writeRelease(folder: string): Promise<void> {
+  await mkdir(folder);
+  for (const step of STEPS)
+    await copyFile(path.join(ROOT, "tools/dist", `${step}.mjs`), path.join(folder, `${step}.mjs`));
+  const locked = lockedOf(await readFile(path.join(ROOT, "pnpm-lock.yaml"), "utf8"));
+  await writeFile(path.join(folder, LOCKED), `${JSON.stringify(locked, null, 2)}\n`);
 }
 
 /** Where a package is from, which only repository.json says. */
