@@ -1879,42 +1879,78 @@ function localized(value) {
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 var BRANCHES = ["staging", "main"];
+var branchesOf = (publisher) => publisher === "phi" ? BRANCHES : ["main"];
 var isBranch = (value) => BRANCHES.includes(value);
 var otherBranch = (branch) => branch === "main" ? "staging" : "main";
 var folderOf = (branch) => branch === "main" ? "" : `${branch}/`;
+async function readSettings(root) {
+  const settings = JSON.parse(await readFile(path.join(root, "repository.json"), "utf8"));
+  if (settings.publisher !== "phi" && settings.publisher !== "community")
+    throw new Error('repository.json needs a publisher, which is "phi" or "community"');
+  return settings;
+}
+var readPublisher = async (root) => (await readSettings(root)).publisher;
 async function readRepository(root, branch) {
-  const { name, branches } = JSON.parse(
-    await readFile(path.join(root, "repository.json"), "utf8")
-  );
-  if (!name || !/^[\w.-]+\/[\w.-]+$/.test(name))
-    throw new Error("repository.json needs a name, as owner/name");
+  const settings = await readSettings(root);
+  const { publisher, name, branches = {}, packagesFrom, official } = settings;
+  const known = branchesOf(publisher);
+  if (!known.includes(branch)) throw new Error(`${onlyPublished(publisher)}, not ${branch}`);
+  if (!isRepositoryName(name)) throw new Error("repository.json needs a name, as owner/name");
+  const other = Object.keys(branches).find((one) => !known.includes(one));
+  if (other)
+    throw new Error(`repository.json has a branch ${other}, and ${onlyPublished(publisher)}`);
   const read = (of) => {
-    const { site, tagPrefix } = branches?.[of] ?? {};
+    const { site, tagPrefix } = branches[of] ?? {};
     if (!site || !/^https:\/\/.+\/$/.test(site))
       throw new Error(`repository.json needs a site for ${of}, from https:// to a last /`);
     if (tagPrefix === void 0 || !/^(?:[a-z0-9-]+\/)?$/.test(tagPrefix))
       throw new Error(`repository.json needs a tagPrefix for ${of}, which is "" or ends in /`);
     return { name, branch: of, site, tagPrefix };
   };
+  if (publisher === "community") {
+    const main3 = read("main");
+    if (main3.tagPrefix) throw new Error('repository.json needs the tagPrefix "" for main');
+    if (!isListOf(packagesFrom, isRepositoryName))
+      throw new Error("repository.json needs packagesFrom, a list of repositories as owner/name");
+    if (!isListOf(official, isOfficialList))
+      throw new Error("repository.json needs official, our lists with their address and both keys");
+    return { ...main3, publisher, packagesFrom, official };
+  }
+  if (packagesFrom !== void 0 || official !== void 0)
+    throw new Error(
+      "repository.json: only the community's repository has packagesFrom and official"
+    );
   const [staging, main2] = [read("staging"), read("main")];
   if (staging.site !== main2.site + folderOf("staging"))
     throw new Error(`repository.json needs the site of staging at ${main2.site}staging/`);
   if (staging.tagPrefix === main2.tagPrefix)
     throw new Error("repository.json needs another tagPrefix for each branch");
-  return branch === "main" ? main2 : staging;
+  return { ...branch === "main" ? main2 : staging, publisher };
 }
-function publishingBranch(value, env = process.env) {
-  if (value !== void 0) return named(value);
+var isRepositoryName = (value) => typeof value === "string" && /^[\w.-]+\/[\w.-]+$/.test(value);
+var isListOf = (value, isOne) => Array.isArray(value) && value.length > 0 && value.every(isOne);
+function isOfficialList(value) {
+  const { list, keys } = value ?? {};
+  return typeof list === "string" && /^https:\/\/./.test(list) && [keys?.primary, keys?.backup].every((key) => typeof key === "string" && key !== "");
+}
+function publishingBranch(publisher, value, env = process.env) {
+  const branches = branchesOf(publisher);
+  if (value !== void 0) return named(branches, value);
   const { GITHUB_REF_NAME: ref } = env;
-  if (isBranch(ref)) return ref;
+  const branch = branches.find((one) => one === ref);
+  if (branch) return branch;
   throw new Error(
-    `only staging and main are published, ${ref ? `not ${ref}` : "so name one with --branch"}`
+    `${onlyPublished(publisher)}, ${ref ? `not ${ref}` : "so name one with --branch"}`
   );
 }
-function named(value) {
-  if (isBranch(value)) return value;
-  throw new Error(`--branch is staging or main, not ${value}`);
+var onlyPublished = (publisher) => publisher === "phi" ? "only staging and main are published" : "only main is published";
+function named(branches, value) {
+  const branch = branches.find((one) => one === value);
+  if (branch) return branch;
+  throw new Error(`--branch is ${branches.join(" or ")}, not ${value}`);
 }
+var COMMUNITY_ID = /^community\.([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)$/;
+var isOwnId = (publisher, id) => publisher === "phi" ? id.startsWith("ai.phi.") : COMMUNITY_ID.test(id);
 var listUrl = ({ site }) => `${site}v1/index.json`;
 var tagOf = ({ tagPrefix }, id, version) => `${tagPrefix}${id}-v${version}`;
 
@@ -1935,11 +1971,16 @@ function readManifest(text) {
 
 // tools/index.mts
 var SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
+var MANIFEST = "athena-plugin.json";
+function manifestIn(url, files) {
+  const file = Object.hasOwn(files, MANIFEST) ? files[MANIFEST] : void 0;
+  if (!file) throw new Error(`${url} has no ${MANIFEST} at its root`);
+  return new TextDecoder().decode(file);
+}
 function readPackage({ url, bytes }) {
-  const files = new Map(Object.entries(unzipSync(bytes)));
-  const file = files.get("athena-plugin.json");
-  if (!file) throw new Error(`${url} has no athena-plugin.json at its root`);
-  const manifestText = new TextDecoder().decode(file);
+  const unzipped = unzipSync(bytes);
+  const files = new Map(Object.entries(unzipped));
+  const manifestText = manifestIn(url, unzipped);
   const manifest = readManifest(manifestText);
   const { id, version, engines, meta, contributes } = manifest;
   const shown = new Map(
@@ -1983,7 +2024,7 @@ function readPackage({ url, bytes }) {
     }
   };
 }
-function parseBlocked2(value) {
+function parseBlocked2(value, publisher) {
   if (!Array.isArray(value)) throw new Error("blocked.json must be a list");
   return value.map((item) => {
     const { id, versions, reason, branches, unpublished } = item ?? {};
@@ -1992,6 +2033,14 @@ function parseBlocked2(value) {
       throw new Error(`blocked.json: ${id} needs a list of versions`);
     if (!reason?.en?.trim() || !Object.values(reason).every((text) => typeof text === "string"))
       throw new Error(`blocked.json: ${id} needs a reason in English`);
+    if (publisher === "community") {
+      if (!isOwnId(publisher, id))
+        throw new Error(`blocked.json: ${id} is no plugin of this repository`);
+      if (branches !== void 0)
+        throw new Error(
+          `blocked.json: ${id} has "branches", but there is only one list here: take it out`
+        );
+    }
     if (branches !== void 0 && !(Array.isArray(branches) && branches.length && branches.every(isBranch)))
       throw new Error(`blocked.json: "branches" of ${id} must name staging, main or both`);
     return {
@@ -2007,17 +2056,17 @@ var mayNotBeSigned = (entries, id, version) => entries.some(
   // Two that differ in what follows a + are the same one to Athena.
   (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0)
 );
-var BLOCKED = "is blocked on staging or main";
-var NOT_SIGNED = `${BLOCKED}: raise its version`;
-var releasedButBlocked = (id, version, branch, raise = true) => `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
-var blockedOffers = (plugins, isOffered, branch, blocked) => plugins.flatMap(
+var isBlockedOn = (publisher) => `is blocked${publisher === "phi" ? " on staging or main" : ""}`;
+var notSigned = (publisher) => `${isBlockedOn(publisher)}: raise its version`;
+var releasedButBlocked = (id, version, { publisher, branch }, raise = true) => `${id} ${version} ${raise ? `${notSigned(publisher)}, and` : `${isBlockedOn(publisher)}:`} block ${version} for ${branch} in blocked.json too, since ${branch} has released it`;
+var blockedOffers = (plugins, isOffered, repository, blocked) => plugins.flatMap(
   ({ id, versions }) => versions.flatMap(
-    ({ version }, place) => mayNotBeSigned(blocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, branch, place === 0)] : []
+    ({ version }, place) => mayNotBeSigned(blocked, id, version) && !isOffered(id, version) ? [releasedButBlocked(id, version, repository, place === 0)] : []
   )
 );
 async function readOtherBlocked(file) {
   try {
-    return parseBlocked2(JSON.parse(await readFile2(file, "utf8")));
+    return parseBlocked2(JSON.parse(await readFile2(file, "utf8")), "phi");
   } catch (error) {
     throw new Error(
       `the blocked.json of the other branch cannot be used: ${error.message}`,
@@ -2039,17 +2088,27 @@ var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 // tools/online.mts
 import { readFile as readFile3 } from "node:fs/promises";
 import path3 from "node:path";
-async function readKeys(root, branch) {
+async function readKeys(root, { publisher, branch }) {
   const file = JSON.parse(await readFile3(path3.join(root, "keys.json"), "utf8"));
   const keysOf = (name) => {
-    const { primary = "", backup = "", retired = [] } = file[name] ?? {};
-    return { current: { primary, backup }, retired };
+    const { primary = "", backup = "", retired: retired2 = [] } = file[name] ?? {};
+    return { current: { primary, backup }, retired: retired2 };
   };
+  const known = branchesOf(publisher);
+  const unknown = Object.keys(file).find((name) => !known.includes(name));
+  if (unknown)
+    throw new Error(
+      `keys.json has keys for ${unknown}, and only ${known.join(" and ")} is published`
+    );
   const keys = keysOf(branch);
-  if (!keys.current.primary || !keys.current.backup)
+  const { current, retired } = keys;
+  const isLost = publisher === "community" && retired.length > 0;
+  if (!current.backup || !(current.primary || isLost))
     throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+  if (publisher === "community" && retired.some((key) => Object.values(current).includes(key)))
+    throw new Error(`keys.json: a key of ${branch} is in use and retired`);
   const [staging, main2] = BRANCHES.map(keysOf).map(
-    ({ current, retired }) => [current.primary, current.backup, ...retired].filter(Boolean)
+    ({ current: current2, retired: retired2 }) => [current2.primary, current2.backup, ...retired2].filter(Boolean)
   );
   if (staging.some((key) => main2.includes(key)))
     throw new Error("keys.json: staging and main have a key in common");
@@ -2083,10 +2142,10 @@ function offersOf(online, keys, key) {
   const plugins = list && (!key || list.key === key) ? list.index.plugins : [];
   return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
 }
-function refuseBlockedOffers(online, next, { current }, branch, blocked) {
+function refuseBlockedOffers(online, next, { current }, repository, blocked) {
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
-  const problems = blockedOffers(index.plugins, offers, branch, blocked);
+  const problems = blockedOffers(index.plugins, offers, repository, blocked);
   if (problems.length) throw new Error(problems.join("\n"));
 }
 function mayReplace(online, next, keys) {
@@ -2110,14 +2169,14 @@ function mayReplace(online, next, keys) {
 }
 
 // tools/publish.mts
-async function refuseBlocked(work, { branch }, otherBlocked, isReleased) {
+async function refuseBlocked(work, repository, otherBlocked, isReleased) {
   const problems = [];
   for (const { file, bytes } of await packagesIn(work, "signed")) {
     const { id, manifest } = readPackage({ url: file, bytes });
     const { version } = manifest;
     if (!mayNotBeSigned(otherBlocked, id, version)) continue;
     problems.push(
-      await isReleased(id, version) ? releasedButBlocked(id, version, branch) : `${id} ${version} ${NOT_SIGNED}`
+      await isReleased(id, version) ? releasedButBlocked(id, version, repository) : `${id} ${version} ${notSigned(repository.publisher)}`
     );
   }
   if (problems.length) throw new Error(problems.join("\n"));
@@ -2152,11 +2211,14 @@ async function uploadPackages(options) {
 var newList = (work) => readFile4(path4.join(work, "site", "v1", "index.json"), "utf8");
 async function readyToDeploy(options) {
   const { work, root, repository, keys, otherBlocked } = options;
-  const blocked = parseBlocked2(JSON.parse(await readFile4(path4.join(root, "blocked.json"), "utf8")));
+  const blocked = parseBlocked2(
+    JSON.parse(await readFile4(path4.join(root, "blocked.json"), "utf8")),
+    repository.publisher
+  );
   await refuseBlocked(work, repository, otherBlocked, async () => true);
   const [online, next] = [await onlineList(repository, options.fetch), await newList(work)];
   mayReplace(online, next, keys);
-  refuseBlockedOffers(online, next, keys, repository.branch, [...blocked, ...otherBlocked]);
+  refuseBlockedOffers(online, next, keys, repository, [...blocked, ...otherBlocked]);
 }
 async function placeSite(options) {
   const { work, site, repository, keys, other } = options;
@@ -2216,36 +2278,38 @@ async function main(argv) {
   });
   const [command = "", work, site] = positionals;
   const file = values["other-blocked"];
-  if (!work || !["upload", "ready", "place", "confirm"].includes(command) || command === "place" !== Boolean(site) || ["upload", "ready"].includes(command) !== Boolean(file)) {
+  const publisher = await readPublisher(values.root);
+  const hasOther = publisher === "phi";
+  if (!work || !["upload", "ready", "confirm", ...hasOther ? ["place"] : []].includes(command) || command === "place" !== Boolean(site) || (hasOther && ["upload", "ready"].includes(command)) !== Boolean(file)) {
     console.error(
-      "Usage: publish <upload|ready> <work folder> --other-blocked <file> | place <work folder> <site checkout> | confirm <work folder> [--branch staging|main]"
+      hasOther ? "Usage: publish <upload|ready> <work folder> --other-blocked <file> | place <work folder> <site checkout> | confirm <work folder> [--branch staging|main]" : "Usage: publish <upload|ready|confirm> <work folder> [--branch main]"
     );
     process.exit(2);
   }
-  const repository = await readRepository(values.root, publishingBranch(values.branch));
+  const repository = await readRepository(values.root, publishingBranch(publisher, values.branch));
+  const otherBlocked = file ? await readOtherBlocked(file) : [];
   if (command === "upload") {
     const uploaded = await uploadPackages({
       work,
       repository,
       releases: githubReleases(repository),
-      otherBlocked: await readOtherBlocked(file)
+      otherBlocked
     });
     console.log(uploaded.join("\n") || "Every package is there already.");
     return;
   }
-  const keys = await readKeys(values.root, repository.branch);
-  if (command === "ready") {
-    const otherBlocked = await readOtherBlocked(file);
+  const keys = await readKeys(values.root, repository);
+  if (command === "ready")
     await readyToDeploy({ work, root: values.root, repository, keys, otherBlocked });
-  } else if (command === "place") {
-    const other = otherBranch(repository.branch);
+  else if (command === "place") {
+    const other = await readRepository(values.root, otherBranch(repository.branch));
     await placeSite({
       work,
       site,
       repository,
       keys,
       other: {
-        repository: await readRepository(values.root, other),
+        repository: other,
         keys: await readKeys(values.root, other).catch(() => void 0)
       }
     });

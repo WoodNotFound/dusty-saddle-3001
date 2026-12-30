@@ -96,6 +96,7 @@ function fakeGitHub() {
   };
 }
 const HERE = {
+  publisher: "phi",
   name: "someone/plugins",
   branch: "main",
   site: "https://example.com/plugins/",

@@ -1,4 +1,4 @@
-/** Our keys, the list as people get it, and which list may follow it. */
+/** Our keys, what they signed, the list as people get it, and which list may follow it. */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -9,17 +9,38 @@ import {
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
 import { parseStoreIndex, type StoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
-import { blockedOffers, type BlockedEntry } from "./index.mts";
-import { BRANCHES, listUrl, type Branch, type Repository } from "./names.mts";
+import { isVersion } from "@phi-ai/athena-plugin-sdk/version";
+import {
+  blockedOffers,
+  readPackage,
+  sha256,
+  type BlockedEntry,
+  type PublishedPackage,
+  type ReadPackage,
+} from "./index.mts";
+import {
+  BRANCHES,
+  branchesOf,
+  isOwnId,
+  listUrl,
+  tagOf,
+  type Branch,
+  type Publisher,
+  type Repository,
+} from "./names.mts";
 
 export interface OurKeys {
+  /** The community's `primary` is empty from the day it was lost until both are replaced. */
   current: PublicKeys;
   /** Of before both keys were replaced. An Athena of today has none of them. */
   retired: readonly string[];
 }
 
 /** The keys of one branch. The other branch must have none of them. */
-export async function readKeys(root: string, branch: Branch): Promise<OurKeys> {
+export async function readKeys(
+  root: string,
+  { publisher, branch }: Pick<Repository, "publisher" | "branch">,
+): Promise<OurKeys> {
   const file = JSON.parse(await readFile(path.join(root, "keys.json"), "utf8")) as Partial<
     Record<Branch, Partial<PublicKeys> & { retired?: string[] }>
   >;
@@ -27,9 +48,20 @@ export async function readKeys(root: string, branch: Branch): Promise<OurKeys> {
     const { primary = "", backup = "", retired = [] } = file[name] ?? {};
     return { current: { primary, backup }, retired };
   };
+  const known: readonly string[] = branchesOf(publisher);
+  const unknown = Object.keys(file).find((name) => !known.includes(name));
+  if (unknown)
+    throw new Error(
+      `keys.json has keys for ${unknown}, and only ${known.join(" and ")} is published`,
+    );
   const keys = keysOf(branch);
-  if (!keys.current.primary || !keys.current.backup)
+  const { current, retired } = keys;
+  // Once it is retired, nothing the lost key signed counts, and `backup` can publish.
+  const isLost = publisher === "community" && retired.length > 0;
+  if (!current.backup || !(current.primary || isLost))
     throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+  if (publisher === "community" && retired.some((key) => Object.values(current).includes(key)))
+    throw new Error(`keys.json: a key of ${branch} is in use and retired`);
   // Or the Athena of everybody would take what staging signs without approval.
   const [staging, main] = BRANCHES.map(keysOf).map(({ current, retired }) =>
     [current.primary, current.backup, ...retired].filter(Boolean),
@@ -39,14 +71,79 @@ export async function readKeys(root: string, branch: Branch): Promise<OurKeys> {
   return keys;
 }
 
+/** A package of the community that was signed before the keys were replaced. */
+export interface ApprovedPackage {
+  id: string;
+  version: string;
+  /** Of the whole file, with its signature. */
+  sha256: string;
+}
+
+/**
+ * `approved-packages.json`, which only the community has: the old packages
+ * somebody compared with what was published. They are listed as they are, since
+ * Athena takes a package from the list by its checksum. Nearly always empty.
+ */
+export async function readApproved(
+  root: string,
+  publisher: Publisher,
+): Promise<readonly ApprovedPackage[]> {
+  if (publisher === "phi") return [];
+  const name = "approved-packages.json";
+  const value: unknown = JSON.parse(await readFile(path.join(root, name), "utf8"));
+  if (!Array.isArray(value)) throw new Error(`${name} must be a list`);
+  const seen = new Set<string>();
+  return value.map((item: Partial<ApprovedPackage> | null) => {
+    const { id, version, sha256: hash } = item ?? {};
+    if (typeof id !== "string" || !isOwnId(publisher, id))
+      throw new Error(`${name}: ${String(id)} is no plugin of this repository`);
+    if (!isVersion(version)) throw new Error(`${name}: ${id} needs a version`);
+    if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))
+      throw new Error(`${name}: ${id} ${version} needs a sha256 of 64 hex digits`);
+    if (seen.has(`${id} ${version}`)) throw new Error(`${name}: ${id} ${version} is there twice`);
+    seen.add(`${id} ${version}`);
+    return { id, version, sha256: hash };
+  });
+}
+
 /** Whether a published package is ours, and whether Athena still takes it. */
 export function whoSigned(
-  bytes: Uint8Array,
+  { id, version, bytes }: { id: string; version: string; bytes: Uint8Array },
   { current, retired }: OurKeys,
+  approved: readonly ApprovedPackage[],
 ): "current" | "retired" | undefined {
   const by = (keys: PublicKeys) => checkPackage(bytes, keys).state === "signed";
   if (by(current)) return "current";
+  if (
+    approved.some((one) => one.id === id && one.version === version && one.sha256 === sha256(bytes))
+  )
+    return "current";
   return retired.some((key) => by({ primary: key, backup: key })) ? "retired" : undefined;
+}
+
+/**
+ * Reads a published package whole. One of ours has to be right. In the community's
+ * repository nobody packs an old one again, so what the tools of today cannot read
+ * is left out and said, and so is what a lost key signed: undefined.
+ */
+export function readPublishedPackage(
+  repository: Repository,
+  item: PublishedPackage & { id: string; version: string },
+  signer: "current" | "retired",
+): ReadPackage | undefined {
+  if (repository.publisher === "phi") return readPackage(item);
+  const leaveOut = (why: string) =>
+    console.warn(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`);
+  if (signer === "retired") {
+    leaveOut("it is signed with a key that was replaced, and not in approved-packages.json");
+    return undefined;
+  }
+  try {
+    return readPackage(item);
+  } catch (error) {
+    leaveOut((error as Error).message);
+    return undefined;
+  }
 }
 
 /**
@@ -110,13 +207,13 @@ export function refuseBlockedOffers(
   online: string | undefined,
   next: string,
   { current }: OurKeys,
-  branch: Branch,
+  repository: Repository,
   /** Of both files, as for `mayNotBeSigned`. */
   blocked: readonly BlockedEntry[],
 ): void {
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
-  const problems = blockedOffers(index.plugins, offers, branch, blocked);
+  const problems = blockedOffers(index.plugins, offers, repository, blocked);
   if (problems.length) throw new Error(problems.join("\n"));
 }
 

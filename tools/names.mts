@@ -1,13 +1,39 @@
 /** What a published package is called, and where it is. */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { PublicKeys } from "@phi-ai/athena-plugin-sdk/package-format";
+
+/** Whose plugins a repository has: ours, or those by other people. */
+export type Publisher = "phi" | "community";
 
 /** The branches that are published. Each has a list, tags and keys of its own. */
 export const BRANCHES = ["staging", "main"] as const;
 export type Branch = (typeof BRANCHES)[number];
 
+/** There is one list of community plugins, for every Athena. */
+export const branchesOf = (publisher: Publisher): readonly Branch[] =>
+  publisher === "phi" ? BRANCHES : ["main"];
+
 /** `repository.json`: the only place that says where all this is published. */
-export interface Repository {
+export type Repository = PublishedBranch &
+  (
+    | { publisher: "phi" }
+    | {
+        publisher: "community";
+        /** The repositories, as `owner/name`, whose releases have our SDK and shared code. */
+        packagesFrom: string[];
+        /** Our own lists, to compare with. Only what these keys signed counts. */
+        official: OfficialList[];
+      }
+  );
+
+export interface OfficialList {
+  /** Its address. */
+  list: string;
+  keys: PublicKeys;
+}
+
+interface PublishedBranch {
   /** `owner/name` on GitHub. */
   name: string;
   branch: Branch;
@@ -25,37 +51,96 @@ export const otherBranch = (branch: Branch): Branch => (branch === "main" ? "sta
 /** The part of the one site that is this branch's: the root is for main. */
 export const folderOf = (branch: Branch) => (branch === "main" ? "" : `${branch}/`);
 
-/** Reads what is said of both branches, so that a mistake shows on either. */
+interface Settings {
+  publisher: Publisher;
+  name?: string;
+  branches?: Partial<Record<Branch, Partial<Pick<Repository, "site" | "tagPrefix">>>>;
+  packagesFrom?: unknown;
+  official?: unknown;
+}
+
+async function readSettings(root: string): Promise<Settings> {
+  const settings = JSON.parse(await readFile(path.join(root, "repository.json"), "utf8"));
+  if (settings.publisher !== "phi" && settings.publisher !== "community")
+    throw new Error('repository.json needs a publisher, which is "phi" or "community"');
+  return settings;
+}
+
+/** To be asked first: it decides which branches there are, and what a command needs. */
+export const readPublisher = async (root: string): Promise<Publisher> =>
+  (await readSettings(root)).publisher;
+
+/** Reads what is said of every branch, so that a mistake shows on any. */
 export async function readRepository(root: string, branch: Branch): Promise<Repository> {
-  const { name, branches } = JSON.parse(
-    await readFile(path.join(root, "repository.json"), "utf8"),
-  ) as {
-    name?: string;
-    branches?: Partial<Record<Branch, Partial<Pick<Repository, "site" | "tagPrefix">>>>;
-  };
-  if (!name || !/^[\w.-]+\/[\w.-]+$/.test(name))
-    throw new Error("repository.json needs a name, as owner/name");
-  const read = (of: Branch): Repository => {
-    const { site, tagPrefix } = branches?.[of] ?? {};
+  const settings = await readSettings(root);
+  const { publisher, name, branches = {}, packagesFrom, official } = settings;
+  const known = branchesOf(publisher);
+  if (!known.includes(branch)) throw new Error(`${onlyPublished(publisher)}, not ${branch}`);
+  if (!isRepositoryName(name)) throw new Error("repository.json needs a name, as owner/name");
+  const other = Object.keys(branches).find((one) => !(known as readonly string[]).includes(one));
+  if (other)
+    throw new Error(`repository.json has a branch ${other}, and ${onlyPublished(publisher)}`);
+  const read = (of: Branch): PublishedBranch => {
+    const { site, tagPrefix } = branches[of] ?? {};
     if (!site || !/^https:\/\/.+\/$/.test(site))
       throw new Error(`repository.json needs a site for ${of}, from https:// to a last /`);
     if (tagPrefix === undefined || !/^(?:[a-z0-9-]+\/)?$/.test(tagPrefix))
       throw new Error(`repository.json needs a tagPrefix for ${of}, which is "" or ends in /`);
     return { name, branch: of, site, tagPrefix };
   };
+  if (publisher === "community") {
+    const main = read("main");
+    if (main.tagPrefix) throw new Error('repository.json needs the tagPrefix "" for main');
+    if (!isListOf(packagesFrom, isRepositoryName))
+      throw new Error("repository.json needs packagesFrom, a list of repositories as owner/name");
+    if (!isListOf(official, isOfficialList))
+      throw new Error("repository.json needs official, our lists with their address and both keys");
+    return { ...main, publisher, packagesFrom, official };
+  }
+  if (packagesFrom !== undefined || official !== undefined)
+    throw new Error(
+      "repository.json: only the community's repository has packagesFrom and official",
+    );
   const [staging, main] = [read("staging"), read("main")];
   // `publish place` goes by the folder, and everybody else by the address.
   if (staging.site !== main.site + folderOf("staging"))
     throw new Error(`repository.json needs the site of staging at ${main.site}staging/`);
   if (staging.tagPrefix === main.tagPrefix)
     throw new Error("repository.json needs another tagPrefix for each branch");
-  return branch === "main" ? main : staging;
+  return { ...(branch === "main" ? main : staging), publisher };
 }
 
-/** `--branch`, else the branch a run or a pull request is for, else "staging". */
-export function branchOf(value: string | undefined, env: NodeJS.ProcessEnv = process.env): Branch {
-  if (value !== undefined) return named(value);
-  return [env.GITHUB_BASE_REF, env.GITHUB_REF_NAME].find(isBranch) ?? "staging";
+const isRepositoryName = (value: unknown): value is string =>
+  typeof value === "string" && /^[\w.-]+\/[\w.-]+$/.test(value);
+
+const isListOf = <T,>(value: unknown, isOne: (item: unknown) => item is T): value is T[] =>
+  Array.isArray(value) && value.length > 0 && value.every(isOne);
+
+function isOfficialList(value: unknown): value is OfficialList {
+  const { list, keys } = (value ?? {}) as Partial<OfficialList>;
+  return (
+    typeof list === "string" &&
+    /^https:\/\/./.test(list) &&
+    [keys?.primary, keys?.backup].every((key) => typeof key === "string" && key !== "")
+  );
+}
+
+/**
+ * `--branch`, else the branch a run or a pull request is for, else "staging". In
+ * the community's repository it is always "main".
+ */
+export function branchOf(
+  publisher: Publisher,
+  value: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Branch {
+  const branches = branchesOf(publisher);
+  if (value !== undefined) return named(branches, value);
+  return (
+    branches.find((branch) => branch === env.GITHUB_BASE_REF) ??
+    branches.find((branch) => branch === env.GITHUB_REF_NAME) ??
+    branches[0]!
+  );
 }
 
 /**
@@ -63,20 +148,44 @@ export function branchOf(value: string | undefined, env: NodeJS.ProcessEnv = pro
  * stop, or it would be published as staging.
  */
 export function publishingBranch(
+  publisher: Publisher,
   value: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Branch {
-  if (value !== undefined) return named(value);
+  const branches = branchesOf(publisher);
+  if (value !== undefined) return named(branches, value);
   const { GITHUB_REF_NAME: ref } = env;
-  if (isBranch(ref)) return ref;
+  const branch = branches.find((one) => one === ref);
+  if (branch) return branch;
   throw new Error(
-    `only staging and main are published, ${ref ? `not ${ref}` : "so name one with --branch"}`,
+    `${onlyPublished(publisher)}, ${ref ? `not ${ref}` : "so name one with --branch"}`,
   );
 }
 
-function named(value: string): Branch {
-  if (isBranch(value)) return value;
-  throw new Error(`--branch is staging or main, not ${value}`);
+const onlyPublished = (publisher: Publisher) =>
+  publisher === "phi" ? "only staging and main are published" : "only main is published";
+
+function named(branches: readonly Branch[], value: string): Branch {
+  const branch = branches.find((one) => one === value);
+  if (branch) return branch;
+  throw new Error(`--branch is ${branches.join(" or ")}, not ${value}`);
+}
+
+const COMMUNITY_ID = /^community\.([a-z0-9][a-z0-9-]*)\.([a-z0-9][a-z0-9-]*)$/;
+
+/** Whether a plugin with this id may come from the repository. Its key is for no other. */
+export const isOwnId = (publisher: Publisher, id: string): boolean =>
+  publisher === "phi" ? id.startsWith("ai.phi.") : COMMUNITY_ID.test(id);
+
+/** Who wrote a community plugin, with the place of its source. Undefined for one of ours. */
+export function authorOf(
+  { name }: Repository,
+  id: string,
+): { name: string; url: string } | undefined {
+  const [, author, plugin] = COMMUNITY_ID.exec(id) ?? [];
+  return author
+    ? { name: author, url: `https://github.com/${name}/tree/main/plugins/${author}/${plugin}` }
+    : undefined;
 }
 
 export const listUrl = ({ site }: Repository) => `${site}v1/index.json`;

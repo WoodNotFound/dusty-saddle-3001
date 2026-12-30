@@ -25,6 +25,7 @@ import { MAX_PACKAGE_BYTES, MAX_PACKAGE_FILES } from "@phi-ai/athena-plugin-sdk/
 import { bundlePlugin } from "./bundle.mts";
 import { sha256 } from "./index.mts";
 import { licensesOf } from "./licenses.mts";
+import { readPublisher } from "./names.mts";
 import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
 
 /** Git keeps every version of a file for ever, so a large one is downloaded. */
@@ -227,7 +228,7 @@ export async function main(argv: string[]): Promise<void> {
     },
   });
   const root = path.resolve(values.root);
-  const sources = values.all ? pluginFolders(root) : positionals;
+  const sources = values.all ? pluginFolders(root, await readPublisher(root)) : positionals;
   if (!sources.length) {
     console.error("Usage: package <plugin folder>... | --all [--out <folder>]");
     process.exit(2);

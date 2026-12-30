@@ -14,6 +14,7 @@ import {
 import { createTestApi } from "@phi-ai/athena-plugin-sdk/testing";
 import { unzipSync } from "fflate";
 import { checkPlugins } from "../tools/check.mts";
+import { readPublisher } from "../tools/names.mts";
 import { packPlugin } from "../tools/pack.mts";
 import { pluginFolders } from "../tools/plugins.mts";
 
@@ -22,22 +23,27 @@ import { pluginFolders } from "../tools/plugins.mts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const example = path.join(root, "test-support", "todoist-source");
 
+/** What says that a repository is the community's. */
+const COMMUNITY = { publisher: "community" };
+
 const work = mkdtempSync(path.join(tmpdir(), "source-example-"));
 after(() => rmSync(work, { recursive: true, force: true }));
 
 test("the example is none of the plugins that are checked and published", () => {
-  const folders = pluginFolders(root);
+  const folders = pluginFolders(root, "phi");
   assert.ok(folders.includes(path.join(root, "plugins", "gmail")));
   assert.ok(!folders.includes(example));
 });
 
 test("the example passes the check of plugins where an author would have it", async () => {
-  const copy = path.join(work, "community", "your-name", "todoist");
+  const copy = path.join(work, "plugins", "your-name", "todoist");
   mkdirSync(path.dirname(copy), { recursive: true });
   cpSync(example, copy, { recursive: true });
   symlinkSync(path.join(root, "node_modules"), path.join(work, "node_modules"));
-  assert.deepEqual(pluginFolders(work), [copy]);
-  assert.deepEqual(await checkPlugins(work, []), []);
+  await writeFile(path.join(work, "repository.json"), JSON.stringify(COMMUNITY));
+  const publisher = await readPublisher(work);
+  assert.deepEqual(pluginFolders(work, publisher), [copy]);
+  assert.deepEqual(await checkPlugins(work, publisher, { versions: new Map(), plugins: [] }), []);
 });
 
 test("the package of the example is installed and starts", async (t) => {

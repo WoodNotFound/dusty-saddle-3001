@@ -346,6 +346,7 @@ describe("the three packages", { concurrency: true }, () => {
     const { privateKeys, publicKeys } = testKeys();
     await writePlugin(repository, "plugins/one", manifestOf("ai.phi.one"));
     await write(repository, "repository.json", {
+      publisher: "phi",
       name: "someone/plugins",
       branches: {
         main: { site: "https://example.com/plugins/", tagPrefix: "" },

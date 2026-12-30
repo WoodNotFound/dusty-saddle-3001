@@ -20,12 +20,17 @@ import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { ICON, manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { sha256 } from "./index.mts";
 import { localKey, openLocalStore } from "./local-store.mts";
+import { COMMUNITY, NAME, SITES, STAGING } from "./release-fixtures";
 
 const { primary: privateKey } = testKeys().privateKeys;
+
+const inRepository = (root: string, value: object) =>
+  writeFile(path.join(root, "repository.json"), JSON.stringify(value));
 
 /** A checkout that has a plugin with code and one without. */
 async function plugins(t: TestContext) {
   const root = await workspace(t);
+  await inRepository(root, { publisher: "phi", name: NAME, branches: SITES });
   await writePlugin(root, "plugins/one", manifestOf("ai.phi.one", "1.2.0"));
   await writePlugin(
     root,
@@ -48,7 +53,7 @@ const bytesOf = async (url: string | URL) => {
 
 test("Athena's own reader takes the local list and its packages", async (t) => {
   const { folders } = await plugins(t);
-  const store = await openLocalStore({ folders, port: 0, privateKey });
+  const store = await openLocalStore({ folders, port: 0, privateKey, repository: STAGING });
   t.after(() => store.close());
   assert.match(store.url, /^http:\/\/127\.0\.0\.1:\d+\/v1\/index\.json$/);
   const envelope = await (await fetch(store.url)).text();
@@ -86,17 +91,22 @@ test("a plugin that cannot be packed is named, and that is the end", async (t) =
     "src/index.ts": 'import "./missing";',
   });
   await assert.rejects(
-    openLocalStore({ folders: [...folders, path.join(root, "bad")], port: 0, privateKey }),
+    openLocalStore({
+      folders: [...folders, path.join(root, "bad")],
+      port: 0,
+      privateKey,
+      repository: STAGING,
+    }),
     /bad cannot be packed: [^]*Could not resolve "\.\/missing"/,
   );
 });
 
 test("a port that is in use is said to be", async (t) => {
-  const store = await openLocalStore({ folders: [], port: 0, privateKey });
+  const store = await openLocalStore({ folders: [], port: 0, privateKey, repository: STAGING });
   t.after(() => store.close());
   const port = Number(new URL(store.url).port);
   await assert.rejects(
-    openLocalStore({ folders: [], port, privateKey }),
+    openLocalStore({ folders: [], port, privateKey, repository: STAGING }),
     /port \d+ is in use: .* --port/,
   );
 });
@@ -225,9 +235,9 @@ async function start(
 }
 
 /** What the command tells a person to give to Athena. */
-function settingsIn(text: string): { url: string; keys: PublicKeys } {
-  const [, url] = /^PHI_PLUGIN_STORE_URL=(\S+)$/m.exec(text)!;
-  const [, keys] = /^PHI_PLUGIN_STORE_KEYS='(.+)'$/m.exec(text)!;
+function settingsIn(text: string, name = "PHI_PLUGIN_STORE"): { url: string; keys: PublicKeys } {
+  const [, url] = new RegExp(`^${name}_URL=(\\S+)$`, "m").exec(text)!;
+  const [, keys] = new RegExp(`^${name}_KEYS='(.+)'$`, "m").exec(text)!;
   return { url: url!, keys: JSON.parse(keys!) };
 }
 
@@ -243,10 +253,41 @@ test("the command prints what Athena needs, and leaves nothing behind but its ke
   assert.deepEqual(await end, [0, null]);
   assert.equal(printed.errors, "");
   assert.deepEqual(await left(), []);
-  assert.deepEqual((await readdir(root)).sort(), [".cache", "plugins", "temporary"]);
+  assert.deepEqual((await readdir(root)).sort(), [
+    ".cache",
+    "plugins",
+    "repository.json",
+    "temporary",
+  ]);
   assert.deepEqual(await readdir(path.join(root, ".cache")), ["local-store-key.pem"]);
   const pem = await readFile(path.join(root, ".cache/local-store-key.pem"), "utf8");
   assert.ok(!printed.out.includes(pem.split("\n")[1]!));
+});
+
+test("in the community's repository it serves theirs, under settings of their own", async (t) => {
+  const root = await workspace(t);
+  const { name, packagesFrom, official } = COMMUNITY;
+  const branches = { main: SITES.main };
+  await inRepository(root, { publisher: "community", name, branches, packagesFrom, official });
+  await writePlugin(root, "plugins/ada/notes", manifestOf("community.ada.notes"));
+  await mkdir(path.join(root, ".cache"));
+  await writeFile(path.join(root, ".cache/local-store-key.pem"), "broken");
+  const { command, printed, end, ready } = await start(t, root);
+  await ready();
+  assert.doesNotMatch(printed.out, /PHI_PLUGIN_STORE/);
+  const { plugins: listed } = await listOf(settingsIn(printed.out, "PHI_PLUGIN_COMMUNITY_STORE"));
+  assert.deepEqual(
+    listed.map(({ id, author }) => [id, author]),
+    [
+      [
+        "community.ada.notes",
+        { name: "ada", url: `https://github.com/${name}/tree/main/plugins/ada/notes` },
+      ],
+    ],
+  );
+  command.kill("SIGINT");
+  await end;
+  assert.match(printed.errors, /Athena needs the new PHI_PLUGIN_COMMUNITY_STORE_KEYS/);
 });
 
 test("the next start has the same key and packages, and a list that follows", async (t) => {
@@ -275,7 +316,7 @@ test("a list made in the same second as the one before is newer too", async (t) 
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   const serials = [];
   for (let time = 0; time < 2; time += 1) {
-    const store = await openLocalStore({ folders, port: 0, privateKey });
+    const store = await openLocalStore({ folders, port: 0, privateKey, repository: STAGING });
     serials.push((await listOf(store)).serial);
     await store.close();
     t.mock.timers.tick(100);

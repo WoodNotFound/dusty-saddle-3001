@@ -18,8 +18,27 @@ export const SITES = {
   main: { site: "https://example.com/plugins/", tagPrefix: "" },
   staging: { site: "https://example.com/plugins/staging/", tagPrefix: "staging/" },
 };
-export const MAIN: Repository = { name: NAME, branch: "main", ...SITES.main };
-export const STAGING: Repository = { name: NAME, branch: "staging", ...SITES.staging };
+export const MAIN: Repository = { publisher: "phi", name: NAME, branch: "main", ...SITES.main };
+export const STAGING: Repository = {
+  publisher: "phi",
+  name: NAME,
+  branch: "staging",
+  ...SITES.staging,
+};
+/** What only the repository of the community has in its repository.json. */
+export const FROM_OURS = {
+  packagesFrom: ["phi/plugins", "elsewhere/plugins"],
+  official: [
+    { list: "https://example.com/ours/v1/index.json", keys: { primary: "one", backup: "two" } },
+  ],
+};
+export const COMMUNITY: Repository = {
+  publisher: "community",
+  name: NAME,
+  branch: "main",
+  ...SITES.main,
+  ...FROM_OURS,
+};
 
 /**
  * The repository, GitHub's releases and the site, all in one folder. With the
@@ -58,17 +77,20 @@ export async function setup(
   };
   let list: string | undefined;
   await writeFile(path.join(root, "blocked.json"), "[]");
-  await writeFile(path.join(root, "order.json"), "[]");
+  if (repository.publisher === "phi") await writeFile(path.join(root, "order.json"), "[]");
+  else await writeFile(path.join(root, "approved-packages.json"), "[]");
   const writeKeys = async (own: object) => {
     const file = path.join(root, "keys.json");
     const others = await readFile(file, "utf8").then(JSON.parse, () => ({}));
     await writeFile(file, JSON.stringify({ ...others, [repository.branch]: own }));
   };
   await writeKeys(publicKeys);
-  const add = (name: string, version = "1.0.0", readme = "# One\n") =>
-    writePlugin(root, `plugins/${name}`, manifestOf(`ai.phi.${name}`, version), {
-      "README.md": readme,
-    });
+  /** In the community's repository `name` is `<author>/<name>`. */
+  const add = (name: string, version = "1.0.0", readme = "# One\n") => {
+    const place = repository.publisher === "phi" ? "ai.phi" : "community";
+    const id = `${place}.${name.replace("/", ".")}`;
+    return writePlugin(root, `plugins/${name}`, manifestOf(id, version), { "README.md": readme });
+  };
   const cache = path.join(root, "cache");
   const build = () => buildRelease({ work, root, repository, releases, cache });
   const online = () => list;
@@ -120,6 +142,8 @@ export async function setup(
     online,
     setOnline: (text: string | undefined) => (list = text),
     block: (value: unknown) => writeFile(path.join(root, "blocked.json"), JSON.stringify(value)),
+    approve: (value: unknown) =>
+      writeFile(path.join(root, "approved-packages.json"), JSON.stringify(value)),
     async release(options: Parameters<typeof sign>[0] = {}) {
       const added = await build();
       const index = await sign(options);

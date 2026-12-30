@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { checkPlugins, type PublishedPlugin } from "./check.mts";
+import { checkPlugins, type Published, type PublishedPlugin } from "./check.mts";
 import { ICON, manifestOf, workspace, writePlugin, type Files } from "./fixtures";
 import { packPlugin } from "./pack.mts";
 import { readManifest } from "./plugins.mts";
 
 const ID = "ai.phi.fixture";
 const FOLDER = "plugins/fixture";
+
+/** As when these are all that was ever released. */
+const releasesOf = (plugins: PublishedPlugin[]): Published => ({
+  versions: new Map(
+    plugins.map(({ id }) => [
+      id,
+      plugins.filter((item) => item.id === id).map(({ version }) => version),
+    ]),
+  ),
+  plugins,
+});
+const checkOurs = (root: string, published: PublishedPlugin[]) =>
+  checkPlugins(root, "phi", releasesOf(published));
 
 /** What `checkPlugins` says of one plugin, by itself or after another version. */
 async function check(
@@ -34,7 +47,7 @@ async function check(
   }
   const folder = now.folder ?? FOLDER;
   await writePlugin(root, folder, now.manifest ?? manifestOf(ID), now.files);
-  const problems = await checkPlugins(root, published);
+  const problems = await checkOurs(root, published);
   assert.ok(problems.every(({ plugin }) => plugin === folder));
   return problems.map(({ problem }) => problem);
 }
@@ -94,7 +107,7 @@ test("no version is for another service, nor are two plugins for one", async (t)
   const root = await workspace(t);
   await writePlugin(root, "plugins/a", source("gmail", "ai.phi.a"), files);
   await writePlugin(root, "plugins/b", source("gmail", "ai.phi.b"), files);
-  assert.deepEqual(await checkPlugins(root, []), [
+  assert.deepEqual(await checkOurs(root, []), [
     { plugin: "plugins/b", problem: "plugins/a is for source:gmail too" },
   ]);
 });
@@ -131,7 +144,7 @@ test("two plugins may bring a source of one name, and each asks for a major vers
   const root = await workspace(t);
   await writePlugin(root, "plugins/a", source("ai.phi.a"));
   await writePlugin(root, "plugins/b", source("ai.phi.b"));
-  assert.deepEqual(await checkPlugins(root, []), []);
+  assert.deepEqual(await checkOurs(root, []), []);
   const before = { manifest: source(ID) };
   only(
     await check(t, { manifest: source(ID, "1.1.0", ["read", "write"]) }, before),
@@ -177,10 +190,10 @@ export const plugin = { manifest: {}, activate() { return word; } };`;
       manifest: readManifest(JSON.stringify(manifest)),
     });
   }
-  assert.deepEqual(await checkPlugins(root, published), []);
+  assert.deepEqual(await checkOurs(root, published), []);
   await shared("two");
   assert.deepEqual(
-    (await checkPlugins(root, published)).map(({ plugin }) => plugin),
+    (await checkOurs(root, published)).map(({ plugin }) => plugin),
     ["plugins/a", "plugins/b"],
   );
 });
@@ -190,13 +203,6 @@ test("the folder says who publishes a plugin, and its id must agree", async (t) 
     await check(t, { manifest: manifestOf("com.example.fixture") }),
     /its id must start with ai\.phi\./,
   );
-  const folder = "community/someone/tool";
-  assert.deepEqual(await check(t, { folder, manifest: manifestOf("community.someone.tool") }), []);
-  for (const id of [ID, "community.other.tool"])
-    only(
-      await check(t, { folder, manifest: manifestOf(id) }),
-      /its id must be community\.someone\.tool/,
-    );
   assert.match(
     (await check(t, { folder: "plugins/Big_Name" })).join(),
     /folder Big_Name may have only/,
@@ -207,7 +213,7 @@ test("two plugins cannot have one id", async (t) => {
   const root = await workspace(t);
   await writePlugin(root, "plugins/a", manifestOf(ID));
   await writePlugin(root, "plugins/b", manifestOf(ID));
-  assert.deepEqual(await checkPlugins(root, []), [
+  assert.deepEqual(await checkOurs(root, []), [
     { plugin: "plugins/b", problem: `plugins/a has the id ${ID} too` },
   ]);
 });

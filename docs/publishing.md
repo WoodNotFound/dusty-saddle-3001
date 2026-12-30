@@ -56,7 +56,10 @@ everybody. The same version is therefore signed twice, and each branch is compar
 its own releases alone.
 
 [`repository.json`](../repository.json) names the repository the packages are
-released in, and the site and the tags of each branch. No code and no workflow has them.
+released in, and the site and the tags of each branch. Its `publisher` is `phi`: the tools
+take only plugins whose id starts with `ai.phi.` here. The plugins by other people get a
+repository of their own, for which [the tools](../tools/README.md) have other rules.
+No code and no workflow has the names, addresses and tags of this file.
 `publish.yml` takes the branch it runs for, and `pnpm check` the one a pull request is for;
 `--branch` names another one.
 

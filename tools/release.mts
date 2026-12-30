@@ -12,8 +12,16 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
 import { githubReleases, type Releases } from "./github.mts";
-import { readPackage, sha256 } from "./index.mts";
-import { branchOf, fileOf, readRepository, readTag, tagOf, type Repository } from "./names.mts";
+import { identityOf, readPackage, sha256 } from "./index.mts";
+import {
+  branchOf,
+  fileOf,
+  readPublisher,
+  readRepository,
+  readTag,
+  tagOf,
+  type Repository,
+} from "./names.mts";
 import { packPlugin } from "./pack.mts";
 import { pluginFolders } from "./plugins.mts";
 
@@ -39,14 +47,17 @@ export async function buildRelease(options: {
     const release = await releases.read(tag);
     if (!release) continue;
     const bytes = await download(release, tag, cache);
-    const { id, manifest } = readPackage({ url: tag, bytes });
-    if (tagOf(repository, id, manifest.version) !== tag)
-      throw new Error(`release ${tag} holds ${id} ${manifest.version}`);
+    const { id, version } = identityOf({ url: tag, bytes });
+    if (tagOf(repository, id, version) !== tag)
+      throw new Error(`release ${tag} holds ${id} ${version}`);
+    // One of the community may be too old to be read, which sign.mts sees to.
+    if (repository.publisher === "phi") readPackage({ url: tag, bytes });
     tags.add(tag);
-    await writeFile(path.join(published, fileOf(id, manifest.version)), bytes);
+    await writeFile(path.join(published, fileOf(id, version)), bytes);
   }
   const added: string[] = [];
-  for (const folder of pluginFolders(root)) {
+  // Also one that did not change: packing it again is what tells.
+  for (const folder of pluginFolders(root, repository.publisher)) {
     const {
       file,
       id,
@@ -96,7 +107,7 @@ export async function main(argv: string[]): Promise<void> {
     console.error("Usage: release build <work folder> [--branch staging|main]");
     process.exit(2);
   }
-  const repository = await readRepository(root, branchOf(values.branch));
+  const repository = await readRepository(root, branchOf(await readPublisher(root), values.branch));
   const added = await buildRelease({
     work,
     root,
