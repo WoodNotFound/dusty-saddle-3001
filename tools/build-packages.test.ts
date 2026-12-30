@@ -98,9 +98,9 @@ async function lockedIn(folder: string): Promise<Set<string>> {
 
 const command = (folder: string) => path.join(folder, "node_modules/.bin/athena-plugin");
 
-/** A copy of a template as its author has it, under an id of theirs. */
-async function copyTemplate(name: string, target: string): Promise<void> {
-  await cp(path.join(root, "templates", name), target, {
+/** A copy of one of the samples as its author has it, under an id of theirs. */
+async function copySample(name: string, target: string): Promise<void> {
+  await cp(path.join(root, "test-support", name), target, {
     recursive: true,
     filter: (file) => !file.endsWith(".test.ts"),
   });
@@ -175,11 +175,11 @@ describe("the three packages", { concurrency: true }, () => {
     const tools = { "@phi-ai/athena-plugin-tools": `file:${packages.tools}` };
     bot = path.join(toolsOnly, "plugins/bot");
     await Promise.all([
-      copyTemplate("tool", path.join(everything, "plugins/tool")),
-      copyTemplate("im-bot", path.join(everything, "plugins/im-bot")),
+      copySample("word-tool", path.join(everything, "plugins/word-tool")),
+      copySample("chat-bot", path.join(everything, "plugins/chat-bot")),
       writePlugin(everything, "plugins/model", MODEL_MANIFEST, { "src/index.ts": MODEL_PLUGIN }),
       writePlugin(everything, "plugins/mail", sourceManifest, source),
-      copyTemplate("im-bot", bot),
+      copySample("chat-bot", bot),
       writePlugin(toolsOnly, "plugins/mail", sourceManifest, source),
     ]);
     const { dependencies, devDependencies } = ours;
@@ -219,7 +219,7 @@ describe("the three packages", { concurrency: true }, () => {
     }
   });
 
-  test("each template and a model plugin and a data source are checked and packed with the three packages alone", async () => {
+  test("a tool, a bot, a model plugin and a data source are checked and packed with the three packages alone", async () => {
     const pack = async (name: string) => {
       const out = path.join(work, "packed", name);
       await run(command(everything), ["package", `plugins/${name}`, "--out", out], {
@@ -231,10 +231,10 @@ describe("the three packages", { concurrency: true }, () => {
       return start(path.join(out, file!));
     };
     const [tool, bot, model, mail] = await Promise.all(
-      ["tool", "im-bot", "model", "mail"].map(pack),
+      ["word-tool", "chat-bot", "model", "mail"].map(pack),
     );
     assert.deepEqual([...tool!.started.tools.keys()], ["look_up_word"]);
-    assert.deepEqual([...bot!.started.channels.keys()], ["community.me.im-bot"]);
+    assert.deepEqual([...bot!.started.channels.keys()], ["community.me.chat-bot"]);
     assert.deepEqual([...model!.started.providers.keys()], ["example"]);
     // The parser of the manifest stays in the SDK.
     const code = await readFile(path.join(model!.folder, "index.mjs"), "utf8");
@@ -249,11 +249,15 @@ describe("the three packages", { concurrency: true }, () => {
   });
 
   test("the same sources give the same package from the repository and from the packed tools", async () => {
-    const here = await packPlugin(path.join(root, "templates/tool"), path.join(work, "here"), {
-      cache: path.join(work, "cache"),
-    });
-    const copy = path.join(everything, "same/tool");
-    await cp(path.join(root, "templates/tool"), copy, { recursive: true });
+    const here = await packPlugin(
+      path.join(root, "test-support/word-tool"),
+      path.join(work, "here"),
+      {
+        cache: path.join(work, "cache"),
+      },
+    );
+    const copy = path.join(everything, "same/word-tool");
+    await cp(path.join(root, "test-support/word-tool"), copy, { recursive: true });
     const out = path.join(work, "there");
     await run(command(everything), ["package", copy, "--out", out], { cwd: everything, env });
     const there = await readFile(path.join(out, path.basename(here.file)));
@@ -400,7 +404,9 @@ describe("the three packages", { concurrency: true }, () => {
         env,
       });
     await Promise.all([pack("bot"), pack("mail")]);
-    const files = unzipSync(await readFile(path.join(out, "community.me.im-bot-1.0.0.athenapkg")));
+    const files = unzipSync(
+      await readFile(path.join(out, "community.me.chat-bot-1.0.0.athenapkg")),
+    );
     const text = (name: string) => new TextDecoder().decode(files[name]);
     assert.ok(text("index.mjs").includes(MARK));
     assert.match(text("LICENSES.txt"), /^@phi-ai\/athena-plugin-sdk 1\.2\.1$/m);

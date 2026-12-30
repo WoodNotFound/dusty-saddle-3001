@@ -6,18 +6,18 @@ import { fileURLToPath } from "node:url";
 /** The repository's own folder. */
 export const root = fileURLToPath(new URL("../", import.meta.url));
 
+/** Whole plugins that are only there for the tests, and are never published. */
+export const SAMPLES = [
+  "test-support/chat-bot",
+  "test-support/todoist-source",
+  "test-support/word-tool",
+];
+
 /**
  * The folders with the code of a plugin, or with code that gets into one. They
  * are named one by one, so no scratch folder and nothing built is read.
  */
-export const PLUGIN_CODE = [
-  "plugins",
-  "community",
-  "shared",
-  "sdk/src",
-  "templates",
-  "test-support/todoist-source",
-];
+export const PLUGIN_CODE = ["plugins", "community", "shared", "sdk/src", "templates", ...SAMPLES];
 
 /**
  * The text of every code file in these folders, by its path from the root. Only

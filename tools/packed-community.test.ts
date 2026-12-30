@@ -168,8 +168,8 @@ async function addPlugins(sdk: string, shared: string): Promise<void> {
     await lock(folder, { like: path.join(ROOT, "pnpm-lock.yaml") });
   };
   for (const [name, from] of [
-    ["words", "templates/tool"],
-    ["bot", "templates/im-bot"],
+    ["words", "test-support/word-tool"],
+    ["bot", "test-support/chat-bot"],
     ["tasks", "test-support/todoist-source"],
   ] as const)
     await cp(path.join(ROOT, from), path.join(root, "plugins/ada", name), { recursive: true });

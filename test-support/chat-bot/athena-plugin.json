@@ -1,0 +1,22 @@
+{
+  "manifestVersion": 1,
+  "id": "community.your-name.chat-bot",
+  "version": "1.0.0",
+  "engines": { "athenaPluginApi": "^1.1.0" },
+  "meta": {
+    "name": { "en": "Example Chat" },
+    "summary": { "en": "Talk to Athena in Example Chat." }
+  },
+  "main": "index.js",
+  "contributes": {
+    "imChannels": [
+      {
+        "hosts": ["api.example.com"],
+        "fields": {
+          "token": { "type": "secret", "required": true, "label": { "en": "Bot token" } }
+        },
+        "pairing": { "hint": { "en": "Send this code to the bot in a direct chat." } }
+      }
+    ]
+  }
+}

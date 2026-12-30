@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import ts from "typescript";
-import { PLUGIN_CODE, readCode, root } from "../test-support/code";
+import { PLUGIN_CODE, readCode, root, SAMPLES } from "../test-support/code";
 
 // What the code of a plugin may import, and what no file here names.
 // This is there for what somebody writes by habit: who wants to get around it
@@ -47,11 +47,10 @@ function importsOf(source: ts.SourceFile): string[] {
   return found;
 }
 
-/** The plugin, template or example a file is in, or `shared` or `sdk/src`. */
+/** The plugin, template or sample a file is in, or `shared` or `sdk/src`. */
 const folderOf = (file: string): string | undefined =>
-  /^(?:(?:plugins|templates)\/[^/]+|community\/[^/]+\/[^/]+|shared|sdk\/src|test-support\/todoist-source)(?=\/)/.exec(
-    file,
-  )?.[0];
+  SAMPLES.find((sample) => file.startsWith(`${sample}/`)) ??
+  /^(?:(?:plugins|templates)\/[^/]+|community\/[^/]+\/[^/]+|shared|sdk\/src)(?=\/)/.exec(file)?.[0];
 
 /** Whether a file has an extension; one without is JavaScript to the bundler. */
 const hasExtension = (file: string): boolean => path.posix.extname(file) !== "";
@@ -240,10 +239,15 @@ const refused: Record<string, [file: string, code: string, what: string]> = {
     'import { harness } from "../../../test-support/harness";',
     "../../../test-support/harness",
   ],
-  "the example of a source that imports what the tests share": [
+  "a sample that imports what the tests share": [
     "test-support/todoist-source/src/a.ts",
     'import { harness } from "../../harness";',
     "../../harness",
+  ],
+  "a sample that imports another sample": [
+    "test-support/word-tool/src/a.ts",
+    'import { b } from "../../chat-bot/src/index";',
+    "../../chat-bot/src/index",
   ],
   "a plugin that imports its own test": [
     "plugins/one/src/a.ts",

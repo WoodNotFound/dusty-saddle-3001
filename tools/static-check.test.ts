@@ -4,7 +4,15 @@ import path from "node:path";
 import { test } from "node:test";
 import { checkPlugins } from "./check.mts";
 import { checkCommit } from "./check-files.mts";
-import { commit, ICON, manifestOf, workspace, writePlugin, type Files } from "./fixtures";
+import {
+  commit,
+  copyTemplates,
+  ICON,
+  manifestOf,
+  workspace,
+  writePlugin,
+  type Files,
+} from "./fixtures";
 import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { COMMUNITY, setup } from "./release-fixtures";
 
@@ -141,10 +149,7 @@ test("every committed file is looked at for keys, and only code of a plugin for 
   const root = await workspace(t);
   // What our own release is made with, and what authors begin with.
   await cp(path.join(ROOT, "tools/dist"), path.join(root, "release"), { recursive: true });
-  await cp(path.join(ROOT, "templates"), path.join(root, "templates"), {
-    recursive: true,
-    filter: (file) => !file.includes("node_modules"),
-  });
+  await copyTemplates(root);
   assert.ok((await readdir(path.join(root, "release"))).includes("sign.mjs"));
   await writePlugin(root, FOLDER, manifestOf(NOTES), NO_DEPENDENCIES);
   assert.deepEqual(await checkCommit(root, commit(root)), []);

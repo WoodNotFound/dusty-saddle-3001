@@ -1,7 +1,7 @@
 /** A small copy of the repository, and packages, for the tests of the tools. */
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -100,6 +100,17 @@ export async function writePlugin(
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
+}
+
+/** Puts our samples where the community's repository has the templates for its authors. */
+export async function copyTemplates(root: string): Promise<void> {
+  const samples = path.resolve(import.meta.dirname, "../test-support");
+  for (const [name, sample] of [
+    ["im-bot", "chat-bot"],
+    ["source", "todoist-source"],
+    ["tool", "word-tool"],
+  ] as const)
+    await cp(path.join(samples, sample), path.join(root, "templates", name), { recursive: true });
 }
 
 /** Runs git without the settings of whoever runs the tests. */

@@ -6,6 +6,7 @@ import type { TestContext } from "node:test";
 import { pluginKind } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import {
   commit,
+  copyTemplates,
   git,
   manifestOf,
   packageOf,
@@ -146,10 +147,7 @@ export async function setupRules(t: TestContext) {
     "plugins/bob/owners.json": owners(BOB),
   });
   await cp(path.join(ROOT, "tools/dist"), path.join(root, "release"), { recursive: true });
-  await cp(path.join(ROOT, "templates"), path.join(root, "templates"), {
-    recursive: true,
-    filter: (file) => !file.includes("node_modules"),
-  });
+  await copyTemplates(root);
   await add("ada/notes");
   await add("bob/clock");
   git(root, "init", "--quiet", "--initial-branch", "main");
