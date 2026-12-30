@@ -51,20 +51,42 @@ function lookOf(name: string): string {
   );
 }
 
-/** A letter of a script that nobody writes in one word with Latin, as they do with Chinese. */
-const FOREIGN = new RegExp(
-  `(?!${["Latin", "Han", "Hiragana", "Katakana", "Hangul", "Bopomofo", "Common", "Inherited"]
+/**
+ * The scripts with letters that pass for Latin ones: by Unicode's list of confusables, those
+ * that have at least four letters of our alphabet. The others have three at most, and many
+ * are written right beside Latin: Thai has no spaces, Hebrew joins a short word to the next.
+ */
+const LIKE_LATIN = new RegExp(
+  `[${[
+    "Armenian",
+    "Canadian_Aboriginal",
+    "Carian",
+    "Cherokee",
+    "Coptic",
+    "Cyrillic",
+    "Deseret",
+    "Elbasan",
+    "Greek",
+    "Lisu",
+    "Lycian",
+    "Miao",
+    "Old_Italic",
+    "Osage",
+    "Runic",
+    "Tifinagh",
+    "Warang_Citi",
+  ]
     .map((script) => `\\p{Script=${script}}`)
-    .join("|")})\\p{L}`,
+    .join("")}]`,
   "u",
 );
 
-/** Whether a word has letters of Latin and of such a script. Most of what looks alike does. */
+/** Whether a word has letters of Latin and of such a script. */
 export const mixesScripts = (name: string): boolean =>
   name
     .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
     .split(/[^\p{L}\p{M}\p{N}]+/u)
-    .some((word) => /\p{Script=Latin}/u.test(word) && FOREIGN.test(word));
+    .some((word) => /\p{Script=Latin}/u.test(word) && LIKE_LATIN.test(word));
 
 export function isSame(one: string, other: string): boolean {
   const look = lookOf(one);

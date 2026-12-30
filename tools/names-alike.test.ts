@@ -37,8 +37,19 @@ test("a name that a person takes for the other one is the same", () => {
   }
 });
 
-test("a word has letters of one script, or of what is written together with Latin", () => {
-  for (const name of ["Ꮐmail", "Ԍmail", "Gmaiꓲ", "Gmаіl", "My Slасk", "G\u200bmаil", "Ωmega"])
+test("no word has letters of Latin and of a script that looks like it", () => {
+  for (const name of [
+    "Ꮐmail",
+    "Ԍmail",
+    "Gmaiꓲ",
+    "Gmаіl",
+    "My Slасk",
+    "G\u200bmаil",
+    "Ωmega",
+    "Gօogle",
+    "ⲟpenAI",
+    "ᗅthena",
+  ])
     assert.ok(mixesScripts(name), name);
   for (const name of [
     "Gmail",
@@ -49,6 +60,11 @@ test("a word has letters of one script, or of what is written together with Lati
     "LINE公式アカウント",
     "KakaoTalk봇",
     "ㄅㄆㄇabc",
+    // No spaces between words, or a short word that joins the next one.
+    "LINEบอท",
+    "בGoogle",
+    "الـGPT",
+    "Telegramბოტი",
     "µTorrent",
     "Ｇｍａｉｌ",
     "e\u0301t\u00e9 2",
