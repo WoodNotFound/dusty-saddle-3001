@@ -16,6 +16,8 @@ const COMMANDS: Record<string, () => Promise<Command>> = {
   release: () => import("./release.mts"),
   sign: () => import("./sign.mts"),
   publish: () => import("./publish.mts"),
+  "local-store": () => import("./local-store.mts"),
+  "generate-key": () => import("./generate-key.mts"),
 };
 
 const [name = "", ...argv] = process.argv.slice(2);

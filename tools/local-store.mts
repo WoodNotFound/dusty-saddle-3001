@@ -5,6 +5,8 @@
  *   pnpm local-store                                      every plugin
  *   pnpm local-store --port 28791 plugins/a plugins/b     only these
  *
+ * Whoever has the tools as a package has it as `athena-plugin local-store`.
+ *
  * The key is made at the first start and stays in `.cache/` of the checkout, so
  * Athena's settings stay right. What is published is not read, and nothing else
  * is written into the repository. The plugins of the community have settings of
@@ -225,18 +227,22 @@ async function linkIfFree(from: string, to: string): Promise<void> {
   });
 }
 
-if (import.meta.main) {
+/** Ends the process, once nobody wants the plugins any more. */
+export async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: {
+      root: { type: "string", default: "." },
       port: { type: "string", default: String(DEFAULT_PORT) },
       "for-parent": { type: "boolean", default: false },
     },
   });
+  const { root } = values;
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     console.error(
-      `Usage: pnpm local-store [--port ${DEFAULT_PORT}] [--for-parent] [<plugin folder>...]`,
+      `Usage: local-store [--port ${DEFAULT_PORT}] [--for-parent] [<plugin folder>...]`,
     );
     process.exit(2);
   }
@@ -265,14 +271,15 @@ if (import.meta.main) {
   // A plugin that is just being loaded may never be done.
   stop.signal.addEventListener("abort", () => setTimeout(() => process.exit(), 1000).unref());
   try {
-    const publisher = await readPublisher(".");
-    const repository = await readRepository(".", branchOf(publisher, undefined, {}));
-    const folders = positionals.length ? positionals : pluginFolders(".", publisher);
+    const publisher = await readPublisher(root);
+    const repository = await readRepository(root, branchOf(publisher, undefined, {}));
+    const folders = positionals.length ? positionals : pluginFolders(root, publisher);
     const setting = publisher === "phi" ? "PHI_PLUGIN_STORE" : "PHI_PLUGIN_COMMUNITY_STORE";
-    const { key: privateKey, replaced } = await localKey(KEY_FILE);
+    const keyFile = path.join(root, KEY_FILE);
+    const { key: privateKey, replaced } = await localKey(keyFile);
     if (replaced)
       console.error(
-        `${KEY_FILE} had no usable key and has a new one: Athena needs the new ${setting}_KEYS.`,
+        `${keyFile} had no usable key and has a new one: Athena needs the new ${setting}_KEYS.`,
       );
     const { signal } = stop;
     const store = await openLocalStore({ folders, port, privateKey, repository, signal });
@@ -294,3 +301,5 @@ They stop being served with Ctrl+C.`);
   // An open standard input, or a plugin that was loaded, would keep it alive.
   process.exit();
 }
+
+if (import.meta.main) await main(process.argv.slice(2));

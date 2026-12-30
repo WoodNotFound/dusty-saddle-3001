@@ -17,6 +17,8 @@ athena-plugin sign <work> --other-blocked <file>   # with the private key in PLU
 athena-plugin publish <upload|ready> <work> --other-blocked <file>
 athena-plugin publish confirm <work>
 athena-plugin publish place <work> <site> # puts the list into a checkout of the branch `site`
+athena-plugin local-store [<plugin folder>...]     # serves them to an Athena on this computer
+athena-plugin generate-key <primary|backup> --out <file>   # prints the public half
 ```
 
 It works on the repository in the current folder, or on the one after `--root`. Other
@@ -84,7 +86,7 @@ of `packagesFrom`. Files that begin with a dot, `node_modules`, `dist`,
 `pnpm-workspace.yaml`, `tsconfig.json`, `jsconfig.json`, links and submodules may not be in
 the folder.
 
-`package`, `test`, `check`, `release build` and `pnpm local-store` copy the folder and
+`package`, `test`, `check`, `release build` and `local-store` copy the folder and
 install there with pnpm 12.15.0, which has to be the `pnpm` in `PATH`. No script of a
 package runs, and a package that is less than a day old on npm stops the install; a day
 later the same lockfile passes. A package is made only from the copy and what is installed

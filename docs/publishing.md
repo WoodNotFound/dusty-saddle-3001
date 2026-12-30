@@ -328,6 +328,7 @@ one if there is one. A blocked version is never published again: raise the versi
 Each branch has two keys of its own, `primary` and `backup`, and none in common with the
 other. `node tools/generate-key.mts primary --out <file>` makes a key and prints its
 public half, which goes to the part of the branch in `keys.json` and into Athena.
+Whoever has only the package of the tools uses `athena-plugin generate-key`.
 `primary` is the secret `PLUGIN_SIGNING_KEY` of the branch's environment; `backup` is only
 in a password manager. Delete the files afterwards.
 

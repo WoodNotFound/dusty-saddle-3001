@@ -48,6 +48,8 @@ let toolsOnly: string;
 let bot: string;
 /** The only package that this repository does not have itself. It needs no other. */
 const JSON_SCHEMA_TYPES = { "@types/json-schema": "7.0.15" };
+const COMMANDS =
+  "check package test rules merge release sign publish local-store generate-key".split(" ");
 const MARK = "this is the SDK of the plugin";
 
 const write = async (folder: string, name: string, content: string | object) => {
@@ -428,7 +430,7 @@ describe("the three packages", { concurrency: true }, () => {
       assert.deepEqual(await refused(args), {
         code: 2,
         stdout: "",
-        usage: ["Usage:", "athena-plugin", "<check|package|test|rules|merge|release|sign|publish>"],
+        usage: ["Usage:", "athena-plugin", `<${COMMANDS.join("|")}>`],
       });
   });
 

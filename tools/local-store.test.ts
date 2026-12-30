@@ -193,7 +193,17 @@ test("what cannot be a key file ends the start", async (t) => {
 async function start(
   t: TestContext,
   root: string,
-  { args = [], stdin = "ignore" }: { args?: readonly string[]; stdin?: "ignore" | "pipe" } = {},
+  {
+    args = [],
+    stdin = "ignore",
+    script = ["local-store.mts"],
+    cwd = root,
+  }: {
+    args?: readonly string[];
+    stdin?: "ignore" | "pipe";
+    script?: readonly [string, ...string[]];
+    cwd?: string;
+  } = {},
 ) {
   const temporary = path.join(root, "temporary");
   await mkdir(temporary, { recursive: true });
@@ -202,11 +212,12 @@ async function start(
     [
       "--import",
       import.meta.resolve("tsx"),
-      path.join(import.meta.dirname, "local-store.mts"),
+      path.join(import.meta.dirname, script[0]),
+      ...script.slice(1),
       ...(args.includes("--port") ? args : ["--port", "0", ...args]),
     ],
     {
-      cwd: root,
+      cwd,
       // All that Athena's own script gives it.
       env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: temporary },
       stdio: [stdin, "pipe", "pipe"],
@@ -264,6 +275,23 @@ test("the command prints what Athena needs, and leaves nothing behind but its ke
   assert.deepEqual(await readdir(path.join(root, ".cache")), ["local-store-key.pem"]);
   const pem = await readFile(path.join(root, ".cache/local-store-key.pem"), "utf8");
   assert.ok(!printed.out.includes(pem.split("\n")[1]!));
+});
+
+test("as a command of the tools it works on another folder too, and keeps its key there", async (t) => {
+  const { root } = await plugins(t);
+  const cwd = await workspace(t);
+  const { command, printed, end, ready } = await start(t, root, {
+    script: ["cli.mts", "local-store"],
+    args: ["--root", root],
+    cwd,
+  });
+  await ready();
+  assert.equal((await listOf(settingsIn(printed.out))).plugins.length, 2);
+  command.kill("SIGINT");
+  assert.deepEqual(await end, [0, null]);
+  assert.equal(printed.errors, "");
+  assert.deepEqual(await readdir(cwd), []);
+  assert.deepEqual(await readdir(path.join(root, ".cache")), ["local-store-key.pem"]);
 });
 
 test("in the community's repository it serves theirs, under settings of their own", async (t) => {
