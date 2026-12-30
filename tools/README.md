@@ -150,6 +150,11 @@ A plugin needs a higher version than on `main` and than any that is published. I
 have the name or the icon of one of ours; a name that is only close is a note for whoever
 reviews it. No word of a name may mix Latin with a script that looks like it, such as Cyrillic. A plugin that is deleted needs every released version in `blocked.json`.
 
+A plugin on `main` that cannot be packed stops every release, also one that blocks another
+plugin. Then one of us opens a pull request that puts its folder back to exactly what is
+published, although that version is lower, or removes it when it was never published; what
+has to be blocked can go into the same one.
+
 New tools come in a pull request of their own. `package.json` and `pnpm-lock.yaml` at the top
 have `@phi-ai/athena-plugin-tools` and nothing else, from a stable release of one of
 `packagesFrom`. `release/` has the files of that package's `release/`, to the byte, without

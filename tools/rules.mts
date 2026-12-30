@@ -314,6 +314,13 @@ async function pluginProblems(
   plugin: string,
 ): Promise<{ problems: string[]; notes: string[] }> {
   const { repository, pull, published, official, settings, blocked, work } = about;
+  const tree = (await treeOf(repository, pull.head, plugin))!;
+  // We may go back to exactly what people have, below the version on main, when that one
+  // cannot be released. Like `check`, this asks nothing else of what is published.
+  const old = published.plugins.find(
+    (item) => item.id === idOf(plugin) && item.source?.tree === tree,
+  );
+  if (pull.byUs && old) return { problems: versionProblems(old, published), notes: [] };
   const files = await gitFiles(repository, pull.head, plugin);
   const problems = fileProblems(files);
   if (!files.some((file) => file.path === "athena-plugin.json"))
@@ -339,7 +346,6 @@ async function pluginProblems(
   problems.push(...(await shownProblems(folder, manifest)));
   const { id } = manifest;
   if (mayNotBeSigned(blocked, id, version)) problems.push(`${version} ${notSigned("community")}`);
-  const tree = (await treeOf(repository, pull.head, plugin))!;
   const now = { id, version, manifest, sha256: "", source: { tree, kind: pluginKind(manifest) } };
   // Merged and not released yet, main has more than what is published.
   const before = await onMain(about, plugin);

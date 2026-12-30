@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -9,7 +9,9 @@ import { sealIndex, signPackage } from "@phi-ai/athena-plugin-sdk/package-format
 import { unzipSync } from "fflate";
 import { git, packageOf, testKeys, workspace } from "./fixtures";
 import { answer, emptyGitHub, FORK, HERE, now } from "./github-fixtures";
-import { sha256 } from "./index.mts";
+import { buildIndex, sha256 } from "./index.mts";
+import { listUrl, readRepository } from "./names.mts";
+import { openList } from "./online.mts";
 import { FROM_OURS, NAME } from "./release-fixtures";
 import { digestOf, readPull } from "./pull.mts";
 import {
@@ -19,6 +21,7 @@ import {
   emptyTree,
   EVE,
   official,
+  owners,
   setupRules,
   WE,
   type Someone,
@@ -110,9 +113,36 @@ async function setup(t: TestContext) {
     assert.equal(report.head, commit);
     return { ...done, report };
   };
+  /** Version 1.0.0 as it was released from a commit. */
+  const release = (name: string, from: string) => {
+    const id = `community.${name.replace("/", ".")}`;
+    const tree = git(s.root, "rev-parse", `${from}:plugins/${name}`);
+    const source = JSON.stringify({ tree, kind: "model" });
+    const signed = signPackage(
+      packageOf(id, "1.0.0", { "SOURCE.json": source }),
+      "primary",
+      s.privateKeys.primary,
+    );
+    const url = `https://downloads.example.org/${id}`;
+    github.web[url] = Buffer.from(signed).toString("base64");
+    github.releases.push({
+      id: github.releases.length + 1,
+      tag_name: `${id}-v1.0.0`,
+      draft: false,
+      assets: [
+        {
+          name: `${id}-1.0.0.athenapkg`,
+          state: "uploaded",
+          digest: `sha256:${sha256(signed)}`,
+          browser_download_url: url,
+        },
+      ],
+    });
+    return { url, bytes: signed };
+  };
   const digest = async (number: number) =>
     digestOf(await readPull(async (what) => answer(github, "GET", `/${what}`), number));
-  return { ...s, github, work, checkout, open, approve, run, rules, digest, seal };
+  return { ...s, github, work, checkout, open, approve, run, rules, digest, seal, release };
 }
 
 test("a pull request is read from GitHub, checked, and written with its digest", async (t) => {
@@ -300,30 +330,7 @@ test("what the rules let through is published with a plugin of somebody else unc
   const raised = await s.change(() => s.add("ada/notes", "1.0.1"));
   const nothing = { mode: "040000", sha: emptyTree(s.root), name: "nothing" };
   const hidden = commitByHand(s.root, raised, "plugins/bob/clock", nothing);
-  const bytes = packageOf("community.bob.clock", "1.0.0", {
-    "SOURCE.json": JSON.stringify({
-      tree: git(s.root, "rev-parse", "main:plugins/bob/clock"),
-      kind: "model",
-    }),
-  });
-  const signed = signPackage(bytes, "primary", s.privateKeys.primary);
-  const url = "https://downloads.example.org/clock";
-  s.github.web[url] = Buffer.from(signed).toString("base64");
-  s.github.releases = [
-    {
-      id: 1,
-      tag_name: "community.bob.clock-v1.0.0",
-      draft: false,
-      assets: [
-        {
-          name: "community.bob.clock-1.0.0.athenapkg",
-          state: "uploaded",
-          digest: `sha256:${sha256(signed)}`,
-          browser_download_url: url,
-        },
-      ],
-    },
-  ];
+  s.release("bob/clock", "main");
   const main = s.main();
   for (const [head, isRight] of [
     [raised, true],
@@ -364,4 +371,88 @@ test("a branch in the fork of somebody else than the author is said", async (t) 
   s.open(8, head, WE, { head: { sha: head, repo: { id: HERE } } });
   s.github.pulls = s.github.pulls.filter(({ number }) => number === 8);
   assert.deepEqual((await s.rules(8, head)).report.notes, []);
+});
+
+test("what cannot be packed is taken back by us, and a block gets out with it", async (t) => {
+  const s = await setup(t);
+  const packages = ["ada/notes", "bob/clock"].map((name) => s.release(name, "main"));
+  const published = s.main();
+  const repository = await readRepository(s.root, "main");
+  const rest = { blocked: [], order: [], serial: 1, publishedAt: "2026-01-01T00:00:00.000Z" };
+  const { index } = buildIndex({ packages, repository, ...rest });
+  const online = sealIndex(JSON.stringify(index), "primary", s.privateKeys.primary);
+  s.github.web[listUrl(repository)] = Buffer.from(online).toString("base64");
+  // What is on main cannot be bundled, and was merged all the same.
+  const broken = { "src/index.ts": "this is no code" };
+  await s.onMain(async () => {
+    await s.add("bob/clock", "1.0.1", broken);
+    await s.add("eve/tasks", "1.0.0", broken);
+    await s.write({ "plugins/eve/owners.json": owners(EVE) });
+  });
+  const main = s.main();
+  const at = (commit: string) => {
+    git(s.checkout, "fetch", "--quiet", "origin", commit);
+    git(s.checkout, "checkout", "--quiet", commit);
+  };
+  const work = path.join(s.work, "release");
+  await mkdir(work);
+  const build = () => s.run(["release", "build", work, "--root", s.checkout, "--branch", "main"]);
+  assert.match((await build()).stderr, /src\/index\.ts/);
+
+  const restore = () => git(s.root, "checkout", "--quiet", published, "--", "plugins/bob/clock");
+  const block = () =>
+    s.write({
+      "blocked.json": JSON.stringify([
+        { id: "community.ada.notes", versions: ["1.0.0"], reason: { en: "It lost keys." } },
+      ]),
+    });
+  const ours = { repo: { id: HERE } };
+  const rulesOf = async (head: string, author: Someone, repo: object = ours) => {
+    s.open(7, head, author, { head: { sha: head, ...repo } });
+    s.approve(7, WE, head);
+    return (await s.rules(7, head)).report.problems.join("\n");
+  };
+  // Only to exactly what is published, and only by us.
+  const lower = /it changed, but 1\.0\.1 is on main: raise the version above it/;
+  const back = await s.change(async () => restore());
+  assert.match(await rulesOf(back, BOB, { repo: { id: FORK } }), lower);
+  const other = await s.change(async () => {
+    restore();
+    await s.write({ "plugins/bob/clock/README.md": "# Other\n" });
+  });
+  assert.match(await rulesOf(other, WE), lower);
+
+  const head = await s.change(async () => {
+    restore();
+    // It was never published, so nothing of it has to be blocked.
+    await s.write({ "plugins/eve": undefined });
+    await block();
+  });
+  assert.equal(await rulesOf(head, WE), "");
+  const tree = git(s.root, "merge-tree", "--write-tree", main, head);
+  at(git(s.root, "commit-tree", tree, "-p", main, "-p", head, "-m", "Merge"));
+  const checked = await s.run(["check", "--static", "--root", s.checkout]);
+  assert.equal(checked.status, 0, checked.stderr);
+  const built = await build();
+  assert.equal(built.status, 0, built.stderr);
+  assert.deepEqual(await readdir(path.join(work, "unsigned")), []);
+  const PLUGIN_SIGNING_KEY = s.privateKeys.primary
+    .export({ type: "pkcs8", format: "pem" })
+    .toString();
+  const signing = ["sign", work, "--root", s.checkout, "--branch", "main"];
+  const signed = await s.run(signing, { PLUGIN_SIGNING_KEY });
+  assert.equal(signed.status, 0, signed.stderr);
+  const envelope = await readFile(path.join(work, "site/v1/index.json"), "utf8");
+  const after = openList(envelope, s.publicKeys).index;
+  assert.deepEqual(
+    after.plugins.map(({ id, versions }) => [id, versions.map(({ version }) => version)]),
+    [
+      ["community.ada.notes", []],
+      ["community.bob.clock", ["1.0.0"]],
+    ],
+  );
+  assert.deepEqual(
+    after.blocked.map(({ id }) => id),
+    ["community.ada.notes"],
+  );
 });
