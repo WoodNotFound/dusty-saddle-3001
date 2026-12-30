@@ -223,6 +223,9 @@ function checkSnapshot(
 ): void {
   if (!Object.hasOwn(packages, withoutPeers(id)))
     return report(`${shown(id)} is in snapshots and not in packages`);
+  // pnpm makes the name of a folder from all of it.
+  if (!peersOf(id)?.every((peer) => Object.hasOwn(packages, peer)))
+    return report(`${shown(id)} names what is not in the lockfile`);
   if (!isFields(about)) return report(`${shown(id)} must be an object in snapshots`);
   const lists = ["dependencies", "optionalDependencies"];
   only(about, [...lists, "transitivePeerDependencies", "optional"], shown(id), report);
@@ -265,6 +268,26 @@ const isIn = (targets: ReadonlySet<string>, name: string, version: unknown) =>
 
 /** `1.0.0(other@2.0.0)` is 1.0.0 beside that version of the other one. */
 const withoutPeers = (version: string) => version.split("(")[0]!;
+
+/**
+ * All that is named in the parentheses, which may have more of them in it, as in
+ * `(other@2.0.0(third@3.0.0))(fourth@4.0.0)`. Undefined when they are not of this form.
+ */
+function peersOf(id: string): string[] | undefined {
+  const peers: string[] = [];
+  let open = 0;
+  let before = ")";
+  for (const part of id.slice(withoutPeers(id).length).match(/[()]|[^()]+/g) ?? []) {
+    // What follows an opening one is a name, and a name follows nothing else.
+    if ((part !== "(" && part !== ")") !== (before === "(")) return undefined;
+    if (part === "(") open++;
+    else if (part === ")") open--;
+    else peers.push(part);
+    if (open < 0) return undefined;
+    before = part;
+  }
+  return open === 0 ? peers : undefined;
+}
 
 const isFields = (value: unknown): value is Fields =>
   typeof value === "object" && value !== null && !Array.isArray(value);

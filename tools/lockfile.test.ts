@@ -358,6 +358,49 @@ describe("the dependencies of a plugin", () => {
     );
   });
 
+  test("the part of a version in parentheses names packages of the lockfile, and nothing else", () => {
+    const own = "@made/up@1.0.0(tool@2.0.0-rc.1)";
+    assert.ok(lockfile.includes(own));
+    const shared = `@phi-ai/athena-plugin-shared@${SHARED}(@phi-ai/athena-plugin-sdk@${SDK})`;
+    assert.ok(lockfile.includes(shared));
+    const with_ = (peers: string) =>
+      changed((one) => {
+        const about = one.snapshots[own]!;
+        delete one.snapshots[own];
+        one.snapshots[`@made/up@1.0.0${peers}`] = about;
+        one.importers["."]!.dependencies!["@made/up"]!.version = `1.0.0${peers}`;
+      });
+    for (const peers of [
+      "(low@1.0.0)",
+      "(low@1.0.0)(tool@2.0.0-rc.1)",
+      "(low@1.0.0(tool@2.0.0-rc.1)(other-os@1.0.0))(tool@2.0.0-rc.1)",
+    ])
+      assert.deepEqual(problems(manifest, with_(peers)), [], peers);
+    for (const peers of [
+      "(x)/../../escaped",
+      "(patch_hash=../x)",
+      "(evil@http://x/e.tgz)",
+      "(low@1.0.0)/../../escaped",
+      "(low@1.0.0",
+      "(low@1.0.0))",
+      "(low@1.0.0)low@1.0.0",
+      "(low@1.0.0(tool@2.0.0-rc.1)x)",
+      "((low@1.0.0))",
+      "()",
+      "(",
+      "(low@1.0.0(../x))",
+      "(low@2.0.0)",
+      "(toString)",
+      "(".repeat(100_000),
+      "(low@1.0.0".repeat(100_000),
+    ])
+      assert.match(
+        problems(manifest, with_(peers)).join("\n"),
+        /^pnpm-lock\.yaml: .* names what is not in the lockfile$/m,
+        peers.slice(0, 40),
+      );
+  });
+
   test("package.json and the lockfile have the same dependencies from the same place", () => {
     const own = (one: Lockfile) => one.importers["."]!;
     for (const change of [
