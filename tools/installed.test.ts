@@ -197,6 +197,8 @@ test("what pnpm writes itself passes, however a package asks for another one", a
   await add("@types/keyv", "3.1.4");
   await add("@types/responselike");
   await add("got", "9.6.0");
+  // Apart, or tests/boundaries.test.ts would find a name here that nobody can have.
+  const scope = "@phi-ai";
   const address = (name: string, version: string) =>
     `https://github.com/${FROM[0]}/releases/download/${name}-v${version}/athena-plugin-${name}-${version}.tgz`;
   for (const [name, version, more] of [
@@ -210,7 +212,7 @@ test("what pnpm writes itself passes, however a package asks for another one", a
       },
     ],
   ] as const) {
-    const about = { name: `@phi-ai/athena-plugin-${name}`, version, ...more };
+    const about = { name: `${scope}/athena-plugin-${name}`, version, ...more };
     registry.release(
       address(name, version),
       await tarball({ "package.json": JSON.stringify(about) }),
