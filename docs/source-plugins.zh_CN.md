@@ -22,7 +22,9 @@ Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `f
 
 ## 从工具模板开始
 
-数据源还没有自己的模板。先照[工具插件说明](tool-plugins.zh_CN.md#从模板开始)把 [`templates/tool`](../templates/tool) 复制到 `community/<作者>/<名字>/`，再把 `contributes` 和代码换成下面的写法。
+数据源还没有自己的模板。先照[工具插件说明](tool-plugins.zh_CN.md#从模板开始)把 [`templates/tool`](../templates/tool) 复制到 `community/<作者>/<名字>/`，删掉 `settings`（否则还会向用户要那个 Key），再把 `engines`、`meta.category`、`contributes` 和代码换成下面的写法。
+
+[`test-support/todoist-source`](../test-support/todoist-source) 是一个完整的插件，可以对照着看：用 Key 连接 Todoist，带测试。它只是样例，不会发布。
 
 ## 清单怎么写
 
@@ -119,14 +121,16 @@ Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `f
 }
 ```
 
-| 字段                           | 说明                                                                                    |
-| ------------------------------ | --------------------------------------------------------------------------------------- |
-| `authorizationUrl`、`tokenUrl` | `https` 地址，不能带用户名和 `#`                                                        |
-| `scopes`                       | 需要的权限，每一项只写一个。只写操作用得上的：以后每加一项，用户都要重新登录            |
-| `clientId`                     | 你在服务那边注册的应用的客户端 ID。不写时，由用户填自己的应用的客户端 ID 和密钥         |
-| `redirectPort`                 | 1024 到 65535。有的服务要求事先登记完整的返回地址，这时才写；不写就用任意一个空闲的端口 |
+| 字段                           | 说明                                                                                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authorizationUrl`、`tokenUrl` | `https` 地址，不能带用户名和 `#`。`authorizationUrl` 里的查询参数会保留：有的服务要写上 `?access_type=offline` 才给刷新令牌                     |
+| `scopes`                       | 需要的权限，每一项只写一个，Athena 用空格把它们连起来。服务要求用逗号分隔时，全部写在同一项里。只写操作用得上的：以后每加一项，用户都要重新登录 |
+| `clientId`                     | 你在服务那边注册的应用的客户端 ID。不写时，由用户填自己的应用的客户端 ID，应用有密钥的话也填上                                                  |
+| `redirectPort`                 | 1024 到 65535。有的服务要求事先登记完整的返回地址，这时才写；不写就用任意一个空闲的端口                                                         |
 
 写了 `redirectPort`，在服务那边登记的地址必须是 `http://127.0.0.1:<端口>/oauth/callback`。写成 `localhost` 就对不上。
+
+`tokenUrl` 必须返回 JSON，`access_token` 要在最外层。没有 `expires_in` 时，Athena 会当作这个令牌一直有效，不会刷新。
 
 清单谁都能看到，所以没有写客户端密钥的地方。请注册不需要密钥的应用，或者不写 `clientId`。
 
@@ -146,13 +150,14 @@ Athena 会给每个操作加一个参数 `account`，写明用哪个账号，调
 
 对 `write` 的操作，除非用户已经明确要求做这件事，Athena 都会先问。写上 `"reachesOthers": false`，表示这个操作不会给别人发东西，不会通知别人，也不会邀请别人。这时由 Athena 自己检查每次调用，觉得不对才问用户。
 
-| 操作                                 | `reachesOthers` | 为什么                         |
-| ------------------------------------ | --------------- | ------------------------------ |
-| 往用户自己的清单里加一条待办         | `false`         | 别人看不到                     |
-| 标为已读                             | `false`         | 只有用户自己看到的变了         |
-| 把待办分配给某个人                   | 不写            | 服务会通知那个人               |
-| 在共享页面上评论                     | 不写            | 别人会看到，有的人还会收到通知 |
-| 往任意清单里加待办，可能是共享的清单 | 不写            | 要看参数才知道。拿不准就不写   |
+| 操作                                 | `reachesOthers` | 为什么                               |
+| ------------------------------------ | --------------- | ------------------------------------ |
+| 往用户自己的清单里加一条待办         | `false`         | 别人看不到                           |
+| 标为已读                             | `false`         | 只有用户自己看到的变了               |
+| 把待办分配给某个人                   | 不写            | 服务会通知那个人                     |
+| 完成一条待办，可能在共享的清单里     | 不写            | 别人看得到，分配它的人可能会收到通知 |
+| 在共享页面上评论                     | 不写            | 别人会看到，有的人还会收到通知       |
+| 往任意清单里加待办，可能是共享的清单 | 不写            | 要看参数才知道。拿不准就不写         |
 
 写错了，Athena 就可能不问用户，直接把内容发给别人。审查时会逐个核对。
 
@@ -165,34 +170,51 @@ Athena 在提醒用户之前，可能会先在后台核实情况，这时没有�
 | `records`  | 记录在哪里，可以是一条，也可以是一个列表。不写时，`data` 本身就是记录或列表          |
 | `objectId` | 这条记录的编号。必填                                                                 |
 | `link`     | 它的网页地址                                                                         |
-| `thread`   | 它所在的会话或页面的编号                                                             |
+| `thread`   | 它属于哪里的编号，例如会话、页面、清单或项目                                         |
 | `actor`    | 写它或建它的人的编号                                                                 |
 | `absent`   | `"thread"`、`"actor"` 或两个都写，表示服务没有这一项。这两项要么写位置，要么写在这里 |
 
-`records` 是一个位置，其他几项是列表，写的是在一条记录里的位置。位置的各级用点隔开，例如 `creator.id`。从前往后，用第一个取得到文字的。**只认文字**：服务给的是数字时，先转成文字再返回。
+`records` 是一个位置，其他几项是列表，写的是在一条记录里的位置。位置的各级用点隔开，例如 `creator.id`。从前往后，以第一个有值的为准，`null` 算没有值。**只认文字**：这个值是数字或空白时，不管后面的位置有没有文字，整次返回的结果都不会用。所以数字要先转成文字再返回，但缺的内容不要转：`String(null)` 会变成文字 `null`。位置中间经过列表时取不到内容，所以 `actor` 不能是几个人的列表。
 
 编号要用服务自己给的、不会变的那一种，而且处处一致：用户自己写的内容，`actor` 就是 `identify` 返回的 `id`。
 
-**只要有一条记录缺了这里写明的内容，整次返回的结果 Athena 都不会用**。每条记录都要有 `objectId`；`thread` 和 `actor` 没有写进 `absent` 的，也必须有。所以返回之前，先去掉缺内容的记录。
+**只要有一条记录缺了这里写明的内容，整次返回的结果 Athena 都不会用**。每条记录都要有 `objectId`；`thread` 和 `actor` 没有写进 `absent` 的，也必须有。所以返回之前，先去掉缺内容的记录，并写明去掉了几条，否则用户在对话里会以为没有这些内容。
 
-`thread` 和 `actor` 是给以后用的。现在用户只能让 Athena 不看整个账号。等这类账号可以关注新内容以后，用户还能让 Athena 不看某个会话或某个人；到那时，如果操作把对应的那一项写进了 `absent`，这个账号就不会用这个操作。所以服务确实没有这一项时，才写进 `absent`。
+以后用户可以让 Athena 不看某个会话或某个人，Athena 就靠这里写的位置来判断。所以服务确实没有这一项时，才写进 `absent`。
 
 ## 写代码
 
 ```ts
-import type { AthenaPlugin, SourceAccount } from "@phi-ai/athena-plugin-sdk/athena-plugin";
+import type {
+  AthenaPlugin,
+  PluginManifest,
+  SourceAccount,
+} from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { SourceSignInNeeded } from "@phi-ai/athena-plugin-sdk/errors";
+import manifest from "../athena-plugin.json";
 
 async function ask(account: SourceAccount, path: string, init: RequestInit): Promise<any> {
+  const hint = init.method ? " It may have worked: look before trying again." : "";
+  // `json()` 的报错会带出服务的回答，所以不用它。
+  const lost = (): never => {
+    init.signal?.throwIfAborted();
+    throw new Error(`The service's answer was lost or could not be read.${hint}`);
+  };
   const response = await fetch(`https://api.example.com/v1${path}`, {
     ...init,
     // 网页登录的账号写：`Bearer ${await account.token()}`。
-    headers: { authorization: `Bearer ${account.fields.apiKey}` },
+    headers: {
+      authorization: `Bearer ${account.fields.apiKey}`,
+      "content-type": "application/json",
+    },
     redirect: "error",
-  });
+  }).catch(lost);
   if (response.status === 401) throw new SourceSignInNeeded();
-  if (!response.ok) throw new Error(`The service answered with status ${response.status}.`);
-  return response.json();
+  if (!response.ok)
+    throw new Error(
+      `The service answered with status ${response.status}.${response.status < 500 ? "" : hint}`,
+    );
+  return response.status === 204 ? undefined : response.json().catch(lost);
 }
 
 const activate: AthenaPlugin["activate"] = (api) => {
@@ -220,15 +242,21 @@ const activate: AthenaPlugin["activate"] = (api) => {
     },
   });
 };
+
+export const plugin: AthenaPlugin = {
+  // TypeScript 自己看不出文件里正好有一个数据源。
+  manifest: manifest as unknown as PluginManifest,
+  activate,
+};
 ```
 
 - **`account`**：这次要用的那一个账号，有它在 Athena 里的 `id` 和 `name`、用户填的内容（`fields`），以及 `token()`。拿不到其他账号。
 - **`token()`**：返回网页登录的账号的访问令牌，快过期时会先刷新。每次请求都重新调用，不要把结果存起来。填表单连接的账号没有令牌，调用会报错。插件看不到刷新令牌。
 - **`identify`**：说明这是谁的账号。Athena 在连接账号和重新登录时调用，最多等 20 秒。`id` 是文字，用服务自己给的固定编号，不要用邮箱和名字，这些会变。Athena 靠它认出账号是否已经连接过，以及登录的是不是换了人。`name` 是账号在 Athena 里最初的名字。`groups` 可以写用户所在团队的编号。
-- **操作**：拿到的参数已经按 `inputSchema` 检查过，返回 `{ data }`，内容要能写成 JSON。只返回模型用得上的，不要把服务的回答原样全给。
-- **`revoke`**：可以不写。断开账号时，用它在服务那边取消 Key 或令牌。所有账号一共最多等 10 秒，不管结果如何，Athena 都会删掉这个账号。没有写的话，Athena 会告诉用户自己去服务那边取消。
-- **`signal`**：用户点停止或者时间到了，它就会中止。每个请求都要带上它。
-- **出错**：服务不再接受这个 Key 或令牌时，抛出 `SourceSignInNeeded`，Athena 会请用户重新登录。其他情况抛出 `Error`，写清楚出了什么问题、能怎么办。`write` 的操作失败后不要自己重试，因为上一次可能已经成功了。
+- **操作**：拿到的参数已经按 `inputSchema` 检查过，返回 `{ data }`，内容要能写成 JSON。只返回模型用得上的，不要把服务的回答原样全给。太长的结果会被截断，在后台截得更早。所以要分页返回，`cursor` 和条数放在记录前面。
+- **`revoke`**：可以不写。断开账号时，用它在服务那边取消 Key 或令牌。所有账号一共最多等 10 秒，不管结果如何，Athena 都会删掉这个账号。服务那边没有取消成功时，要抛出错误。这时，或者没有写 `revoke` 时，Athena 会告诉用户自己去服务那边取消。在这里调用 `token()`，拿到的可能是刚刷新的令牌；登录已经失效时，它会报错。
+- **`signal`**：用户点停止或者时间到了，它就会中止，操作的时间是 60 秒。每个请求都要带上它。
+- **出错**：服务不再接受这个 Key 或令牌时，抛出 `SourceSignInNeeded`，Athena 会请用户重新登录。其他情况抛出 `Error`，写清楚出了什么问题、能怎么办。在对话里，模型看得到大约前 200 个字符；在后台核实时，它只看得到 Athena 自己写的一句固定的话。`write` 的操作失败后不要自己重试。没有收到回答，或者回答是 5xx 时，操作可能已经成功了，要在错误里写明，否则模型会再试一次。
 
 ### Key 会交到你手里
 
@@ -258,23 +286,34 @@ const activate: AthenaPlugin["activate"] = (api) => {
 
 ## 测试
 
-`@phi-ai/athena-plugin-sdk/testing` 的 `createTestApi` 会把注册的数据源放在 `sources` 里。账号由测试自己造，服务用 `127.0.0.1` 上的假服务或者自己写的 `fetch` 代替，测试不访问真实的服务，也不放真实的 Key：
+`@phi-ai/athena-plugin-sdk/testing` 的 `createTestApi` 会把注册的数据源放在 `sources` 里。账号由测试自己造，服务用 `127.0.0.1` 上的假服务或者自己写的 `fetch` 代替，测试不访问真实的服务，也不放真实的 Key。你的代码用的是全局的 `fetch`，所以要换掉的是它，不是传给 `createTestApi` 的那个：
 
 ```ts
-const { api, sources } = createTestApi({ manifest, fetch: async () => new Response() });
-await plugin.activate(api);
-const source = sources.get("tasks")!;
-const account = {
-  id: "1",
-  name: "Me",
-  fields: { apiKey: "a-key-for-tests" },
-  token: async () => assert.fail("this account has no token"),
-};
-const { signal } = new AbortController();
-assert.deepEqual(await source.identify(account, { signal }), { id: "7", name: "me@example.com" });
+test("an account is known by the service's own id", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "https://api.example.com/v1/me");
+    return Response.json({ id: 7, email: "me@example.com" });
+  });
+  const { api, sources } = createTestApi({
+    manifest: plugin.manifest,
+    fetch: async () => assert.fail("a source does not use this one"),
+  });
+  await plugin.activate(api);
+  const source = sources.get("tasks")!;
+  const account = {
+    id: "1",
+    name: "Me",
+    fields: { apiKey: "a-key-for-tests" },
+    token: async () => assert.fail("this account has no token"),
+  };
+  const { signal } = new AbortController();
+  assert.deepEqual(await source.identify(account, { signal }), { id: "7", name: "me@example.com" });
+});
 ```
 
-注册时，清单里没有的数据源或操作会报错，少了操作也会报错。它不会按 `inputSchema` 检查参数，也不会核对 `investigation` 写的位置和返回的内容，所以要自己测每个位置都取得到文字。至少要测：正常的结果、Key 被拒绝（`SourceSignInNeeded`）、失败时会抛出错误。
+操作这样调用：`source.actions.find_tasks!({ text: "milk" } as never, { account, signal })`。
+
+注册时，清单里没有的数据源或操作会报错，少了操作也会报错。它不会按 `inputSchema` 检查参数，也不会核对 `investigation` 写的位置和返回的内容，所以要自己测每个位置都取得到文字，可以参考[样例的测试](../test-support/todoist-source/src/index.test.ts)里的 `assertMarked`。至少要测：正常的结果、Key 被拒绝（`SourceSignInNeeded`）、失败时会抛出错误。
 
 ## 在 Athena 里试
 

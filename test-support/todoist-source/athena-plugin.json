@@ -1,0 +1,111 @@
+{
+  "manifestVersion": 1,
+  "id": "community.your-name.todoist",
+  "version": "1.0.0",
+  "engines": { "athenaPluginApi": "^1.2.0" },
+  "meta": {
+    "name": { "en": "Tasks for Todoist", "zh_CN": "待办 for Todoist" },
+    "summary": {
+      "en": "Find, add and complete your Todoist tasks.",
+      "zh_CN": "查找、添加和完成 Todoist 里的待办。"
+    },
+    "category": "other"
+  },
+  "main": "index.js",
+  "contributes": {
+    "toolSummary": "Find, add and complete tasks in the person's Todoist.",
+    "sources": [
+      {
+        "id": "todoist",
+        "name": { "en": "Todoist", "zh_CN": "Todoist" },
+        "auth": {
+          "type": "fields",
+          "fields": {
+            "apiToken": {
+              "type": "secret",
+              "required": true,
+              "label": { "en": "API token", "zh_CN": "API 口令" },
+              "description": {
+                "en": "In Todoist on the web: Settings → Integrations → Developer.",
+                "zh_CN": "在 Todoist 网页版的“设置 → 关联应用 → 开发者”里。"
+              }
+            }
+          }
+        },
+        "watches": false,
+        "actions": [
+          {
+            "name": "find_tasks",
+            "title": { "en": "Find tasks", "zh_CN": "查找待办" },
+            "description": "Returns the open tasks that match a Todoist filter, 20 at a time. When there are more, nextCursor is not null: ask again with it and the same filter. leftOut counts the tasks of this page that are not shown because Todoist does not say who added them. Completed tasks are not found.",
+            "effect": "read",
+            "investigation": {
+              "records": "tasks",
+              "objectId": ["id"],
+              "link": ["url"],
+              "thread": ["projectId"],
+              "actor": ["addedBy"]
+            },
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "filter": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "description": "In Todoist's filter language, such as: search: report | today | overdue | no date | #Work | assigned to: me. In shared projects, today also finds what others have to do: today & !assigned to: others leaves that out. Combine with & (and), | (or), ! (not) and parentheses, never with a comma."
+                },
+                "cursor": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "nextCursor of the answer before."
+                }
+              },
+              "required": ["filter"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "add_task",
+            "title": { "en": "Add a task to the Inbox", "zh_CN": "在收件箱里添加待办" },
+            "description": "Adds a task to the person's own Inbox, which nobody else sees. It cannot add one to a project or assign it to somebody. A word with @ before it in the title becomes a label.",
+            "effect": "write",
+            "reachesOthers": false,
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "title": { "type": "string", "minLength": 1 },
+                "description": { "type": "string" },
+                "due": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "In English, such as: tomorrow at 10am, every Monday, 2027-03-01."
+                }
+              },
+              "required": ["title"],
+              "additionalProperties": false
+            }
+          },
+          {
+            "name": "complete_task",
+            "title": { "en": "Complete a task", "zh_CN": "完成待办" },
+            "description": "Marks a task and its subtasks as done. One that repeats moves to its next date instead. In a shared project the others see it, and Todoist may tell whoever assigned the task.",
+            "effect": "write",
+            "inputSchema": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string",
+                  "pattern": "^[0-9A-Za-z]+$",
+                  "description": "The id of a task from find_tasks."
+                }
+              },
+              "required": ["taskId"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -40,8 +40,8 @@ The SVG files of all these were rewritten like those above and given a title; th
 drawings were not changed.
 
 The icon of typesafe comes from TypeSafe. Those of jev-emulator,
-openai-compatible, unit-converter, web-search and the templates were made for
-this repository.
+openai-compatible, unit-converter, web-search, the templates and
+test-support/todoist-source were made for this repository.
 
 Lobe Icons has this license:
 
