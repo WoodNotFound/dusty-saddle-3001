@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { connect, type AddressInfo } from "node:net";
@@ -33,8 +33,14 @@ export interface Registry {
   asked: string[];
 }
 
-/** Every pnpm this process starts from here on uses it, until the test ends. */
-export async function openRegistry(t: Pick<TestContext, "after">): Promise<Registry> {
+/**
+ * Every pnpm this process starts from here on uses it, until the test ends. With `realNpm`
+ * only GitHub is on this computer, for packages whose checksums have to be those of npm.
+ */
+export async function openRegistry(
+  t: Pick<TestContext, "after">,
+  { realNpm = false } = {},
+): Promise<Registry> {
   const work = await mkdtemp(path.join(tmpdir(), "registry-"));
   const packages = new Map<string, { version: string; time: string; about: object }[]>();
   const files = new Map<string, Uint8Array>();
@@ -100,9 +106,9 @@ export async function openRegistry(t: Pick<TestContext, "after">): Promise<Regis
   await writeFile(
     path.join(home, ".npmrc"),
     [
-      `registry=http://127.0.0.1:${portOf(npm)}/`,
+      ...(realNpm ? [] : [`registry=http://127.0.0.1:${portOf(npm)}/`]),
       `https-proxy=http://127.0.0.1:${portOf(proxy)}`,
-      "noproxy=127.0.0.1",
+      `noproxy=127.0.0.1${realNpm ? ",registry.npmjs.org" : ""}`,
       "strict-ssl=false",
     ].join("\n"),
   );
@@ -111,7 +117,8 @@ export async function openRegistry(t: Pick<TestContext, "after">): Promise<Regis
     await mkdir(path.join(home, folder), { recursive: true });
     await writeFile(
       path.join(home, folder, "config.yaml"),
-      "fetchRetries: 0\nminimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n",
+      `fetchRetries: ${realNpm ? 2 : 0}\n` +
+        "minimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n",
     );
   }
   const before = { HOME: process.env.HOME, COREPACK_HOME: process.env.COREPACK_HOME };
@@ -178,9 +185,13 @@ export const NO_DEPENDENCIES = {
 
 /**
  * Has pnpm write the lockfile of a plugin, as its author would. With
- * `packageManager` in its package.json there are two documents in it.
+ * `packageManager` in its package.json there are two documents in it. What the lockfile
+ * `like` has comes in the same version, so nothing new on npm changes a test.
  */
-export async function lock(folder: string, { twice = false } = {}): Promise<string> {
+export async function lock(
+  folder: string,
+  { twice = false, like }: { twice?: boolean; like?: string } = {},
+): Promise<string> {
   const copy = await mkdtemp(path.join(tmpdir(), "lock-"));
   try {
     const manifest = JSON.parse(await readFile(path.join(folder, "package.json"), "utf8"));
@@ -188,9 +199,11 @@ export async function lock(folder: string, { twice = false } = {}): Promise<stri
       path.join(copy, "package.json"),
       JSON.stringify({ ...manifest, packageManager: `pnpm@${PNPM}` }),
     );
+    if (like) await copyFile(like, path.join(copy, "pnpm-lock.yaml"));
     // On another computer: here pnpm would remember that it has seen the lockfile.
     const cache = `--config.cache-dir=${path.join(copy, "cache")}`;
-    await run("pnpm", ["install", "--lockfile-only", "--ignore-workspace", cache], {
+    const options = ["--lockfile-only", "--no-frozen-lockfile", "--ignore-workspace", cache];
+    await run("pnpm", ["install", ...options], {
       cwd: copy,
       env: { ...process.env, ...(!twice && { pnpm_config_pm_on_fail: "ignore" }) },
       timeout: 30_000,

@@ -21,14 +21,13 @@ import { createTestApi } from "@phi-ai/athena-plugin-sdk/testing";
 import { unzipSync } from "fflate";
 import { parseAllDocuments } from "yaml";
 import { buildPackage, PACKAGES, type PackageName } from "./build-packages.mts";
-import { manifestOf, testKeys, writePlugin } from "./fixtures";
+import { manifestOf, MODEL_MANIFEST, MODEL_PLUGIN, testKeys, writePlugin } from "./fixtures";
 import { packPlugin } from "./pack.mts";
-import { NO_DEPENDENCIES } from "./registry-fixtures";
-import { FROM_OURS } from "./release-fixtures";
 import { readManifest } from "./plugins.mts";
 
 // What somebody can do who has the three packages and npm, but not this
-// repository. Everything here is in a folder of its own, far from node_modules.
+// repository. Everything here is in a folder of its own, far from node_modules. What the
+// repository of the community does with them is in packed-community.test.ts.
 
 const root = path.resolve(import.meta.dirname, "..");
 const run = promisify(execFile);
@@ -134,51 +133,6 @@ const sourceManifest = manifestOf("ai.phi.mail", "1.0.0", {
   contributes: { sources: [{ service: "gmail" }] },
 });
 
-const MODEL_PLUGIN = `
-  import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-  import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
-  import { createAiSdkProvider } from "@phi-ai/athena-plugin-shared/ai-sdk/provider";
-  import { bearer } from "@phi-ai/athena-plugin-shared/bearer";
-  import { bundledManifest } from "@phi-ai/athena-plugin-shared/manifest";
-  import manifest from "../athena-plugin.json";
-
-  export const plugin: AthenaPlugin = {
-    manifest: bundledManifest(manifest),
-    activate(api) {
-      api.providers.register(
-        createAiSdkProvider(api, {
-          id: "example",
-          address: () => "https://api.example.com/v1",
-          language: (id, context) =>
-            createOpenAICompatible({
-              name: "example",
-              baseURL: context.baseUrl,
-              fetch: context.fetch(bearer),
-            })(id),
-          rules: {
-            toolChoice: "any",
-            structuredOutput: "schema",
-            sampling: true,
-            images: true,
-            files: false,
-            strictTools: false,
-          },
-          listModels: async () => [],
-          check: async () => {},
-        }),
-      );
-    },
-  };
-`;
-const modelManifest = manifestOf("community.me.model", "1.0.0", {
-  settings: {
-    apiKey: { type: "secret", label: { en: "Key" }, sendTo: "https://api.example.com" },
-  },
-  contributes: {
-    providers: [{ id: "example", name: { en: "Example" }, supports: ["responses", "chat"] }],
-  },
-});
-
 /** The files of a package, by their names in it. */
 async function filesOf(file: string): Promise<string[]> {
   const { stdout } = await run("tar", ["-tzf", file]);
@@ -223,7 +177,7 @@ describe("the three packages", { concurrency: true }, () => {
     await Promise.all([
       copyTemplate("tool", path.join(everything, "plugins/tool")),
       copyTemplate("im-bot", path.join(everything, "plugins/im-bot")),
-      writePlugin(everything, "plugins/model", modelManifest, { "src/index.ts": MODEL_PLUGIN }),
+      writePlugin(everything, "plugins/model", MODEL_MANIFEST, { "src/index.ts": MODEL_PLUGIN }),
       writePlugin(everything, "plugins/mail", sourceManifest, source),
       copyTemplate("im-bot", bot),
       writePlugin(toolsOnly, "plugins/mail", sourceManifest, source),
@@ -433,29 +387,6 @@ describe("the three packages", { concurrency: true }, () => {
         stdout: "",
         usage: ["Usage:", "athena-plugin", `<${COMMANDS.join("|")}>`],
       });
-  });
-
-  test("the packed tools install, test and pack a plugin of the community by itself", async () => {
-    const community = path.join(work, "community");
-    await write(community, "repository.json", {
-      publisher: "community",
-      name: "someone/plugins",
-      branches: { main: { site: "https://example.com/plugins/", tagPrefix: "" } },
-      ...FROM_OURS,
-    });
-    await writePlugin(community, "plugins/ada/notes", manifestOf("community.ada.notes"), {
-      ...NO_DEPENDENCIES,
-      "src/index.test.ts": 'import { test } from "node:test";\ntest("one", () => {});\n',
-    });
-    const athena = async (...args: string[]) => {
-      const root = ["--root", community];
-      return (await run(command(toolsOnly), [...args, ...root], { cwd: community, env })).stdout;
-    };
-    assert.equal(
-      await athena("test", "plugins/ada/notes"),
-      "plugins/ada/notes: src/index.test.ts: 1 passed\n",
-    );
-    assert.match(await athena("package", "plugins/ada/notes"), /^dist\/community\.ada\.notes-1/);
   });
 
   test("the tools have their own SDK, and a plugin has the one it depends on", async () => {

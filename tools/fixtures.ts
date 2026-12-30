@@ -27,6 +27,52 @@ export const manifestOf = (id: string, version = "1.0.0", more = {}) => ({
   ...more,
 });
 
+/** A plugin with the shared code and a package from npm. */
+export const MODEL_PLUGIN = `
+  import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+  import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
+  import { createAiSdkProvider } from "@phi-ai/athena-plugin-shared/ai-sdk/provider";
+  import { bearer } from "@phi-ai/athena-plugin-shared/bearer";
+  import { bundledManifest } from "@phi-ai/athena-plugin-shared/manifest";
+  import manifest from "../athena-plugin.json";
+
+  export const plugin: AthenaPlugin = {
+    manifest: bundledManifest(manifest),
+    activate(api) {
+      api.providers.register(
+        createAiSdkProvider(api, {
+          id: "example",
+          address: () => "https://api.example.com/v1",
+          language: (id, context) =>
+            createOpenAICompatible({
+              name: "example",
+              baseURL: context.baseUrl,
+              fetch: context.fetch(bearer),
+            })(id),
+          rules: {
+            toolChoice: "any",
+            structuredOutput: "schema",
+            sampling: true,
+            images: true,
+            files: false,
+            strictTools: false,
+          },
+          listModels: async () => [],
+          check: async () => {},
+        }),
+      );
+    },
+  };
+`;
+export const MODEL_MANIFEST = manifestOf("community.me.model", "1.0.0", {
+  settings: {
+    apiKey: { type: "secret", label: { en: "Key" }, sendTo: "https://api.example.com" },
+  },
+  contributes: {
+    providers: [{ id: "example", name: { en: "Example" }, supports: ["responses", "chat"] }],
+  },
+});
+
 export type Files = Record<string, string | undefined>;
 
 export async function workspace(t: TestContext): Promise<string> {

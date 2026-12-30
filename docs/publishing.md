@@ -201,7 +201,8 @@ in the three packages is the one in `repository.json` when they are made.
 
 `pnpm build:packages` makes all three in `packages/`, or only those it is given:
 `pnpm build:packages sdk`. The tests install them in an empty folder and pack plugins
-there.
+there. They also make a repository like the community's, with the tools alone and a plugin
+of each kind, and hold it to the community's rules. For that they need npm.
 
 Their tags are the same on both branches, so the versions differ: `staging` releases only
 prereleases, such as `1.2.0-beta.1`, and `main` only versions without a `-`. The run
