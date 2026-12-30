@@ -24,6 +24,7 @@ import {
   type BlockedEntry,
 } from "./index.mts";
 import { sourceProblems } from "./install.mts";
+import { newPackages } from "./lockfile.mts";
 import { isOwnId, readRepository, type Repository } from "./names.mts";
 import { likeOurs } from "./official.mts";
 import { readApproved, readKeys } from "./online.mts";
@@ -348,6 +349,12 @@ async function pluginProblems(
     return { problems: [...problems, (error as Error).message], notes: [] };
   }
   problems.push(...(await shownProblems(folder, manifest)));
+  const lockfile = `${plugin}/pnpm-lock.yaml`;
+  const brings = newPackages(
+    await textIn(repository, pull.base, lockfile),
+    await readFile(path.join(folder, "pnpm-lock.yaml"), "utf8").catch(() => ""),
+  );
+  const notes = brings ? [brings] : [];
   const { id } = manifest;
   if (mayNotBeSigned(blocked, id, version)) problems.push(`${version} ${notSigned("community")}`);
   const now = { id, version, manifest, sha256: "", source: { tree, kind: pluginKind(manifest) } };
@@ -361,7 +368,7 @@ async function pluginProblems(
     problems.push(
       "it cannot be compared with our own plugins, since their lists could not be read",
     );
-    return { problems, notes: [] };
+    return { problems, notes };
   }
   const icon = files.find((file) => file.path === "icon.svg" || file.path === "icon.png");
   const like = likeOurs(
@@ -369,7 +376,7 @@ async function pluginProblems(
     icon ? sha256(await readFile(path.join(folder, icon.path))) : "",
     official,
   );
-  return { problems: [...problems, ...like.problems], notes: like.notes };
+  return { problems: [...problems, ...like.problems], notes: [...notes, ...like.notes] };
 }
 
 interface OnMain {

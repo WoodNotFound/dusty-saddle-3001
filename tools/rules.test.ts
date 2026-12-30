@@ -598,3 +598,44 @@ test("what strangers wrote begins no line, whatever they call a file", async (t)
   assert.ok(problems.length);
   for (const problem of problems) assert.doesNotMatch(problem, /\n/);
 });
+
+test("each package that a lockfile has more than main is named", async (t) => {
+  const s = await setupRules(t);
+  /** One plugin that uses these, one below the other. */
+  const files = (...ids: string[]) => {
+    const [name, version] = ids[0]!.split("@") as [string, string];
+    const resolution = { integrity: `sha512-${"A".repeat(86)}==` };
+    return {
+      "package.json": JSON.stringify({ private: true, dependencies: { [name]: version } }),
+      "pnpm-lock.yaml": JSON.stringify({
+        lockfileVersion: "9.0",
+        importers: { ".": { dependencies: { [name]: { specifier: version, version } } } },
+        packages: Object.fromEntries(ids.map((id) => [id, { resolution }])),
+        snapshots: Object.fromEntries(
+          ids.map((id, at) => {
+            const below = ids[at + 1]?.split("@");
+            return [id, below ? { dependencies: { [below[0]!]: below[1] } } : {}];
+          }),
+        ),
+      }),
+    };
+  };
+  const check = async (head: string) => {
+    const result = await s.check(head, ADA, { reviews: [s.by(WE, head)] });
+    passes(result);
+    return result.notes;
+  };
+  const first = await s.change(() =>
+    s.add("ada/tasks", "1.0.0", files("good@1.0.0", "leaf@1.0.0")),
+  );
+  assert.deepEqual(await check(first), [
+    "plugins/ada/tasks: pnpm-lock.yaml brings 2 packages: good, leaf",
+  ]);
+  await s.onMain(() => s.add("ada/notes", "1.0.0", files("good@1.0.0", "leaf@1.0.0")));
+  const add = (version: string, ...ids: string[]) =>
+    s.change(() => s.add("ada/notes", version, files(...ids)));
+  assert.deepEqual(await check(await add("1.0.1", "good@1.0.0", "leaf@1.0.0")), []);
+  assert.deepEqual(await check(await add("1.0.1", "good@1.0.0", "leaf@1.0.1", "more@2.0.0")), [
+    "plugins/ada/notes: new in pnpm-lock.yaml: leaf@1.0.1, more@2.0.0",
+  ]);
+});

@@ -94,6 +94,14 @@ in it. A dependency without a license file needs one in `licenses/<package>.txt`
 plugin. The tools write `LICENSES.txt` and `SOURCE.json`, so nothing else at the top of a
 package may have one of these names, in capitals or not.
 
+A line of the lockfile decides which package another one gets for a name, so the lockfile is
+code. After the install each package has to have got what its own `package.json` asks for,
+under that name or as its own `npm:` alias, and all its `dependencies`; otherwise the command
+stops, as it does over a package in the lockfile that nothing uses. Whether a version is in
+the range that is asked for is not checked. What pnpm adds to packages that forgot to name
+something is in `pnpm-adds.mts`: look again when the version of pnpm changes. `rules` has a
+note with every package that is new in a lockfile.
+
 All but `release build` then start the package in a process of its own: `activate()` has to
 return, and everything that the manifest declares has to be registered. `test` also runs
 each `*.test.ts` in such a process. Types are not checked. These processes get no variable

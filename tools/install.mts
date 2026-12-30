@@ -8,6 +8,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { ASSETS, largeFiles, parseAssets } from "./assets.mts";
 import { fileProblems, filesOnDisk, type GitFile } from "./git-files.mts";
+import { installedProblems } from "./installed.mts";
 import { dependencyProblems, lockfileToInstall, PNPM } from "./lockfile.mts";
 import { quoted } from "./words.mts";
 
@@ -31,6 +32,8 @@ const OPTIONS = [
   // The files are the plugin's alone, so its tests cannot change them for others.
   "--config.enable-global-virtual-store=false",
   "--config.package-import-method=clone-or-copy",
+  // Where installed.mts looks for what each package gets.
+  "--config.node-linker=isolated",
   "--config.update-notifier=false",
 ];
 
@@ -66,7 +69,8 @@ export async function sourceProblems(
 
 /**
  * Copies the folder to `into`, which must not be there yet, and installs there, once
- * neither its files nor `dependencyProblems` say anything against it. Returns the copy.
+ * neither its files nor `dependencyProblems` say anything against it. Stops when a package
+ * got what it does not ask for. Returns the copy.
  */
 export async function installPlugin(
   folder: string,
@@ -96,6 +100,8 @@ export async function installPlugin(
   if (version !== PNPM)
     throw new Error(`pnpm ${PNPM} is needed to install a plugin, and here it is ${version}`);
   await pnpm(copy, ["install", ...OPTIONS], signal);
+  const wrong = await installedProblems(copy, lockfile);
+  if (wrong.length) throw new Error(wrong.map((one) => `pnpm-lock.yaml: ${one}`).join("; "));
   return copy;
 }
 

@@ -45,7 +45,27 @@ export function dependencyProblems(
     only(importer, GROUPS, "importers", report);
     for (const group of GROUPS) checkImporter(importer[group], wanted[group], targets, report);
   });
+  // Only what has the right form can be read further.
+  if (!problems.size)
+    for (const id of unused(
+      lockfile,
+      Object.keys((plugin as { packages?: Fields }).packages ?? {}),
+    ))
+      report(`nothing uses ${shown(id)}: run pnpm install`);
   return [...problems];
+}
+
+/** pnpm would install these too, and a package that only tries whether it has one finds it. */
+function unused(lockfile: string, packages: readonly string[]): string[] {
+  const { own, uses } = edgesOf(lockfile);
+  // It grows while it is read.
+  const used = new Set(own.map(({ id }) => id));
+  for (const id of used) for (const edge of uses.get(id) ?? []) used.add(edge.id);
+  const versions = new Set([...used].map(withoutPeers));
+  return [
+    ...packages.filter((id) => !versions.has(id)),
+    ...[...uses.keys()].filter((id) => !used.has(id) && versions.has(withoutPeers(id))),
+  ];
 }
 
 export const TOOLS = "@phi-ai/athena-plugin-tools";
@@ -123,6 +143,25 @@ export const checksumsOf = (document: unknown): Record<string, string> =>
   );
 
 /**
+ * What a lockfile has that the one of before had not, for whoever reviews it. Each is code
+ * that goes into the plugin. The names alone when there was none before.
+ */
+export function newPackages(before: string | undefined, now: string): string | undefined {
+  const read = (text: string) => checksumsOf(documentsOf(text).at(-1));
+  try {
+    const [old, own] = [before === undefined ? {} : read(before), read(now)];
+    const ids = Object.keys(own).filter((id) => own[id] !== old[id]);
+    if (!ids.length) return undefined;
+    if (before !== undefined) return `new in pnpm-lock.yaml: ${ids.map(shown).join(", ")}`;
+    const names = new Set(ids.map((id) => id.slice(0, id.indexOf("@", 1))));
+    return `pnpm-lock.yaml brings ${ids.length} packages: ${[...names].map(shown).join(", ")}`;
+  } catch {
+    // It is refused, or is repaired now.
+    return undefined;
+  }
+}
+
+/**
  * What pnpm gets of a lockfile without problems. It is written anew, so pnpm reads
  * nothing in another way than it was checked, and without the part about pnpm itself.
  */
@@ -132,6 +171,42 @@ export const lockfileToInstall = (lockfile: string): string =>
     defaultStringType: "QUOTE_DOUBLE",
     defaultKeyType: "QUOTE_DOUBLE",
   });
+
+/** One package that another one, or the plugin, gets under a name. */
+export interface Edge {
+  name: string;
+  /** Its name in `snapshots`. */
+  id: string;
+  /** Goes on without it, on a system that it is not for. */
+  isOptional: boolean;
+}
+
+/** Who gets what, of a lockfile without problems: the plugin itself, and each package. */
+export function edgesOf(lockfile: string): { own: Edge[]; uses: ReadonlyMap<string, Edge[]> } {
+  const { importers, snapshots = {} } = documentsOf(lockfile).at(-1) as {
+    importers: { ".": Record<string, Record<string, { version: string }>> };
+    snapshots?: Record<string, Record<string, Record<string, string>>>;
+  };
+  const targets = new Set(Object.keys(snapshots));
+  const edges = (list: Record<string, string> = {}, isOptional = false) =>
+    Object.entries(list).map(([name, version]): Edge => {
+      const id = isIn(targets, name, version) ? `${name}@${version}` : version;
+      return { name, id, isOptional };
+    });
+  return {
+    own: GROUPS.flatMap((group) =>
+      Object.entries(importers["."][group] ?? {}).flatMap(([name, { version }]) =>
+        edges({ [name]: version }),
+      ),
+    ),
+    uses: new Map(
+      Object.entries(snapshots).map(([id, { dependencies, optionalDependencies }]) => [
+        id,
+        [...edges(dependencies), ...edges(optionalDependencies, true)],
+      ]),
+    ),
+  };
+}
 
 /** The lockfile of the plugin is the last document. pnpm may put one about itself before it. */
 export function documentsOf(text: string): unknown[] {

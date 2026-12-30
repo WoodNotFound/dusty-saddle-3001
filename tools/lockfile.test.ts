@@ -360,6 +360,24 @@ describe("the dependencies of a plugin", () => {
     );
   });
 
+  test("a package that nothing uses is refused, since it would be installed all the same", () => {
+    const { resolution } = parseAllDocuments(lockfile).at(-1)!.toJS().packages["low@1.0.0"];
+    const found = (more: Lockfile["snapshots"]) =>
+      problems(
+        manifest,
+        changed((one) => {
+          for (const id of ["extra@1.0.0", "below@1.0.0"])
+            one.packages[id] = { resolution: { ...resolution } };
+          Object.assign(one.snapshots, more);
+        }),
+      );
+    const words = (id: string) => `pnpm-lock.yaml: nothing uses ${id}: run pnpm install`;
+    const both = [words("extra@1.0.0"), words("below@1.0.0")];
+    assert.deepEqual(found({}), both);
+    const below = { dependencies: { below: "1.0.0" } };
+    assert.deepEqual(found({ "extra@1.0.0": below, "below@1.0.0": {} }), both);
+  });
+
   test("the part of a version in parentheses names packages of the lockfile, and nothing else", () => {
     const own = "@made/up@1.0.0(tool@2.0.0-rc.1)";
     assert.ok(lockfile.includes(own));
@@ -459,7 +477,7 @@ snapshots:
   a@1.0.0: { dependencies: !!omap [ "../../../../../escaped": "evil@1.0.0" ] }
 `;
     const a = { dependencies: { a: "1.0.0" } };
-    assert.deepEqual(problems(a, elsewhere.replace(/!!omap.*\]/, "{}")), []);
+    assert.deepEqual(problems(a, elsewhere.replace(/!!omap.*\]/, "{ evil: 1.0.0 }")), []);
     for (const [name, about, text] of [
       ["omap", {}, hidden],
       ["omap below", a, elsewhere],
