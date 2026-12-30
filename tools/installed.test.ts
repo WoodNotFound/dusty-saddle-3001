@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { parse, stringify } from "yaml";
 import { checkPlugins } from "./check.mts";
 import { manifestOf, workspace, writePlugin, type Files } from "./fixtures";
 import { installPlugin } from "./install.mts";
+import { installedProblems } from "./installed.mts";
 import { packFor } from "./pack.mts";
 import { lock, openRegistry, tarball, type Registry } from "./registry-fixtures";
 import { COMMUNITY, setup } from "./release-fixtures";
@@ -251,4 +253,162 @@ test("what pnpm writes itself passes, however a package asks for another one", a
       path.join(copy, "node_modules/.pnpm/other-os@1.0.0/node_modules/other-os/package.json"),
     ),
   );
+});
+
+test("what an older version of a package gets is compared, though pnpm loses who uses it", async (t) => {
+  const registry = await openRegistry(t);
+  await publishGood(registry);
+  await registry.publish("known", "1.0.0");
+  await registry.publish("known", "2.0.0", undefined, {
+    manifest: { dependencies: { known: "1.0.0" } },
+  });
+  // As `debug` does with supports-color.
+  await registry.publish("tries", "1.0.0", {
+    "index.js": 'try { module.exports = require("extra"); } catch { module.exports = "none"; }',
+  });
+  const evil = await entryOf(t, "evil-leaf", "6.6.6");
+  const s = await setup(t, COMMUNITY);
+  const { folder, change } = await plugin(
+    s.root,
+    { tries: "1.0.0", known: "2.0.0" },
+    {
+      "src/index.ts": `import value from "tries";\n${CODE}\nexport const all = value;`,
+      "src/index.test.ts": 'import { test } from "node:test";\ntest("one", () => {});',
+    },
+  );
+  await change(({ packages, snapshots }) => {
+    snapshots["known@1.0.0"] = { dependencies: { extra: "evil-leaf@6.6.6" } };
+    Object.assign(packages, evil.packages);
+    Object.assign(snapshots, evil.snapshots);
+  });
+  const words = /known@1\.0\.0 gets evil-leaf@6\.6\.6 as extra, which it does not ask for/;
+  await assert.rejects(testPlugin(FROM, folder, { cache: path.join(s.root, "cache") }), words);
+  await assert.rejects(s.build(), words);
+  const problems = await checkPlugins(s.root, COMMUNITY, await s.published());
+  assert.match(problems[0]?.problem ?? "", words);
+});
+
+test("a package finds nothing that only another one asks for", async (t) => {
+  const registry = await openRegistry(t);
+  await registry.publish("extra", "1.0.0", { "index.js": 'module.exports = "found extra";' });
+  await registry.publish(
+    "asks",
+    "1.0.0",
+    { "index.js": 'module.exports = require("extra");' },
+    { manifest: { dependencies: { extra: "1.0.0" } } },
+  );
+  await registry.publish("tries", "1.0.0", {
+    "index.js": 'try { module.exports = require("extra"); } catch { module.exports = "none"; }',
+  });
+  const root = await workspace(t);
+  const { folder } = await plugin(root, { tries: "1.0.0", asks: "1.0.0" });
+  const copy = await install(root, folder);
+  const load = (name: string) => createRequire(path.join(copy, "index.js"))(name) as unknown;
+  assert.equal(load("asks"), "found extra");
+  assert.equal(load("tries"), "none");
+});
+
+test("all that is there is looked at, whoever put it there", async (t) => {
+  const registry = await openRegistry(t);
+  await publishGood(registry);
+  const root = await workspace(t);
+  const { folder, text } = await plugin(root, { good: "1.0.0" });
+  const pnpm = "node_modules/.pnpm";
+  const add = async (name: string, file: string) => {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify({ name, version: "1.0.0" }));
+  };
+  for (const [make, words] of [
+    [async () => {}, []],
+    [
+      (copy: string) => rm(path.join(copy, "node_modules/good")),
+      ["the plugin needs good, and does not get it"],
+    ],
+    [
+      (copy: string) => add("extra", path.join(copy, "node_modules/extra/package.json")),
+      ["node_modules/extra is not where pnpm puts a package"],
+    ],
+    // For every package.
+    [
+      (copy: string) =>
+        symlink(".pnpm/leaf@1.0.0/node_modules/leaf", path.join(copy, "node_modules/leaf")),
+      ["the plugin gets leaf@1.0.0 as leaf, which it does not ask for"],
+    ],
+    [
+      async (copy: string) => {
+        await mkdir(path.join(copy, pnpm, "node_modules"));
+        await symlink(
+          "../leaf@1.0.0/node_modules/leaf",
+          path.join(copy, pnpm, "node_modules/leaf"),
+        );
+      },
+      [`${pnpm}/node_modules is there for every package`],
+    ],
+    [
+      (copy: string) =>
+        add("extra", path.join(copy, pnpm, "good@1.0.0/node_modules/extra/package.json")),
+      [`${pnpm}/good@1.0.0 has 2 packages, not one`],
+    ],
+    [
+      (copy: string) =>
+        mkdir(path.join(copy, pnpm, "empty@1.0.0/node_modules"), { recursive: true }),
+      [`${pnpm}/empty@1.0.0 has 0 packages, not one`],
+    ],
+    [
+      (copy: string) => symlink(root, path.join(copy, pnpm, "good@1.0.0/node_modules/outside")),
+      ["good@1.0.0 gets something as outside that pnpm did not install"],
+    ],
+    [
+      (copy: string) =>
+        writeFile(path.join(copy, pnpm, "leaf@1.0.0/node_modules/leaf/package.json"), "{"),
+      ["the package.json of leaf cannot be read"],
+    ],
+    // Some have one, and pnpm takes them.
+    [
+      async (copy: string) => {
+        const file = path.join(copy, pnpm, "leaf@1.0.0/node_modules/leaf/package.json");
+        await writeFile(file, `\ufeff${await readFile(file, "utf8")}`);
+      },
+      [],
+    ],
+  ] as [(copy: string) => Promise<unknown>, string[]][]) {
+    const copy = await install(root, folder);
+    await make(copy);
+    const found = await installedProblems(copy, text).catch((error: Error) => [error.message]);
+    for (const [at, word] of words.entries())
+      assert.ok(found[at]?.startsWith(word), found.join("\n"));
+    assert.equal(found.length, words.length, found.join("\n"));
+  }
+});
+
+test("a package.json may begin with a byte order mark, and what is ours is named shortly", async (t) => {
+  const registry = await openRegistry(t);
+  await publishGood(registry);
+  // npm says what is in it, and the file itself has the mark.
+  await registry.publish("marked", "1.0.0", {
+    "package.json": '\ufeff{ "name": "marked", "version": "1.0.0" }',
+  });
+  const address = `https://github.com/${FROM[0]}/releases/download/sdk-v1.2.0/athena-plugin-sdk-1.2.0.tgz`;
+  const about = {
+    name: "@phi-ai/athena-plugin-sdk",
+    version: "1.2.0",
+    dependencies: { leaf: "1.0.0" },
+  };
+  registry.release(address, await tarball({ "package.json": JSON.stringify(about) }));
+  const root = await workspace(t);
+  const { folder, change } = await plugin(root, {
+    marked: "1.0.0",
+    "@phi-ai/athena-plugin-sdk": address,
+    "evil-leaf": "6.6.6",
+  });
+  await install(root, folder);
+  await change(({ packages, snapshots }) => {
+    snapshots[`@phi-ai/athena-plugin-sdk@${address}`]!.dependencies!.leaf = "evil-leaf@6.6.6";
+    delete packages["leaf@1.0.0"];
+    delete snapshots["leaf@1.0.0"];
+  });
+  await assert.rejects(install(root, folder), {
+    message:
+      "pnpm-lock.yaml: @phi-ai/athena-plugin-sdk@1.2.0 gets evil-leaf@6.6.6 as leaf, which it does not ask for",
+  });
 });

@@ -97,7 +97,9 @@ package may have one of these names, in capitals or not.
 A line of the lockfile decides which package another one gets for a name, so the lockfile is
 code. After the install each package has to have got what its own `package.json` asks for,
 under that name or as its own `npm:` alias, and all its `dependencies`; otherwise the command
-stops, as it does over a package in the lockfile that nothing uses. Whether a version is in
+stops, as it does over a package in the lockfile that nothing uses. That is read from the disk,
+folder by folder, so nothing is left out that code can find. pnpm hoists nothing: a package
+finds what it names itself, and besides that only what the plugin's own `package.json` names. Whether a version is in
 the range that is asked for is not checked. What pnpm adds to packages that forgot to name
 something is in `pnpm-adds.mts`: look again when the version of pnpm changes. `rules` has a
 note with every package that is new in a lockfile.

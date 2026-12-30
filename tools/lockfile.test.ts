@@ -371,7 +371,8 @@ describe("the dependencies of a plugin", () => {
           Object.assign(one.snapshots, more);
         }),
       );
-    const words = (id: string) => `pnpm-lock.yaml: nothing uses ${id}: run pnpm install`;
+    const words = (id: string) =>
+      `pnpm-lock.yaml: nothing uses ${id}: delete pnpm-lock.yaml and run pnpm install`;
     const both = [words("extra@1.0.0"), words("below@1.0.0")];
     assert.deepEqual(found({}), both);
     const below = { dependencies: { below: "1.0.0" } };

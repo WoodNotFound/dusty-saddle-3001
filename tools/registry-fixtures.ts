@@ -128,7 +128,8 @@ export async function openRegistry(
     await writeFile(
       path.join(home, folder, "config.yaml"),
       `fetchRetries: ${realNpm ? 2 : 0}\n` +
-        "minimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n",
+        "minimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n" +
+        "shamefullyHoist: true\npublicHoistPattern:\n  - '*'\n",
     );
   }
   const { HOME, COREPACK_HOME, PNPM_HOME } = process.env;

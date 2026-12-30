@@ -51,7 +51,7 @@ export function dependencyProblems(
       lockfile,
       Object.keys((plugin as { packages?: Fields }).packages ?? {}),
     ))
-      report(`nothing uses ${shown(id)}: run pnpm install`);
+      report(`nothing uses ${shown(id)}: delete pnpm-lock.yaml and run pnpm install`);
   return [...problems];
 }
 
@@ -177,8 +177,6 @@ export interface Edge {
   name: string;
   /** Its name in `snapshots`. */
   id: string;
-  /** Goes on without it, on a system that it is not for. */
-  isOptional: boolean;
 }
 
 /** Who gets what, of a lockfile without problems: the plugin itself, and each package. */
@@ -188,10 +186,10 @@ export function edgesOf(lockfile: string): { own: Edge[]; uses: ReadonlyMap<stri
     snapshots?: Record<string, Record<string, Record<string, string>>>;
   };
   const targets = new Set(Object.keys(snapshots));
-  const edges = (list: Record<string, string> = {}, isOptional = false) =>
+  const edges = (list: Record<string, string> = {}) =>
     Object.entries(list).map(([name, version]): Edge => {
       const id = isIn(targets, name, version) ? `${name}@${version}` : version;
-      return { name, id, isOptional };
+      return { name, id };
     });
   return {
     own: GROUPS.flatMap((group) =>
@@ -202,7 +200,7 @@ export function edgesOf(lockfile: string): { own: Edge[]; uses: ReadonlyMap<stri
     uses: new Map(
       Object.entries(snapshots).map(([id, { dependencies, optionalDependencies }]) => [
         id,
-        [...edges(dependencies), ...edges(optionalDependencies, true)],
+        [...edges(dependencies), ...edges(optionalDependencies)],
       ]),
     ),
   };
