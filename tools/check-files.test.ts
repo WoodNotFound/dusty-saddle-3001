@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { checkFiles } from "./check-files.mts";
+import { hiddenProblem } from "./hidden.mts";
 
 test("console and what looks like a key are found, and nothing else", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "check-files-"));
@@ -101,4 +102,36 @@ test("a character that nobody sees is found in code", async (t) => {
   ])
     assert.equal((await found(text)).length, 1, text);
   assert.deepEqual(await found("a\u200bb", "README.md"), []);
+});
+
+test("a long file is looked through once, whatever is in it", () => {
+  const letter = "ب";
+  const [joiner, mark] = ["\u200c", "\u200f"];
+  for (const part of [
+    letter + joiner,
+    letter,
+    joiner,
+    " ",
+    "/",
+    '"',
+    `${letter} `,
+    `${letter}!`,
+    mark,
+    "\u{1f469}\u200d",
+    "\ufe0f",
+    "\u{1f3f4}\u{e0067}",
+    "1",
+    "\r",
+    "\n",
+  ])
+    for (const [before, after] of [
+      ["", joiner],
+      [`"${letter}`, `${letter}${joiner} x`],
+    ] as const) {
+      const text = before + part.repeat(100_000 / part.length) + after;
+      const start = performance.now();
+      hiddenProblem("a.ts", text);
+      const took = performance.now() - start;
+      assert.ok(took < 1000, `${JSON.stringify(part)} took ${Math.round(took)} ms`);
+    }
 });

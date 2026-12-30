@@ -34,11 +34,10 @@ const FINE = [
   new RegExp(`(?<=[${JOINING}])[\\u200c\\u200d](?=[${JOINING}])`, "gu"),
   // At the end of a word it may be another name in the code, which looks the same. No name
   // comes right after a quote or another word of such letters, or right before them.
-  new RegExp(
-    `(?<=(?:["'\`]|// *|[${JOINING}،؛؟] +)[${JOINING}\\u200c\\u200d]*[${JOINING}])[\\u200c\\u200d]`,
-    "gu",
-  ),
-  new RegExp(`(?<=[${JOINING}])[\\u200c\\u200d](?=["'،؛؟]| +[${JOINING}])`, "gu"),
+  // Such a word is read once from its start: looking back from each joiner would take the
+  // square of its length.
+  new RegExp(`(?<=["'\`]|// {0,8}|[${JOINING}،؛؟] {1,8})(?:[${JOINING}]+[\\u200c\\u200d])+`, "gu"),
+  new RegExp(`(?<=[${JOINING}])[\\u200c\\u200d](?=["'،؛؟]| {1,8}[${JOINING}])`, "gu"),
   // Such a sentence, with what ends it.
   new RegExp(`(?<=[${RIGHT_TO_LEFT}][!?.,:;)،؛؟]{0,3})\\u200f`, "gu"),
 ];
