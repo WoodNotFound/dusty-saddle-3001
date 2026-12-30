@@ -83,6 +83,9 @@ function sealIndex(index, key, privateKey) {
   if (Buffer.byteLength(envelope) > MAX_INDEX_BYTES) throw new IndexError("too_large");
   return envelope;
 }
+function publicKeyText(key) {
+  return key.export({ type: "spki", format: "der" }).toString("base64");
+}
 function splitPackage(zip) {
   const bytes = Buffer.from(zip.buffer, zip.byteOffset, zip.byteLength);
   const end = bytes.lastIndexOf(END);
@@ -2177,6 +2180,7 @@ async function packagesIn(work, folder) {
 var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // tools/online.mts
+import { createPublicKey as createPublicKey2 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import path4 from "node:path";
 async function readKeys(root, { publisher, branch }) {
@@ -2193,6 +2197,8 @@ async function readKeys(root, { publisher, branch }) {
     );
   const keys = keysOf(branch);
   const { current, retired } = keys;
+  if (publisher === "community" && !(Array.isArray(retired) && retired.every(isPublicKey)))
+    throw new Error(`keys.json: retired of ${branch} must be a list of public keys`);
   const isLost = publisher === "community" && retired.length > 0;
   if (!current.backup || !(current.primary || isLost))
     throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
@@ -2204,6 +2210,16 @@ async function readKeys(root, { publisher, branch }) {
   if (staging.some((key) => main2.includes(key)))
     throw new Error("keys.json: staging and main have a key in common");
   return keys;
+}
+function isPublicKey(text) {
+  if (typeof text !== "string") return false;
+  try {
+    const der = Buffer.from(text, "base64");
+    const key = createPublicKey2({ key: der, type: "spki", format: "der" });
+    return key.asymmetricKeyType === "ed25519" && publicKeyText(key) === text;
+  } catch {
+    return false;
+  }
 }
 async function readApproved(root, publisher) {
   if (publisher === "phi") return [];
@@ -2273,6 +2289,7 @@ function offersOf(online, keys, key) {
   return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
 }
 function refuseBlockedOffers(online, next, { current }, repository, blocked) {
+  if (repository.publisher === "community") return;
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
   const problems = blockedOffers(index.plugins, offers, repository, blocked);
@@ -2315,7 +2332,8 @@ async function signRelease(options) {
     const { id, version } = named2(file, bytes);
     const signer = whoSigned({ id, version, bytes }, keys, approved);
     if (!signer) throw new Error(`${file} is published but not signed by us`);
-    released.push({ id, version });
+    if (isOwnId(publisher, id)) released.push({ id, version });
+    else if (signer === "current") throw new Error(`${id} belongs to nobody who may publish here`);
     const source = sources.get(id);
     if (source?.version === version) {
       if (signer === "retired")

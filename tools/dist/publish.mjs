@@ -1727,6 +1727,9 @@ function openIndex(envelope, keys) {
   if (content === void 0) throw new IndexError("malformed");
   return { key, index: content };
 }
+function publicKeyText(key) {
+  return key.export({ type: "spki", format: "der" }).toString("base64");
+}
 var isKeyName = (value) => value === "primary" || value === "backup";
 function isSignedBy(key, data, signature) {
   return key !== "" && verify(
@@ -2086,6 +2089,7 @@ async function packagesIn(work, folder) {
 var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 // tools/online.mts
+import { createPublicKey as createPublicKey2 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import path3 from "node:path";
 async function readKeys(root, { publisher, branch }) {
@@ -2102,6 +2106,8 @@ async function readKeys(root, { publisher, branch }) {
     );
   const keys = keysOf(branch);
   const { current, retired } = keys;
+  if (publisher === "community" && !(Array.isArray(retired) && retired.every(isPublicKey)))
+    throw new Error(`keys.json: retired of ${branch} must be a list of public keys`);
   const isLost = publisher === "community" && retired.length > 0;
   if (!current.backup || !(current.primary || isLost))
     throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
@@ -2113,6 +2119,16 @@ async function readKeys(root, { publisher, branch }) {
   if (staging.some((key) => main2.includes(key)))
     throw new Error("keys.json: staging and main have a key in common");
   return keys;
+}
+function isPublicKey(text) {
+  if (typeof text !== "string") return false;
+  try {
+    const der = Buffer.from(text, "base64");
+    const key = createPublicKey2({ key: der, type: "spki", format: "der" });
+    return key.asymmetricKeyType === "ed25519" && publicKeyText(key) === text;
+  } catch {
+    return false;
+  }
 }
 async function onlineList(repository, ask = fetch) {
   const response = await ask(listUrl(repository));
@@ -2143,6 +2159,7 @@ function offersOf(online, keys, key) {
   return (id, version) => plugins.some((one) => one.id === id && one.versions.some((item) => item.version === version));
 }
 function refuseBlockedOffers(online, next, { current }, repository, blocked) {
+  if (repository.publisher === "community") return;
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
   const problems = blockedOffers(index.plugins, offers, repository, blocked);

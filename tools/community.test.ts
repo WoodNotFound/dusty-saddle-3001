@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
+import { publicKeyText, signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
 import { checkApproved, checkLists, checkPlugins } from "./check.mts";
 import { manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { parseBlocked, sha256 } from "./index.mts";
@@ -321,6 +322,13 @@ async function replaceKeys(s: Setup) {
   assert.deepEqual(await readKeys(s.root, COMMUNITY), s.keys);
   return { privateKey: next.privateKeys.primary };
 }
+/** The primary key was stolen: it is retired, and the backup key is all there is. */
+async function losePrimary(s: Setup) {
+  s.keys.current = { primary: "", backup: s.publicKeys.backup };
+  s.keys.retired = [s.publicKeys.primary];
+  await s.writeKeys({ ...s.keys.current, retired: s.keys.retired });
+  assert.deepEqual(await readKeys(s.root, COMMUNITY), s.keys);
+}
 const approvalOf = (s: Setup, id: string, version: string) => ({
   id,
   version,
@@ -344,7 +352,9 @@ test("with both keys replaced, the old packages that are approved stay as they a
   const wrong = (await check(s)).sort();
   assert.equal(wrong.length, 3);
   assert.match(wrong[0]!, /^approved-packages\.json: .*clock 1\.0\.0 .*another checksum/);
-  const major = "1.0.0 is published and cannot be compared with: raise the major version";
+  const major =
+    "1.0.0 is published and cannot be compared with: raise the major version, " +
+    "or name 1.0.0 in approved-packages.json if it is ours";
   assert.deepEqual(wrong.slice(1), [`plugins/bob/clock: ${major}`, `plugins/eve/maps: ${major}`]);
   await s.build();
   await assert.rejects(s.sign({ privateKey }), /1\.0\.0 is signed with a retired key.*approved/);
@@ -388,10 +398,7 @@ test("what a thief signed with the lost key is in no new list", async (t) => {
     inputSchema: { type: "object" },
   };
   putRelease(s, "1.0.1", { more: { contributes: { toolSummary: "Sends.", tools: [tool] } } });
-  s.keys.current = { primary: "", backup: s.publicKeys.backup };
-  s.keys.retired = [s.publicKeys.primary];
-  await s.writeKeys({ ...s.keys.current, retired: s.keys.retired });
-  assert.deepEqual(await readKeys(s.root, COMMUNITY), s.keys);
+  await losePrimary(s);
   await s.approve([own]);
 
   await s.add("bob/clock");
@@ -407,6 +414,107 @@ test("what a thief signed with the lost key is in no new list", async (t) => {
   // His version has a number that nobody gets again.
   await s.add("ada/notes", "1.0.1", "# Again\n");
   await assert.rejects(s.build(), /1\.0\.1 is published: raise its version/);
+});
+
+for (const id of ["ai.phi.gmail", "community.ada.notes.x"])
+  test(`a thief's release of ${id}, which nobody here may block, stops nothing`, async (t) => {
+    const s = await setup(t, COMMUNITY);
+    const said = warnings(t);
+    await s.add("ada/notes");
+    await s.release();
+    putRelease(s, "9.0.0", { id });
+    await losePrimary(s);
+    await s.approve([approvalOf(s, NOTES, "1.0.0")]);
+    assert.deepEqual(await check(s), []);
+    said.length = 0;
+    await s.release({ key: "backup" });
+    await confirm(s);
+    assert.deepEqual(listed(s), { [NOTES]: ["1.0.0"] });
+    assert.equal(said.length, 1);
+    assert.ok(said[0]!.startsWith(`${id}-v9.0.0 is not listed: `));
+  });
+
+test("a foreign id that a key in use signed stops everything", async (t) => {
+  for (const [id, more] of [
+    ["ai.phi.gmail", {}],
+    ["community.ada.notes.x", OLD],
+  ] as const) {
+    const s = await setup(t, COMMUNITY);
+    putRelease(s, "9.0.0", { id, more });
+    await s.build();
+    await assert.rejects(s.sign(), { message: `${id} belongs to nobody who may publish here` });
+  }
+});
+
+for (const more of [{}, { unpublished: true }])
+  test(`a thief's version can be blocked beside ours of the same number${more.unpublished ? ", also one without a release" : ""}`, async (t) => {
+    const s = await setup(t, COMMUNITY);
+    warnings(t);
+    await s.add("ada/notes");
+    await s.release();
+    if (!more.unpublished) putRelease(s, "1.0.0+evil");
+    await losePrimary(s);
+    await s.approve([approvalOf(s, NOTES, "1.0.0")]);
+    const entry = { id: NOTES, versions: ["1.0.0+evil"], reason };
+    await s.block([{ ...entry, ...more }]);
+    assert.deepEqual(await check(s), []);
+    // The list that is online is still one of the lost key.
+    const { index } = await s.release({ key: "backup" });
+    await confirm(s);
+    assert.deepEqual(listed(s), { [NOTES]: ["1.0.0"] });
+    assert.deepEqual(index.blocked, [entry]);
+  });
+
+test("a plugin without the folder of an author is said to be in the wrong place", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  await s.add("ada/notes");
+  await writePlugin(s.root, "plugins/foo", manifestOf("community.foo"));
+  assert.deepEqual(await check(s), [
+    "plugins/foo: a plugin has its place at plugins/<author>/<name>",
+  ]);
+});
+
+test("only a readable key counts as retired", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  const { primary, backup } = s.publicKeys;
+  const { publicKey } = generateKeyPairSync("x25519");
+  for (const retired of [
+    ["a typing error"],
+    [""],
+    [primary.slice(0, -8)],
+    [`${primary}\n`],
+    [publicKeyText(publicKey)],
+    [primary, ""],
+    [null],
+    primary,
+  ])
+    for (const current of [{ primary: "", backup }, testKeys().publicKeys]) {
+      await s.writeKeys({ ...current, retired });
+      await assert.rejects(readKeys(s.root, COMMUNITY), {
+        message: "keys.json: retired of main must be a list of public keys",
+      });
+    }
+});
+
+test("the check says that an old package of ours can be approved", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  warnings(t);
+  await s.add("ada/notes");
+  await s.release();
+  await losePrimary(s);
+  const approve = "in approved-packages.json if it is ours";
+  assert.deepEqual(await check(s), [
+    "plugins/ada/notes: 1.0.0 is published and cannot be compared with: " +
+      `raise the major version, or name 1.0.0 ${approve}`,
+  ]);
+  // Not the one of the thief above it.
+  putRelease(s, "1.0.1");
+  assert.deepEqual(await check(s), [
+    "plugins/ada/notes: 1.0.0 is not above 1.0.1, which is published: " +
+      `raise the version, or name 1.0.0 ${approve}`,
+  ]);
+  await s.approve([approvalOf(s, NOTES, "1.0.0")]);
+  assert.deepEqual(await check(s), []);
 });
 
 test("keys.json of the community has one branch, and says why a key is missing", async (t) => {

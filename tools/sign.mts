@@ -41,6 +41,7 @@ import {
 import {
   downloadUrl,
   fileOf,
+  isOwnId,
   publishingBranch,
   readPublisher,
   readRepository,
@@ -91,7 +92,9 @@ export async function signRelease(options: {
     // What is online already came back through a step without the key.
     const signer = whoSigned({ id, version, bytes }, keys, approved);
     if (!signer) throw new Error(`${file} is published but not signed by us`);
-    released.push({ id, version });
+    // One that a lost key signed is left out below; no entry of blocked.json could name it.
+    if (isOwnId(publisher, id)) released.push({ id, version });
+    else if (signer === "current") throw new Error(`${id} belongs to nobody who may publish here`);
     const source = sources.get(id);
     if (source?.version === version) {
       if (signer === "retired")

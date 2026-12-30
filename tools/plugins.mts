@@ -17,6 +17,10 @@ export function pluginFolders(root: string, publisher: Publisher): string[] {
     .sort();
 }
 
+/** Folders with a plugin that `pluginFolders` leaves out, since no author has them. */
+export const withoutAuthor = (root: string, publisher: Publisher): string[] =>
+  publisher === "community" ? pluginFolders(root, "phi") : [];
+
 /** A plugin's folder as it is shown, from the top of the repository. */
 export const folderName = (root: string, folder: string): string =>
   path.relative(root, folder).split(path.sep).join("/");

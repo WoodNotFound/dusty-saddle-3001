@@ -67,7 +67,8 @@ that stays, with the SHA-256 of the whole file:
 
 Only these and what the keys in use signed are listed. A lost key goes to `retired` in
 `keys.json`, which is for the list that is online alone. As long as one is there, `primary`
-may be empty, and `--key backup` signs.
+may be empty, and `--key backup` signs. A release that the lost key signed and that is not
+named is left out with a warning, whatever its id.
 
 ## Packing
 

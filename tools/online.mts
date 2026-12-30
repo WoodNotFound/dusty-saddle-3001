@@ -1,10 +1,12 @@
 /** Our keys, what they signed, the list as people get it, and which list may follow it. */
+import { createPublicKey } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   checkPackage,
   MAX_INDEX_BYTES,
   openIndex,
+  publicKeyText,
   type KeyName,
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
@@ -56,6 +58,8 @@ export async function readKeys(
     );
   const keys = keysOf(branch);
   const { current, retired } = keys;
+  if (publisher === "community" && !(Array.isArray(retired) && retired.every(isPublicKey)))
+    throw new Error(`keys.json: retired of ${branch} must be a list of public keys`);
   // Once it is retired, nothing the lost key signed counts, and `backup` can publish.
   const isLost = publisher === "community" && retired.length > 0;
   if (!current.backup || !(current.primary || isLost))
@@ -69,6 +73,18 @@ export async function readKeys(
   if (staging!.some((key) => main!.includes(key)))
     throw new Error("keys.json: staging and main have a key in common");
   return keys;
+}
+
+/** Written as `publicKeyText` writes it, so that two of them can be compared. */
+function isPublicKey(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  try {
+    const der = Buffer.from(text, "base64");
+    const key = createPublicKey({ key: der, type: "spki", format: "der" });
+    return key.asymmetricKeyType === "ed25519" && publicKeyText(key) === text;
+  } catch {
+    return false;
+  }
 }
 
 /** A package of the community that was signed before the keys were replaced. */
@@ -201,7 +217,7 @@ export function offersOf(
 /**
  * Throws when `next` offers a version for the first time that is blocked for the
  * other branch. To be asked after `mayReplace`, which says when `online` cannot
- * be read.
+ * be read. The community has no other branch: its list leaves out what it blocks.
  */
 export function refuseBlockedOffers(
   online: string | undefined,
@@ -211,6 +227,7 @@ export function refuseBlockedOffers(
   /** Of both files, as for `mayNotBeSigned`. */
   blocked: readonly BlockedEntry[],
 ): void {
+  if (repository.publisher === "community") return;
   const { key, index } = openList(next, current);
   const offers = offersOf(online, current, key);
   const problems = blockedOffers(index.plugins, offers, repository, blocked);

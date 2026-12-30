@@ -43,6 +43,7 @@ import {
 } from "./index.mts";
 import {
   branchOf,
+  isOwnId,
   readPublisher,
   readRepository,
   readTag,
@@ -67,6 +68,7 @@ import {
   pluginFolders,
   readManifest,
   readmeProblems,
+  withoutAuthor,
 } from "./plugins.mts";
 
 export interface PublishedPlugin {
@@ -94,6 +96,8 @@ export interface Published {
    * community's repository only what can be read and listed.
    */
   plugins: PublishedPlugin[];
+  /** Of the community: what is not in `plugins` since its key was replaced. */
+  unapproved?: readonly { id: string; version: string }[];
 }
 
 /**
@@ -116,6 +120,7 @@ export async function readPublished(
   const keys = await readKeys(root, repository);
   const approved = await readApproved(root, repository.publisher);
   const plugins: PublishedPlugin[] = [];
+  const unapproved: { id: string; version: string }[] = [];
   for (const folder of pluginFolders(root, repository.publisher)) {
     // A manifest that cannot be read is reported by `checkPlugins`.
     const source = await manifestIn(folder).catch(() => undefined);
@@ -134,7 +139,10 @@ export async function readPublished(
         const signer = whoSigned(item, keys, approved);
         if (!signer) throw new Error(`release ${tag} is not signed by us`);
         const read = readPublishedPackage(repository, item, signer);
-        if (!read) continue;
+        if (!read) {
+          if (signer === "retired") unapproved.push({ id: item.id, version });
+          continue;
+        }
         plugins.push({
           id: item.id,
           version,
@@ -144,7 +152,7 @@ export async function readPublished(
         });
       }
   }
-  return { versions, plugins };
+  return { versions, plugins, unapproved };
 }
 
 const manifestIn = async (folder: string) =>
@@ -181,7 +189,10 @@ export async function checkLists(
     const never = neverPublished(blockedOn(own, branch), repository, isPublished);
     if (publisher === "phi") return never;
     const ids = folders.map((folder) => communityId(root, folder));
-    const released = [...versions].flatMap(([id, all]) => all.map((version) => ({ id, version })));
+    // sign.mts knows who signed one with another id. It can be blocked by nobody here.
+    const released = [...versions]
+      .filter(([id]) => isOwnId(publisher, id))
+      .flatMap(([id, all]) => all.map((version) => ({ id, version })));
     return [...never, ...goneButNotBlocked(released, (id) => ids.includes(id), own)];
   });
   const here = new Set(versions.keys());
@@ -215,10 +226,10 @@ export async function checkApproved(
 ): Promise<Problem[]> {
   const report = (problem: string) => ({ plugin: "approved-packages.json", problem });
   const problems: Problem[] = [];
-  for (const { id, version, sha256 } of await readApproved(root, repository.publisher)) {
+  for (const { id, version, sha256: approved } of await readApproved(root, repository.publisher)) {
     const release = await releases.read(tagOf(repository, id, version));
     if (!release) problems.push(report(`${id} ${version} was never published`));
-    else if (release.sha256 !== sha256)
+    else if (release.sha256 !== approved)
       problems.push(report(`${id} ${version} has another checksum in its release`));
   }
   return problems;
@@ -310,7 +321,10 @@ export async function checkPlugins(
   published: Published,
   options: { cache?: string } = {},
 ): Promise<Problem[]> {
-  const problems: Problem[] = [];
+  const problems: Problem[] = withoutAuthor(root, publisher).map((folder) => ({
+    plugin: folderName(root, folder),
+    problem: "a plugin has its place at plugins/<author>/<name>",
+  }));
   const owners = new Map<string, string>();
   const out = await mkdtemp(path.join(tmpdir(), "check-plugins-"));
   try {
@@ -372,7 +386,7 @@ function textProblems(manifest: PluginManifest): string[] {
 function versionProblems(
   manifest: PluginManifest,
   sha256: string,
-  { versions, plugins }: Published,
+  { versions, plugins, unapproved = [] }: Published,
 ): string[] {
   const { id, version } = manifest;
   const [latest] = [...(versions.get(id) ?? [])].sort((a, b) => compareVersions(b, a));
@@ -386,14 +400,25 @@ function versionProblems(
   const before = read(latest);
   // It did not change, and nobody is offered the higher version.
   if (same && !before) return [];
+  const orApprove = (which: string) =>
+    unapproved.some((item) => item.id === id && item.version === which)
+      ? `, or name ${which} in approved-packages.json if it is ours`
+      : "";
   // Two that differ in what follows a + are the same one to Athena.
   if (version !== latest && compareVersions(version, latest) <= 0)
-    return [`${version} is not above ${latest}, which is published`];
+    return [
+      `${version} is not above ${latest}, which is published` +
+        // With a higher one in the list it would need a new version all the same.
+        (!before && orApprove(version) ? `: raise the version${orApprove(version)}` : ""),
+    ];
   // Not even its kind is known, which no version may change: only the manifest says it.
   if (!before)
     return isMajorChange(latest, version)
       ? []
-      : [`${latest} is published and cannot be compared with: raise the major version`];
+      : [
+          `${latest} is published and cannot be compared with: raise the major version` +
+            orApprove(latest),
+        ];
   let changes: string[];
   try {
     changes = breakingChanges(before.manifest, manifest);
