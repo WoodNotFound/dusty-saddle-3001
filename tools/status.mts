@@ -87,8 +87,11 @@ export async function reportRules(run: Run & { pull: number; result: string }): 
     console.error("Another run began after this one, or this one is done: nothing is written.");
     return false;
   }
-  if (problem) await write(run, "failure", `Run ${run.run} ${problem}`);
-  else await write(run, "success", passed(run.run, result!.digest));
+  if (problem) {
+    const why = `Run ${run.run} ${problem}`;
+    await write(run, "failure", why);
+    console.error(`The status of ${commit} is a failure now: ${why}`);
+  } else await write(run, "success", passed(run.run, result!.digest));
   return !problem;
 }
 

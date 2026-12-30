@@ -16,6 +16,16 @@ export const harmless = (text: string): string =>
     .replace(/^[^\S\n]*(?=::)/gm, "| ")
     .replaceAll("##[", "## [");
 
+/**
+ * What a command says when it ends with an error. We raise one with all that has to be
+ * known. What the language raises is a mistake in the code, or an answer nobody expected.
+ */
+export function whyIn(error: unknown): string {
+  if (!(error instanceof Error)) return harmless(String(error));
+  const isOurs = !/^(?:Eval|Range|Reference|Syntax|Type)Error$/.test(error.name);
+  return harmless(isOurs ? error.message : (error.stack ?? String(error)));
+}
+
 /** What a program printed. */
 export const quoted = (text: string): string =>
   stripVTControlCharacters(text)

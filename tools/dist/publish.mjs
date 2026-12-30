@@ -1896,6 +1896,14 @@ var isOwnId = (publisher, id) => publisher === "phi" ? id.startsWith("ai.phi.") 
 var listUrl = ({ site }) => `${site}v1/index.json`;
 var tagOf = ({ tagPrefix }, id, version) => `${tagPrefix}${id}-v${version}`;
 
+// tools/words.mts
+var harmless = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
+function whyIn(error) {
+  if (!(error instanceof Error)) return harmless(String(error));
+  const isOurs = !/^(?:Eval|Range|Reference|Syntax|Type)Error$/.test(error.name);
+  return harmless(isOurs ? error.message : error.stack ?? String(error));
+}
+
 // tools/plugins.mts
 var MAX_README_BYTES = 256 * 1024;
 function readManifest(text) {
@@ -2338,4 +2346,7 @@ async function main(argv) {
 }
 
 // <stdin>
-await main(process.argv.slice(2));
+await main(process.argv.slice(2)).catch((error) => {
+  console.error(whyIn(error));
+  process.exit(1);
+});

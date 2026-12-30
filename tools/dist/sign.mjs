@@ -1936,6 +1936,11 @@ import path2 from "node:path";
 // tools/words.mts
 var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
 var harmless = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
+function whyIn(error) {
+  if (!(error instanceof Error)) return harmless(String(error));
+  const isOurs = !/^(?:Eval|Range|Reference|Syntax|Type)Error$/.test(error.name);
+  return harmless(isOurs ? error.message : error.stack ?? String(error));
+}
 
 // tools/plugins.mts
 function pluginFolders(root, publisher) {
@@ -2582,4 +2587,7 @@ async function main(argv) {
 }
 
 // <stdin>
-await main(process.argv.slice(2));
+await main(process.argv.slice(2)).catch((error) => {
+  console.error(whyIn(error));
+  process.exit(1);
+});

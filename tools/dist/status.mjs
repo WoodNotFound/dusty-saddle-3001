@@ -125,8 +125,11 @@ async function reportRules(run) {
     console.error("Another run began after this one, or this one is done: nothing is written.");
     return false;
   }
-  if (problem) await write(run, "failure", `Run ${run.run} ${problem}`);
-  else await write(run, "success", passed(run.run, result.digest));
+  if (problem) {
+    const why = `Run ${run.run} ${problem}`;
+    await write(run, "failure", why);
+    console.error(`The status of ${commit} is a failure now: ${why}`);
+  } else await write(run, "success", passed(run.run, result.digest));
   return !problem;
 }
 async function problemOf(result, commit, read) {
@@ -185,5 +188,16 @@ async function main(argv) {
   else console.log(pull);
 }
 
+// tools/words.mts
+var harmless = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
+function whyIn(error) {
+  if (!(error instanceof Error)) return harmless(String(error));
+  const isOurs = !/^(?:Eval|Range|Reference|Syntax|Type)Error$/.test(error.name);
+  return harmless(isOurs ? error.message : error.stack ?? String(error));
+}
+
 // <stdin>
-await main(process.argv.slice(2));
+await main(process.argv.slice(2)).catch((error) => {
+  console.error(whyIn(error));
+  process.exit(1);
+});

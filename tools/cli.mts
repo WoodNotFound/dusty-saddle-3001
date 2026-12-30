@@ -3,7 +3,7 @@
  * The command `athena-plugin`. Each part is loaded when it is asked for, so
  * `sign` and `publish` run without the bundler.
  */
-import { harmless } from "./words.mts";
+import { whyIn } from "./words.mts";
 
 type Command = { main(argv: string[]): Promise<void> };
 
@@ -30,8 +30,7 @@ if (!Object.hasOwn(COMMANDS, name)) {
   process.exit(2);
 }
 const { main } = await COMMANDS[name]!();
-await main(argv).catch((error: Error) => {
-  // It may have the words of a plugin in it.
-  console.error(harmless(error.stack ?? String(error)));
+await main(argv).catch((error: unknown) => {
+  console.error(whyIn(error));
   process.exit(1);
 });

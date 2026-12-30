@@ -21,7 +21,14 @@ export async function stepBundle(step: (typeof STEPS)[number]): Promise<string> 
   const root = path.resolve(import.meta.dirname, "..");
   const { outputFiles, metafile } = await build({
     stdin: {
-      contents: `import { main } from "./${step}.mts";\nawait main(process.argv.slice(2));\n`,
+      contents: `
+        import { main } from "./${step}.mts";
+        import { whyIn } from "./words.mts";
+        await main(process.argv.slice(2)).catch((error) => {
+          console.error(whyIn(error));
+          process.exit(1);
+        });
+      `,
       resolveDir: import.meta.dirname,
     },
     absWorkingDir: root,

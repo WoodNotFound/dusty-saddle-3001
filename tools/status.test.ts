@@ -163,14 +163,25 @@ test("a workflow runs it from its one file", async (t) => {
     });
     Object.assign(github, JSON.parse(await readFile(online, "utf8")));
     assert.doesNotMatch(stdout + stderr, /made-up/);
-    return { status, stderr };
+    return { status, stdout, stderr };
   };
-  assert.deepEqual(await start(["begin", "--commit", HEAD], "55"), { status: 0, stderr: "" });
+  const begun = await start(["begin", "--commit", HEAD], "55");
+  assert.deepEqual([begun.status, begun.stderr], [0, ""]);
   assert.equal(await readFile(output, "utf8"), "pr=7\n");
   const report = ["report", "--pr", "7", "--commit", HEAD, "--result", file];
   assert.equal((await start(report, "54")).status, 1);
-  assert.deepEqual(await start(report, "55"), { status: 0, stderr: "" });
+  const said = await start(report, "55");
+  assert.deepEqual([said.status, said.stderr], [0, ""]);
   assert.equal(readPassed(github.statuses[HEAD]!.at(-1)!)?.run, "55");
+  // The log says what the status does.
+  await run(56).begin();
+  await run(56).check({ problems: ["it is wrong", "and this"] });
+  const failed = await start(report, "56");
+  assert.equal(failed.status, 1);
+  assert.equal(
+    failed.stdout + failed.stderr,
+    `The status of ${HEAD} is a failure now: Run 56 found 2 problems: see its log\n`,
+  );
   for (const wrong of [["begin", "--commit", "main"], ["report", "--commit", HEAD], ["begin"]])
     assert.equal((await start(wrong, "55")).status, 2);
 });

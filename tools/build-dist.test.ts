@@ -42,3 +42,20 @@ for (const step of STEPS)
         }[step],
       });
   });
+
+test("a step that stops says why, and not where in its file", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "step-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(path.join(folder, "repository.json"), '{ "publisher": "nobody" }');
+  const env = { PATH: process.env.PATH, PLUGIN_SIGNING_KEY: "made-up" };
+  for (const [step, args, stderr] of [
+    ["sign", ["work"], /^repository\.json[^\n]*\n$/],
+    ["publish", ["upload", "work"], /^repository\.json[^\n]*\n$/],
+    ["status", ["begin", "--commit", "a".repeat(40)], /^this is only for a workflow\n$/],
+  ] as const) {
+    const file = path.join(folder, `${step}.mjs`);
+    await writeFile(file, await stepBundle(step));
+    const run = promisify(execFile)(process.execPath, [file, ...args], { env, cwd: folder });
+    await assert.rejects(run, { code: 1, stderr });
+  }
+});
