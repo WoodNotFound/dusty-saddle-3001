@@ -9,10 +9,10 @@ import { breakingChanges } from "./compatibility.mts";
 import { fileProblems, gitFiles } from "./git-files.mts";
 import { iconProblems } from "./icon.mts";
 import { sourceProblems } from "./install.mts";
-
 import { folderName, readmeProblems } from "./plugins.mts";
 import type { Published, PublishedPlugin } from "./published.mts";
 import { treeHere } from "./source.mts";
+import { shown } from "./words.mts";
 
 /** Of what a plugin says of itself, and shows before it is installed. */
 export async function shownProblems(folder: string, manifest: PluginManifest): Promise<string[]> {
@@ -32,6 +32,20 @@ function textProblems(manifest: PluginManifest): string[] {
     if (!name.en?.trim()) problems.push(`the name of provider ${id} has no English text`);
   return problems;
 }
+
+/**
+ * What is against a version of the community as the name of a release, a tag and a file.
+ * GitHub would refuse one that Git takes no tag of, once the package is signed.
+ */
+export const versionNameProblems = (version: string): string[] =>
+  version.length <= 32 &&
+  /^\d+\.\d+\.\d+(-[a-z0-9]+(\.[a-z0-9]+)*)?$/.test(version) &&
+  !version.endsWith(".lock")
+    ? []
+    : [
+        `${shown(version)} is no version for a plugin of the community: it must be like 1.2.3 ` +
+          "or 1.2.3-beta.1, with small letters and digits, and at most 32 characters",
+      ];
 
 /**
  * What is against the files of a community plugin, as the commit has them. Runs

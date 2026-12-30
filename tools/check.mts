@@ -58,7 +58,12 @@ import {
 } from "./plugins.mts";
 import { readPublished, type Published, type PublishedPlugin } from "./published.mts";
 import { identityHere, treeHere } from "./source.mts";
-import { committedProblems, shownProblems, versionProblems } from "./static-check.mts";
+import {
+  committedProblems,
+  shownProblems,
+  versionNameProblems,
+  versionProblems,
+} from "./static-check.mts";
 import { harmless } from "./words.mts";
 
 const manifestIn = async (folder: string) =>
@@ -266,7 +271,10 @@ export async function checkPlugins(
           wrong.push(
             ...(await shownProblems(folder, manifest!)),
             ...(publisher === "community"
-              ? await committedProblems(root, folder, origin.packagesFrom)
+              ? [
+                  ...versionNameProblems(version),
+                  ...(await committedProblems(root, folder, origin.packagesFrom)),
+                ]
               : []),
           );
         report(wrong);

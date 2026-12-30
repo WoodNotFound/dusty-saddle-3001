@@ -30,7 +30,7 @@ import { readApproved, readKeys } from "./online.mts";
 import { parseMaintainers, parseOwners } from "./people.mts";
 import { folderProblems, idProblems, readManifest } from "./plugins.mts";
 import type { Published } from "./published.mts";
-import { shownProblems, versionProblems } from "./static-check.mts";
+import { shownProblems, versionNameProblems, versionProblems } from "./static-check.mts";
 import { textIn } from "./text-in.mts";
 import { toolsProblems, touchesTools } from "./tools-package.mts";
 import { mayChange } from "./who-may.mts";
@@ -319,6 +319,7 @@ async function pluginProblems(
     const identity = identityIn(plugin, text);
     problems.push(...idProblems(root, folder, "community", identity.id));
     ({ version } = identity);
+    problems.push(...versionNameProblems(version));
     manifest = readManifest(text);
   } catch (error) {
     return { problems: [...problems, (error as Error).message], notes: [] };

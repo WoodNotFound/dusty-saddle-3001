@@ -142,7 +142,8 @@ With the label `organization confirmed` a new folder may have another name, and 
 `high risk` two of us have to approve. An approval counts as long as the plugin and the list
 of its owners are the same as in the commit it was given for.
 
-A plugin needs a higher version than on `main` and than any that is published. It may not
+A plugin needs a higher version than on `main` and than any that is published. It is like
+`1.2.3` or `1.2.3-beta.1`, since it is in the name of a tag and of a file. It may not
 have the name or the icon of one of ours; a name that is only close is a note for whoever
 reviews it. A plugin that is deleted needs every released version in `blocked.json`.
 

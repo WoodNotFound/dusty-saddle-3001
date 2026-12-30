@@ -150,6 +150,15 @@ test("a folder that leads elsewhere is refused before anything is written", asyn
   );
 });
 
+test("a version that cannot be the name of a release is refused", async (t) => {
+  const s = await setupRules(t);
+  for (const version of ["1.0.1-x.lock", "1.0.1-a..b", "1.0.1-a."]) {
+    const head = await s.change(() => s.add("ada/notes", version));
+    const result = await s.check(head, ADA, { reviews: [s.by(WE, head)] });
+    only(result, /^plugins\/ada\/notes: 1\.0\.1-\S+ is no version for a plugin of the community/);
+  }
+});
+
 test("nothing is changed in another plugin that no list of files shows", async (t) => {
   const s = await setupRules(t);
   const raised = await update(s);

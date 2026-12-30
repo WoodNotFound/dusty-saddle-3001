@@ -81,6 +81,33 @@ test("a plugin has one icon, and names no other", async (t) => {
   }
 });
 
+test("a version of the community can be the name of a release", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  for (const [version, isRight] of [
+    ["1.0.1", true],
+    ["10.20.30-beta.1", true],
+    ["1.0.1-lock.2", true],
+    // Git takes no tag of these.
+    ["1.0.1-x.lock", false],
+    ["1.0.1-a..b", false],
+    ["1.0.1-a.", false],
+    ["1.0.1-.a", false],
+    // Two that are one tag on many computers, one version to Athena, or too long for a name.
+    ["1.0.1-Beta", false],
+    ["1.0.1-a-b", false],
+    ["1.0.1+2", false],
+    [`1.0.1-${"a".repeat(26)}`, true],
+    [`1.0.1-${"a".repeat(27)}`, false],
+  ] as const) {
+    await rm(path.join(s.root, FOLDER), { recursive: true, force: true });
+    await write(s, manifestOf(NOTES, version));
+    const form =
+      `${FOLDER}: ${version} is no version for a plugin of the community: it must be like ` +
+      "1.2.3 or 1.2.3-beta.1, with small letters and digits, and at most 32 characters";
+    assert.deepEqual(await check(s), isRight ? [] : [form], version);
+  }
+});
+
 test("a manifest of the community is at most 64 KB", async (t) => {
   const s = await setup(t, COMMUNITY);
   const of = (size: number) => {
