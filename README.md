@@ -18,6 +18,19 @@ from its file. It may be renamed: Athena reads what it is from its content. Rele
 whose tag starts with `staging/` are for test versions of Athena only: their packages
 have the same file names, but any other Athena refuses them as tampered with.
 
+## Community plugins
+
+Plugins by other people have
+[a repository of their own](https://github.com/WoodNotFound/olive-walnut-4432). It has a
+template for each kind of plugin, says how to contribute one, and what we look at in a
+review.
+
+**Not open yet.** Please do not send pull requests for now. Its README will say when it
+opens.
+
+You can write one for yourself already: start from a template there, and install the package
+you make from its file. Athena warns that nobody signed it.
+
 ## What is here
 
 ```text
@@ -45,9 +58,7 @@ pnpm package plugins/deepseek
 ```
 
 The last one writes `dist/ai.phi.deepseek-<version>.athenapkg`. It has no signature,
-so Athena does not install it: only we publish ids that start with `ai.phi.`. A
-package of a plugin in `community/` can be installed from its file, after a
-warning that nobody signed it.
+so Athena does not install it: only we publish ids that start with `ai.phi.`.
 
 `pnpm local-store` is for people who have the sources of Athena, which are not public. It
 serves the plugins of your checkout, signed, to an Athena that runs from them on the same

@@ -19,10 +19,11 @@ IM 机器人插件让用户在聊天软件里，通过自己的机器人和 Athe
 
 ## 从模板开始
 
-1. 把 [`templates/im-bot`](../templates/im-bot) 复制到 `community/<作者>/<名字>/`。它是一个完整的机器人，对应一个并不存在的聊天软件，测试里有这个软件的替身。
-2. 在 `athena-plugin.json` 里把 `id` 改成 `community.<作者>.<名字>`，再改 `meta` 和渠道。`id` 定了就不能再改，用户的机器人是按它保存的。
-3. 在 `src/index.ts` 里写机器人，测试放在旁边。
-4. 写 `README.md`（用户安装前看到的介绍；中文放在 `README.zh_CN.md`），再画一个 `icon.svg`。
+自己写插件，从[社区插件的仓库](../README.zh_CN.md#社区插件)里的 `templates/im-bot` 开始。它是一个完整的机器人，对应一个并不存在的聊天软件，测试里有这个软件的替身。要改哪些地方、怎么跑测试、怎么打包，写在它的 `GUIDE.zh_CN.md` 里；怎么投稿，见那边的 `CONTRIBUTING.zh_CN.md`。`id` 写成 `community.<作者>.<名字>`。我们自己的插件在这里的 `plugins/<名字>/`，`id` 是 `ai.phi.<名字>`。
+
+- `id` 定了就不能再改，用户的机器人是按它保存的。
+- 机器人写在 `src/index.ts`，测试放在旁边。
+- `README.md` 是用户安装前看到的介绍，中文放在 `README.zh_CN.md`；图标是 `icon.svg`。
 
 ## 清单怎么写
 
@@ -99,12 +100,6 @@ IM 机器人插件让用户在聊天软件里，通过自己的机器人和 Athe
 
 ## 在 Athena 里试
 
-在仓库根目录运行：
-
-```bash
-pnpm package community/<作者>/<名字>
-```
-
-安装包会写到 `dist/<id>-<version>.athenapkg`。打开**设置 → 插件 → 从文件安装…**选它。自己打的包没有签名，Athena 会提醒。
+照模板的 `GUIDE.zh_CN.md` 打包，安装包会写到 `dist/<id>-<version>.athenapkg`。打开**设置 → 插件 → 从文件安装…**选它。自己打的包没有签名，Athena 会提醒。
 
 请用专门为测试创建的机器人。添加并配对，然后试文字、图片、语音、带按钮的问题和 `/stop`。再换一个账号发消息，在群里也发一条，两边都不应该有任何回应。多数平台只允许一个 token 有一个连接，不要在两个地方同时运行。

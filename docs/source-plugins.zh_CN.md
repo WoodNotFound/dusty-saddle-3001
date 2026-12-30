@@ -20,11 +20,15 @@
 
 Athena 目前还不会关注这些账号里的新内容，`watches` 只能是 `false`。
 
-## 从工具模板开始
+## 从模板开始
 
-数据源还没有自己的模板。先照[工具插件说明](tool-plugins.zh_CN.md#从模板开始)把 [`templates/tool`](../templates/tool) 复制到 `community/<作者>/<名字>/`，删掉 `settings`（否则还会向用户要那个 Key），再把 `engines`、`meta.category`、`contributes` 和代码换成下面的写法。
+自己写插件，从[社区插件的仓库](../README.zh_CN.md#社区插件)里的 `templates/source` 开始。它是一个完整的插件：用 Key 连接 Todoist，带测试。要改哪些地方、怎么跑测试、怎么打包，写在它的 `GUIDE.zh_CN.md` 里；怎么投稿，见那边的 `CONTRIBUTING.zh_CN.md`。`id` 写成 `community.<作者>.<名字>`。我们自己的插件在这里的 `plugins/<名字>/`，`id` 是 `ai.phi.<名字>`。
 
-[`test-support/todoist-source`](../test-support/todoist-source) 是一个完整的插件，可以对照着看：用 Key 连接 Todoist，带测试。它只是样例，不会发布。
+- `id` 定了就不能再改，用户的账号是按它保存的。
+- 数据源写在 `src/index.ts`，测试放在旁边。
+- `README.md` 是用户安装前看到的介绍，中文放在 `README.zh_CN.md`；图标是 `icon.svg`。
+
+同一个插件在这里也有一份：[`test-support/todoist-source`](../test-support/todoist-source)，可以和本文对照着看。它只是样例，不会发布。
 
 ## 清单怎么写
 
@@ -273,7 +277,7 @@ export const plugin: AthenaPlugin = {
 - 多要一个原来不要的 Key；
 - 删掉操作、给操作改名，或者多了一个必填的参数。
 
-换 `redirectPort`、改文字、减少权限、增加选项、增加可以不填的字段（`secret` 除外）、去掉一个字段都不用。这些改动 `pnpm check` 都查得出来。
+换 `redirectPort`、改文字、减少权限、增加选项、增加可以不填的字段（`secret` 除外）、去掉一个字段都不用。这些改动仓库的检查都查得出来。
 
 ## 审查时看什么
 
@@ -317,12 +321,6 @@ test("an account is known by the service's own id", async (t) => {
 
 ## 在 Athena 里试
 
-在仓库根目录运行：
-
-```bash
-pnpm package community/<作者>/<名字>
-```
-
-安装包会写到 `dist/<id>-<version>.athenapkg`。打开**设置 → 插件 → 从文件安装…**选它。自己打的包没有签名，Athena 会提醒。
+照模板的 `GUIDE.zh_CN.md` 打包，安装包会写到 `dist/<id>-<version>.athenapkg`。打开**设置 → 插件 → 从文件安装…**选它。自己打的包没有签名，Athena 会提醒。
 
 连接两个测试用的账号。先不说账号名，让 Athena 查其中一个里的内容，再说明账号名试一次。每个 `write` 操作试两次：一次说清楚要做什么，一次说得含糊。最后在服务那边取消 Key，Athena 应该会请你重新登录。

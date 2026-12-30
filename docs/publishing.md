@@ -57,11 +57,11 @@ its own releases alone.
 
 [`repository.json`](../repository.json) names the repository the packages are
 released in, and the site and the tags of each branch. Its `publisher` is `phi`: the tools
-take only plugins whose id starts with `ai.phi.` here. The plugins by other people get a
-repository of their own, for which [the tools](../tools/README.md) have other rules.
-No code and no workflow has the names, addresses and tags of this file.
-`publish.yml` takes the branch it runs for, and `pnpm check` the one a pull request is for;
-`--branch` names another one.
+take only plugins whose id starts with `ai.phi.` here. The plugins by other people have
+[a repository of their own](../README.md#community-plugins), for which
+[the tools](../tools/README.md) have other rules. No code and no workflow has the names,
+addresses and tags of this file. `publish.yml` takes the branch it runs for, and `pnpm check` the one
+a pull request is for; `--branch` names another one.
 
 ### From a change to everybody
 
@@ -158,10 +158,10 @@ sources and is started with both takes its plugins from there. The packaged Athe
 its own two built in and does not read these.
 
 So this is only for people who have the sources of Athena, which are not public. Everybody
-else can try a plugin whose id starts with `community.`: `pnpm package <its folder>` makes a
-package in `dist/`, which Athena installs from its file, after a warning that nobody signed
-it. For a plugin whose id starts with `ai.phi.` there is no such way: Athena takes it only
-with our signature.
+else can try a plugin whose id starts with `community.`: Athena installs its package from the
+file, after a warning that nobody signed it. The templates of
+[the community's repository](../README.md#community-plugins) say how to make one. For a plugin
+whose id starts with `ai.phi.` there is no such way: Athena takes it only with our signature.
 
 The address and the key stay the same, so Athena's settings need them only once. The port is
 28791; when that is in use, choose another with `--port`. The key is made at the first start

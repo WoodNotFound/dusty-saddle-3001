@@ -9,13 +9,16 @@ to look at are [`unit-converter`](../plugins/unit-converter), which only compute
 
 ## Start from the template
 
-1. Copy [`templates/tool`](../templates/tool) to `community/<author>/<name>/`.
-2. In `athena-plugin.json`, change `id` to `community.<author>.<name>`, `meta`
-   and the tools. The id never changes after that: people's settings are saved
-   under it.
-3. Write the tools in `src/index.ts` and their tests beside it.
-4. Write `README.md`, which is the introduction people read before they install
-   (Chinese goes into `README.zh_CN.md`), and draw an `icon.svg`.
+For a plugin of your own, start from `templates/tool` in
+[the repository of the community plugins](../README.md#community-plugins). Its `GUIDE.md` says
+what to change, how to run the tests and how to pack it, and the `CONTRIBUTING.md` there how to
+contribute it. The `id` is `community.<author>.<name>`; one of ours is in `plugins/<name>/` here,
+with the id `ai.phi.<name>`.
+
+- The `id` never changes after that: people's settings are saved under it.
+- The tools are in `src/index.ts`, with their tests beside it.
+- `README.md` is the introduction people read before they install (Chinese goes into
+  `README.zh_CN.md`), and `icon.svg` is the icon.
 
 ## The manifest
 
@@ -139,13 +142,8 @@ registered; Athena does both.
 
 ## Try it in Athena
 
-From the root of the repository:
-
-```bash
-pnpm package community/<author>/<name>
-```
-
-It writes `dist/<id>-<version>.athenapkg`. Install that file with **Settings →
+Pack the plugin as the `GUIDE.md` of the template says, which writes
+`dist/<id>-<version>.athenapkg`. Install that file with **Settings →
 Plugins → Install from File…**. Athena warns that it is not signed, as any
 package you make yourself. After a change, make and install the package again.
 
