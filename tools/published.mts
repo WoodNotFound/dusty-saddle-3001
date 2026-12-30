@@ -54,6 +54,8 @@ export async function readPublished(
   cache: string,
   /** The plugins to compare, by themselves those of the folder. */
   sources?: readonly { id: string; version: string }[],
+  /** What is left out, in words. */
+  say?: (line: string) => void,
 ): Promise<Published> {
   const versions = new Map<string, string[]>();
   for (const tag of await releases.tags()) {
@@ -66,11 +68,15 @@ export async function readPublished(
   const approved = await readApproved(root, repository.publisher);
   const plugins: PublishedPlugin[] = [];
   const unapproved: { id: string; version: string }[] = [];
-  for (const source of sources ?? (await sourcesHere(root, repository))) {
-    const all = [...(versions.get(source.id) ?? [])].sort((a, b) => compareVersions(b, a));
+  const asked = sources ?? (await sourcesHere(root, repository));
+  for (const id of new Set(asked.map((source) => source.id))) {
+    const all = [...(versions.get(id) ?? [])].sort((a, b) => compareVersions(b, a));
     for (const version of all)
-      if (version === all[0] || version === source.version) {
-        const tag = tagOf(repository, source.id, version);
+      if (
+        version === all[0] ||
+        asked.some((source) => source.id === id && source.version === version)
+      ) {
+        const tag = tagOf(repository, id, version);
         const release = await releases.read(tag);
         if (!release) throw new Error(`release ${tag} has no package`);
         const bytes = await download(release, tag, cache);
@@ -79,7 +85,7 @@ export async function readPublished(
           throw new Error(`release ${tag} holds ${item.id} ${item.version}`);
         const signer = whoSigned(item, keys, approved);
         if (!signer) throw new Error(`release ${tag} is not signed by us`);
-        const read = readPublishedPackage(repository, item, signer);
+        const read = readPublishedPackage(repository, item, signer, say);
         if (!read && signer === "retired") {
           unapproved.push({ id: item.id, version });
           continue;

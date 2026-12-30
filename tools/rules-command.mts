@@ -96,8 +96,14 @@ async function check(
     }
   }
   const releases = githubReleases(repository);
+  // Both the lists of main and those of the pull request may leave out the same.
+  const said = new Set<string>();
+  const say = (line: string) => {
+    if (!said.has(line)) console.warn(line);
+    said.add(line);
+  };
   const publishedAs = (lists: string, all: typeof sources) =>
-    readPublished(lists, repository, releases, path.join(root, ".cache", "releases"), all);
+    readPublished(lists, repository, releases, path.join(root, ".cache", "releases"), all, say);
   const published = await publishedAs(root, sources);
   let official: StoreIndex | undefined;
   const why: string[] = [];

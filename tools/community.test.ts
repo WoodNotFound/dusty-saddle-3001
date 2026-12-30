@@ -20,6 +20,7 @@ import {
 import { openList, readKeys } from "./online.mts";
 import { pluginFolders } from "./plugins.mts";
 import { confirmRelease } from "./publish.mts";
+import { readPublished } from "./published.mts";
 import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { COMMUNITY, FROM_OURS, MAIN, NAME, setup, SITES } from "./release-fixtures";
 
@@ -662,4 +663,19 @@ test("a plugin whose source is gone has every version blocked", async (t) => {
   await blocked("0.9.0", "1.0.0", "1.0.1");
   await s.release();
   assert.deepEqual(listed(s), { [NOTES]: [], "community.bob.clock": ["1.0.0"] });
+});
+
+test("a release is read once, however many versions of its plugin are asked for", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  const said = warnings(t);
+  await s.add("ada/notes");
+  await s.release();
+  putRelease(s, "1.0.1");
+  putRelease(s, "1.0.2");
+  await losePrimary(s);
+  said.length = 0;
+  const all = ["1.0.0", "1.0.1", "1.0.2", "1.0.1"].map((version) => ({ id: NOTES, version }));
+  const { unapproved } = await readPublished(s.root, COMMUNITY, s.releases, s.cache, all);
+  assert.deepEqual(unapproved?.map(({ version }) => version).sort(), ["1.0.0", "1.0.1", "1.0.2"]);
+  assert.equal(said.length, 3, said.join("\n"));
 });

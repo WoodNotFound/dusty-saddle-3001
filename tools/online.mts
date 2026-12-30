@@ -156,10 +156,11 @@ export function readPublishedPackage(
   repository: Repository,
   item: PublishedPackage & { id: string; version: string },
   signer: "current" | "retired",
+  say: (line: string) => void = (line) => console.warn(line),
 ): ReadPackage | undefined {
   if (repository.publisher === "phi") return readPackage(item);
   const leaveOut = (why: string) =>
-    console.warn(harmless(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`));
+    say(harmless(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`));
   if (signer === "retired") {
     leaveOut("it is signed with a key that was replaced, and not in approved-packages.json");
     return undefined;

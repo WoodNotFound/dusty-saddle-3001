@@ -513,3 +513,28 @@ test("a key is replaced only with a word on every version that is still here", a
   const { stderr } = await s.run(["check", "--static", "--root", s.checkout]);
   assert.ok(stderr.split("\n").includes(words), stderr);
 });
+
+test("what is left out of the list is said once", async (t) => {
+  const s = await setup(t);
+  s.release("ada/notes", "main");
+  s.release("bob/clock", "main");
+  const lost = { main: { ...testKeys().publicKeys, retired: Object.values(s.publicKeys) } };
+  await s.onMain(async () => {
+    await s.write({ "keys.json": JSON.stringify(lost) });
+    await s.add("ada/notes", "2.0.0");
+    await s.add("bob/clock", "2.0.0");
+  });
+  s.github.main = s.main();
+  const head = await s.change(async () => {
+    await s.add("ada/notes", "2.0.1");
+    await s.write({ "approved-packages.json": "[ ]" });
+  });
+  s.open(7, head, WE, { head: { sha: head, repo: { id: HERE } } });
+  const { report, stderr } = await s.rules(7, head);
+  assert.deepEqual(report.problems, []);
+  const why = "it is signed with a key that was replaced, and not in approved-packages.json";
+  assert.deepEqual(stderr.trim().split("\n"), [
+    `community.ada.notes-v1.0.0 is not listed: ${why}`,
+    `community.bob.clock-v1.0.0 is not listed: ${why}`,
+  ]);
+});

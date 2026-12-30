@@ -2266,9 +2266,9 @@ function whoSigned({ id, version, bytes }, { current, retired }, approved) {
     return "current";
   return retired.some((key) => by({ primary: key, backup: key })) ? "retired" : void 0;
 }
-function readPublishedPackage(repository, item, signer) {
+function readPublishedPackage(repository, item, signer, say = (line) => console.warn(line)) {
   if (repository.publisher === "phi") return readPackage(item);
-  const leaveOut = (why) => console.warn(harmless(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`));
+  const leaveOut = (why) => say(harmless(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`));
   if (signer === "retired") {
     leaveOut("it is signed with a key that was replaced, and not in approved-packages.json");
     return void 0;
