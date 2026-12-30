@@ -100,17 +100,22 @@ test("a job with a key or a right to write installs nothing", () => {
     }
 });
 
-test("a package is released only when the committed steps are what their sources give", () => {
-  // The package of the tools has them. Two pull requests that each passed can leave old ones.
-  const releases = jobs.filter(({ job }) =>
-    job.steps.some(({ run }) => run?.includes("gh release create")),
+test("the committed steps run or are released only when they are what their sources give", () => {
+  // Two pull requests that each passed the check can leave old ones behind.
+  const users = jobs.filter(({ job }) =>
+    job.steps.some(({ run }) => /\btools\/dist\/|\bgh release create\b/.test(run ?? "")),
   );
-  assert.ok(releases.length);
-  for (const { where, job, others } of releases)
+  for (const file of ["publish.yml, ", "packages.yml, "])
+    assert.ok(users.some(({ where }) => where.startsWith(file)));
+  for (const { where, job, others } of users) {
+    // All that has to end well before it.
+    const before = new Set(needsOf(job));
+    for (const name of before) for (const more of needsOf(others[name]!)) before.add(more);
     assert.ok(
-      needsOf(job).some((name) =>
+      [...before].some((name) =>
         others[name]!.steps.some(({ run }) => run?.trim() === "pnpm build:dist --check"),
       ),
       where,
     );
+  }
 });

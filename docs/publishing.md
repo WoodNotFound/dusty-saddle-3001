@@ -100,7 +100,7 @@ The last four run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, and
 `.github/scripts/other-blocked.sh`, which reads what the other branch has blocked. All
 three were reviewed and committed. After a change of `tools/sign.mts`,
 `tools/publish.mts` or what they import, run `pnpm build:dist` and commit both.
-The check of a pull request compares them. `tools/dist/status.mjs` is for the community's
+The check of a pull request compares them, and **Test** does it again. `tools/dist/status.mjs` is for the community's
 repository alone.
 
 A job takes what another one made by the number that GitHub gave the artifact, never by

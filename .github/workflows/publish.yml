@@ -41,6 +41,10 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm test
+      # The jobs below run them. Two pull requests that each passed the check can leave
+      # old ones behind.
+      - name: The committed steps are made from their sources
+        run: pnpm build:dist --check
       - name: Every package loads
         run: pnpm package --all
 
