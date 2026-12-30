@@ -1,9 +1,9 @@
 {
-  "name": "phidotcc/phiathena-plugins",
+  "name": "WoodNotFound/dusty-saddle-3001",
   "branches": {
-    "main": { "site": "https://phidotcc.github.io/phiathena-plugins/", "tagPrefix": "" },
+    "main": { "site": "https://woodnotfound.github.io/dusty-saddle-3001/", "tagPrefix": "" },
     "staging": {
-      "site": "https://phidotcc.github.io/phiathena-plugins/staging/",
+      "site": "https://woodnotfound.github.io/dusty-saddle-3001/staging/",
       "tagPrefix": "staging/"
     }
   }
