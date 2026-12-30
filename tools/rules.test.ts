@@ -463,7 +463,10 @@ test("nothing takes the name or the icon of one of ours", async (t) => {
     only(await check({}, named(name)), /its name .* looks like .* of ai\.phi\.gmail/);
   // Whether it is like one of ours or not.
   for (const name of [{ en: "Ꮐmail" }, { en: "Words", ru: "Слoво" }])
-    only(await check({}, named(name)), /meta\.name .* has letters of two scripts in one word/);
+    only(
+      await check({}, named(name)),
+      /meta\.name .* has letters .* in one word: put a space or a hyphen between them/,
+    );
   only(await check({ "icon.svg": OUR_ICON }, {}), /its icon is that of ai\.phi\.gmail/);
   const close = await check({}, named({ en: "Gmail Tools" }));
   passes(close);

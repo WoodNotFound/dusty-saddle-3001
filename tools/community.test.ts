@@ -256,6 +256,10 @@ test("ours can block a community version, which it never published", async (t) =
   const s = await setup(t);
   await s.add("one");
   const entry = { id: NOTES, versions: ["1.0.0"], reason };
+  await s.block([entry]);
+  assert.deepEqual(await check(s), [
+    'blocked.json: community.ada.notes 1.0.0 was never published here: add "unpublished": true',
+  ]);
   await s.block([{ ...entry, unpublished: true }]);
   assert.deepEqual(await check(s), []);
   assert.deepEqual((await s.release()).index.blocked, [entry]);

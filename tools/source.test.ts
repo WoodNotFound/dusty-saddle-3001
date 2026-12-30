@@ -295,7 +295,8 @@ test("a list that would be too long to be signed is found by the check, and stop
   );
   await s.add("bob/clock", "1.0.1");
   assert.deepEqual(await check(s), [`index.json: ${tooLong}`]);
-  await assert.rejects(s.build(), { message: tooLong });
+  // It cannot say which plugin made it so.
+  await assert.rejects(s.build(), { message: `${tooLong}: take back what was merged last` });
   // Blocked, it is not in the list.
   await s.block([{ id: CLOCK, versions: ["1.0.0"], reason: { en: "Its name is too long." } }]);
   assert.deepEqual(await check(s), []);

@@ -133,7 +133,11 @@ async function buildCommunity(options: {
   }
   // Whatever else is wrong stops sign.mts, which says it and knows the keys.
   const contents = await contentsOf(work, root, repository).catch(() => undefined);
-  if (contents) await refuseLongList(root, repository, contents);
+  if (contents)
+    await refuseLongList(root, repository, contents).catch((error: Error) => {
+      // `check` measures with the newest version of each plugin alone, so it can let one in.
+      throw new Error(`${error.message}: take back what was merged last`, { cause: error });
+    });
   return added;
 }
 

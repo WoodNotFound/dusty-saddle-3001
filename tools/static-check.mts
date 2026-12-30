@@ -32,7 +32,8 @@ function textProblems(manifest: PluginManifest): string[] {
   for (const name of new Set(Object.values(meta.name)))
     if (mixesScripts(name))
       problems.push(
-        `meta.name ${shown(name)} has letters of two scripts in one word, which look alike`,
+        `meta.name ${shown(name)} has letters of scripts that look alike in one word: ` +
+          "put a space or a hyphen between them",
       );
   for (const { id, name } of providersOf(manifest))
     if (!name.en?.trim()) problems.push(`the name of provider ${id} has no English text`);

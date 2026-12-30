@@ -291,11 +291,13 @@ export function neverPublished(
 ): string[] {
   const other = otherBranch(branch);
   return blocked.flatMap(({ id, versions, branches, unpublished }) => {
-    const where =
-      publisher === "community"
-        ? ""
-        : ` on ${branch}` +
-          (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`);
+    let where = "";
+    // Ours may block one of the community, which no branch here publishes.
+    if (publisher === "phi" && !isOwnId(publisher, id)) where = ' here: add "unpublished": true';
+    else if (publisher === "phi")
+      where =
+        ` on ${branch}` +
+        (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`);
     return versions
       .filter((version) => !unpublished && !isPublished(id, version))
       .map((version) => `${id} ${version} was never published${where}`);

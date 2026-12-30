@@ -157,7 +157,7 @@ to it, a note says so.
 A plugin needs a higher version than on `main` and than any that is published. It is like
 `1.2.3` or `1.2.3-beta.1`, since it is in the name of a tag and of a file. It may not
 have the name or the icon of one of ours; a name that is only close is a note for whoever
-reviews it. No word of a name may mix Latin with a script whose letters look like it, such as Cyrillic or Greek. A plugin that is deleted needs every released version in `blocked.json`.
+reviews it. No word of a name may mix Latin with a script whose letters look like it, such as Cyrillic or Greek: put a space or a hyphen between them. A plugin that is deleted needs every released version in `blocked.json`.
 
 A path has at most 180 characters, since git on Windows stops at about 260. Code may have no
 character that nobody sees or that changes the order of what is shown, but for the ones that
