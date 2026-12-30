@@ -60,11 +60,15 @@ export async function buildPackage(name: PackageName, out: string): Promise<stri
     for (const file of texts) await copyFile(path.join(folder, file), path.join(stage, file));
 
     const manifest = compiledManifest(name, source, entries, ["dist", ...texts]);
-    const { packageManager } = JSON.parse(await readFile(path.join(ROOT, "package.json"), "utf8"));
+    const [{ packageManager }, repository] = await Promise.all(
+      ["package.json", "repository.json"].map(async (file) =>
+        JSON.parse(await readFile(path.join(ROOT, file), "utf8")),
+      ),
+    );
     await writeFile(
       path.join(stage, "package.json"),
       // Packed by this repository's pnpm, which takes the field out again.
-      `${JSON.stringify({ ...manifest, packageManager }, null, 2)}\n`,
+      `${JSON.stringify({ ...manifest, repository: placeOf(name, repository), packageManager }, null, 2)}\n`,
     );
 
     const file = `athena-plugin-${name}-${source.version}.tgz`;
@@ -78,6 +82,13 @@ export async function buildPackage(name: PackageName, out: string): Promise<stri
     await rm(work, { recursive: true, force: true });
   }
 }
+
+/** Where a package is from, which only repository.json says. */
+const placeOf = (directory: PackageName, { name }: { name: string }) => ({
+  type: "git",
+  url: `git+https://github.com/${name}.git`,
+  directory,
+});
 
 /** The entries and their files. `./*` stands for every file that is no test. */
 function entriesOf(folder: string, exports: PackageJson["exports"]): [string, string][] {

@@ -477,6 +477,19 @@ describe("the three packages", { concurrency: true }, () => {
   });
 
   for (const name of PACKAGES)
+    test(`the package ${name} says the repository it is released in`, async () => {
+      const { name: here } = JSON.parse(await readFile(path.join(root, "repository.json"), "utf8"));
+      assert.deepEqual(JSON.parse(await readIn(packages[name], "package.json")).repository, {
+        type: "git",
+        url: `git+https://github.com/${here}.git`,
+        directory: name,
+      });
+      // Only repository.json has the address.
+      const source = await readFile(path.join(root, name, "package.json"), "utf8");
+      assert.doesNotMatch(source, /"repository"|github\.com/);
+    });
+
+  for (const name of PACKAGES)
     test(`the package ${name} has no source and no test`, async () => {
       const files = await filesOf(packages[name]);
       assert.deepEqual(
