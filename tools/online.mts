@@ -30,6 +30,7 @@ import {
   type Publisher,
   type Repository,
 } from "./names.mts";
+import { harmless } from "./words.mts";
 
 export interface OurKeys {
   /** The community's `primary` is empty from the day it was lost until both are replaced. */
@@ -149,7 +150,7 @@ export function readPublishedPackage(
 ): ReadPackage | undefined {
   if (repository.publisher === "phi") return readPackage(item);
   const leaveOut = (why: string) =>
-    console.warn(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`);
+    console.warn(harmless(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`));
   if (signer === "retired") {
     leaveOut("it is signed with a key that was replaced, and not in approved-packages.json");
     return undefined;

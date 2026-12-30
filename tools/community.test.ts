@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -19,6 +20,7 @@ import {
 import { openList, readKeys } from "./online.mts";
 import { pluginFolders } from "./plugins.mts";
 import { confirmRelease } from "./publish.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
 import { COMMUNITY, FROM_OURS, MAIN, NAME, setup, SITES } from "./release-fixtures";
 
 // The same tools in the repository with the plugins by other people: another
@@ -88,6 +90,39 @@ test("a plugin has its author's folder and an id that says the same", async (t) 
       message: "plugins/ada/notes: its id must be community.ada.notes",
     });
   }
+});
+
+test("what a plugin says of itself gives a workflow no command", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  const id = "community.ada.notes";
+  await writePlugin(
+    s.root,
+    "plugins/ada/notes",
+    manifestOf(id, "1.0.0", { contributes: { "x\n::a::": [] } }),
+    NO_DEPENDENCIES,
+  );
+  const { publisher, name, branch: _, site, tagPrefix, ...more } = COMMUNITY;
+  const branches = { main: { site, tagPrefix } };
+  await writeFile(
+    path.join(s.root, "repository.json"),
+    JSON.stringify({ publisher, name, branches, ...more }),
+  );
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "tools/cli.mts",
+      "package",
+      path.join(s.root, "plugins/ada/notes"),
+      "--root",
+      s.root,
+    ],
+    { cwd: path.resolve(import.meta.dirname, ".."), encoding: "utf8" },
+  );
+  assert.equal(status, 1);
+  assert.match(stderr, /::a::/);
+  assert.doesNotMatch(stderr, /^\s*::/m);
 });
 
 test("the key of our plugins signs none of the community", async (t) => {

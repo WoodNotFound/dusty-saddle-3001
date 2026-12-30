@@ -2183,6 +2183,12 @@ var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 import { createPublicKey as createPublicKey2 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import path4 from "node:path";
+
+// tools/words.mts
+var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
+var harmless = (text) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
+
+// tools/online.mts
 async function readKeys(root, { publisher, branch }) {
   const file = JSON.parse(await readFile3(path4.join(root, "keys.json"), "utf8"));
   const keysOf = (name) => {
@@ -2248,7 +2254,7 @@ function whoSigned({ id, version, bytes }, { current, retired }, approved) {
 }
 function readPublishedPackage(repository, item, signer) {
   if (repository.publisher === "phi") return readPackage(item);
-  const leaveOut = (why) => console.warn(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`);
+  const leaveOut = (why) => console.warn(harmless(`${tagOf(repository, item.id, item.version)} is not listed: ${why}`));
   if (signer === "retired") {
     leaveOut("it is signed with a key that was replaced, and not in approved-packages.json");
     return void 0;
@@ -2321,9 +2327,6 @@ import { createHash as createHash2 } from "node:crypto";
 import { lstat, readdir as readdir2, readFile as readFile4, readlink } from "node:fs/promises";
 import path5 from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2, promisify } from "node:util";
-
-// tools/words.mts
-var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
 
 // tools/entries.mts
 var entryKey = (name) => name.normalize("NFC").toLowerCase();

@@ -102,7 +102,7 @@ export const aloneIn = (folder: string) => ({
 const onlyInside = (folder: string): Plugin => ({
   name: "only-inside",
   setup: ({ onLoad }) =>
-    onLoad({ filter: /.*/ }, async ({ path: file }) => {
+    onLoad({ filter: /.*/, namespace: "file" }, async ({ path: file }) => {
       await refuseOutside(folder, [file]);
       return undefined;
     }),

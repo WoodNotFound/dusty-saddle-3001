@@ -24,9 +24,8 @@ import { zipSync, type Zippable } from "fflate";
 import { pluginKind } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { MAX_PACKAGE_BYTES } from "@phi-ai/athena-plugin-sdk/package-format";
 import { bundlePlugin } from "./bundle.mts";
-import { githubReleases } from "./github.mts";
-import { startPackage } from "./start.mts";
 import { entryKey, entryProblems } from "./entries.mts";
+import { githubReleases } from "./github.mts";
 import { sha256 } from "./index.mts";
 import { refuseOutside } from "./inside.mts";
 import { installPlugin } from "./install.mts";
@@ -41,6 +40,7 @@ import {
 import { notPublished } from "./new-plugins.mts";
 import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
 import { SOURCE_FILE, sourceText } from "./source.mts";
+import { startPackage } from "./start.mts";
 
 /** Git keeps every version of a file for ever, so a large one is downloaded. */
 const MAX_SOURCE_FILE_BYTES = 5 * 1024 * 1024;
@@ -323,13 +323,14 @@ export async function main(argv: string[]): Promise<void> {
     },
   });
   const root = path.resolve(values.root);
-  if (!values.all && !positionals.length) {
+  const sources = values.all ? await allFolders(root, await readPublisher(root)) : positionals;
+  const origin = await readOrigin(root);
+  // Only the community may have no plugin, before the first one.
+  if (!sources.length && !(values.all && origin.publisher === "community")) {
     console.error("Usage: package <plugin folder>... | --all [--out <folder>]");
     process.exit(2);
   }
   const out = path.resolve(values.out ?? path.join(root, "dist"));
-  const origin = await readOrigin(root);
-  const sources = values.all ? await allFolders(root, await readPublisher(root)) : positionals;
   for (const source of sources) {
     const packed = await packFor(origin, source, out, {
       cache: path.join(root, ".cache", "assets"),

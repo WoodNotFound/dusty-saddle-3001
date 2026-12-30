@@ -52,6 +52,7 @@ import { buildIndex, type PublishedPackage } from "./index.mts";
 import { branchOf, readPublisher, readRepository, type Repository } from "./names.mts";
 import { packFor } from "./pack.mts";
 import { pluginFolders } from "./plugins.mts";
+import { harmless } from "./words.mts";
 
 /** Always the same, since Athena's settings have it. */
 const DEFAULT_PORT = 28791;
@@ -286,7 +287,7 @@ They stop being served with Ctrl+C.`);
     await store.close();
   } catch (error) {
     if (!stop.signal.aborted) {
-      console.error((error as Error).message);
+      console.error(harmless((error as Error).message));
       process.exitCode = 1;
     }
   }

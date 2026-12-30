@@ -5,7 +5,17 @@ import { stripVTControlCharacters } from "node:util";
 export const shown = (text: string): string =>
   /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
 
-/** What a program printed. A workflow takes a line that begins with `::` for a command. */
+/**
+ * A message of the tools that may have such words in it. A workflow takes a line that
+ * begins with `::`, and `##[` anywhere, for a command.
+ */
+export const harmless = (text: string): string =>
+  text
+    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
+    .replace(/^[^\S\n]*(?=::)/gm, "| ")
+    .replaceAll("##[", "## [");
+
+/** What a program printed. */
 export const quoted = (text: string): string =>
   stripVTControlCharacters(text)
     .split(/[\r\n]+/)

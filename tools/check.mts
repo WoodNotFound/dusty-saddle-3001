@@ -64,6 +64,7 @@ import { committedTree, fileProblems, gitFiles } from "./git-files.mts";
 import { sourceProblems } from "./install.mts";
 import { packFor } from "./pack.mts";
 import { identityHere, sourceOf, treeHere, type PackageSource } from "./source.mts";
+import { harmless } from "./words.mts";
 import {
   communityId,
   folderName,
@@ -515,7 +516,7 @@ export async function main(argv: string[]): Promise<void> {
       cache: path.join(root, ".cache", "assets"),
     })),
   ];
-  for (const { plugin, problem } of problems) console.error(`${plugin}: ${problem}`);
+  for (const { plugin, problem } of problems) console.error(harmless(`${plugin}: ${problem}`));
   if (problems.length) process.exit(1);
   console.log("Every plugin can be published.");
 }

@@ -19,7 +19,7 @@ import { notPublished } from "./new-plugins.mts";
 import { packPlugin } from "./pack.mts";
 import { folderName } from "./plugins.mts";
 import { startPackage } from "./start.mts";
-import { shown } from "./words.mts";
+import { harmless, shown } from "./words.mts";
 
 const TIMEOUT = 5 * 60_000;
 const IS_TEST = /\.test\.[cm]?[jt]sx?$/;
@@ -101,7 +101,7 @@ export async function main(argv: string[]): Promise<void> {
         console.log(`${plugin}: ${line}`);
     } catch (error) {
       // The others are tested all the same.
-      console.error(`${plugin}: ${(error as Error).message}`);
+      console.error(harmless(`${plugin}: ${(error as Error).message}`));
       process.exitCode = 1;
     }
   }
