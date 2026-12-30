@@ -3,10 +3,16 @@ import path from "node:path";
 
 const MAX_ICON_BYTES = 64 * 1024;
 
-/** What is wrong with a plugin's icon.svg or icon.png. */
-export function iconProblems(folder: string): string[] {
-  const icon = ["icon.svg", "icon.png"].find((name) => existsSync(path.join(folder, name)));
+const ICONS = ["icon.svg", "icon.png"];
+
+/** What is wrong with a plugin's icon.svg or icon.png, and with the one that `meta.icon` names. */
+export function iconProblems(folder: string, named?: string): string[] {
+  const [icon, other] = ICONS.filter((name) => existsSync(path.join(folder, name)));
+  // Another file would be shown without the checks of the icon.
+  if (named && !ICONS.includes(named)) return ["meta.icon must be icon.svg or icon.png"];
   if (!icon) return ["icon.svg or icon.png is missing"];
+  if (other) return [`${icon} and ${other} are both there: a plugin has one icon`];
+  if (named && named !== icon) return [`meta.icon names ${named}, and the icon is ${icon}`];
   const file = path.join(folder, icon);
   if (statSync(file).size >= MAX_ICON_BYTES) return [`${icon} is over 64 KB`];
   return icon === "icon.svg"

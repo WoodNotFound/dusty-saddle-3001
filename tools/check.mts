@@ -2,6 +2,7 @@
  * What a pull request has to pass besides the types and the tests:
  *
  *   pnpm check [--branch staging|main] [--other-blocked <file>]
+ *   athena-plugin check --static       of the community: without any code of a plugin
  *
  * It is compared with the releases of the branch it is for. The file is the
  * `blocked.json` the other branch has now: sign.mts. The community's repository
@@ -14,23 +15,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import {
-  pluginBinding,
-  pluginKind,
-  providersOf,
-  type PluginManifest,
-} from "@phi-ai/athena-plugin-sdk/athena-plugin";
-import { checkPackage, withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
-import { compareVersions, isMajorChange } from "@phi-ai/athena-plugin-sdk/version";
-import { checkFiles, type Problem } from "./check-files.mts";
-import { breakingChanges } from "./compatibility.mts";
-import { iconProblems } from "./icon.mts";
+import { pluginBinding, pluginKind } from "@phi-ai/athena-plugin-sdk/athena-plugin";
+import { checkPackage } from "@phi-ai/athena-plugin-sdk/package-format";
+import { checkCommit, checkFiles, type Problem } from "./check-files.mts";
+import { committedTree } from "./git-files.mts";
 import { download, githubReleases, type Releases } from "./github.mts";
 import {
   blockedOffers,
   blockedOn,
   goneButNotBlocked,
-  identityOf,
   isBlocked,
   keptVersions,
   mayNotBeSigned,
@@ -39,7 +32,6 @@ import {
   parseBlocked,
   readOtherBlocked,
   readPackage,
-  sha256,
   type BlockedEntry,
   type PublishedPackage,
 } from "./index.mts";
@@ -49,124 +41,25 @@ import {
   isOwnId,
   readPublisher,
   readRepository,
-  readTag,
   tagOf,
   type Origin,
   type Repository,
 } from "./names.mts";
 import { refuseLongList } from "./next-list.mts";
-import {
-  offersOf,
-  onlineList,
-  readApproved,
-  readKeys,
-  readPublishedPackage,
-  whoSigned,
-} from "./online.mts";
-import { committedTree, fileProblems, gitFiles } from "./git-files.mts";
-import { sourceProblems } from "./install.mts";
+import { offersOf, onlineList, readApproved, readKeys } from "./online.mts";
 import { packFor } from "./pack.mts";
-import { identityHere, sourceOf, treeHere, type PackageSource } from "./source.mts";
-import { harmless } from "./words.mts";
 import {
   communityId,
   folderName,
   idProblems,
   pluginFolders,
   readManifest,
-  readmeProblems,
   withoutAuthor,
 } from "./plugins.mts";
-
-export interface PublishedPlugin {
-  id: string;
-  version: string;
-  /** None of the community that the tools of today cannot read. */
-  manifest?: PluginManifest;
-  /** Of the package without its signature: what packing the sources gives. */
-  sha256: string;
-  /** Of the community, which is not packed again. */
-  source?: PackageSource;
-  /** Of the community, to see how long the next list would be. */
-  bytes?: Uint8Array;
-  /** One of ours, signed with a key that Athena no longer has. */
-  retired?: boolean;
-}
-
-/**
- * What a pull request is compared with, from the releases of its branch and not
- * the list.
- */
-export interface Published {
-  /**
-   * Every version with a release, by the id of the plugin. All of them can be
-   * blocked, and a new one has to be above them.
-   */
-  versions: ReadonlyMap<string, readonly string[]>;
-  /**
-   * Of every plugin here: the newest one, and the one with its version. In the
-   * community's repository only what a key in use signed.
-   */
-  plugins: PublishedPlugin[];
-  /** Of the community: what is not in `plugins` since its key was replaced. */
-  unapproved?: readonly { id: string; version: string }[];
-}
-
-/**
- * The list leaves out old, blocked and unusable versions, and may be the one of
- * a thief. A version that is only there would pass here and fail once merged.
- */
-export async function readPublished(
-  root: string,
-  repository: Repository,
-  releases: Releases,
-  cache: string,
-): Promise<Published> {
-  const versions = new Map<string, string[]>();
-  for (const tag of await releases.tags()) {
-    const name = readTag(repository, tag);
-    if (name) versions.set(name.id, [...(versions.get(name.id) ?? []), name.version]);
-  }
-  // Before the first release there are no keys either.
-  if (!versions.size) return { versions, plugins: [] };
-  const keys = await readKeys(root, repository);
-  const approved = await readApproved(root, repository.publisher);
-  const plugins: PublishedPlugin[] = [];
-  const unapproved: { id: string; version: string }[] = [];
-  for (const folder of pluginFolders(root, repository.publisher)) {
-    // A manifest that cannot be read is reported by `checkPlugins`.
-    const source = await identityHere(folder).catch(() => undefined);
-    const all = [...(source ? (versions.get(source.id) ?? []) : [])].sort((a, b) =>
-      compareVersions(b, a),
-    );
-    for (const version of all)
-      if (version === all[0] || version === source!.version) {
-        const tag = tagOf(repository, source!.id, version);
-        const release = await releases.read(tag);
-        if (!release) throw new Error(`release ${tag} has no package`);
-        const bytes = await download(release, tag, cache);
-        const item = { url: tag, bytes, ...identityOf({ url: tag, bytes }) };
-        if (tagOf(repository, item.id, item.version) !== tag)
-          throw new Error(`release ${tag} holds ${item.id} ${item.version}`);
-        const signer = whoSigned(item, keys, approved);
-        if (!signer) throw new Error(`release ${tag} is not signed by us`);
-        const read = readPublishedPackage(repository, item, signer);
-        if (!read && signer === "retired") {
-          unapproved.push({ id: item.id, version });
-          continue;
-        }
-        plugins.push({
-          id: item.id,
-          version,
-          ...(read && { manifest: read.manifest }),
-          ...(repository.publisher === "community" && { source: sourceOf(item), bytes }),
-          sha256: sha256(withoutSignature(bytes)),
-          ...(signer === "retired" && { retired: true }),
-        });
-      }
-  }
-  return { versions, plugins, unapproved };
-}
+import { readPublished, type Published, type PublishedPlugin } from "./published.mts";
+import { identityHere, treeHere } from "./source.mts";
+import { committedProblems, shownProblems, versionProblems } from "./static-check.mts";
+import { harmless } from "./words.mts";
 
 const manifestIn = async (folder: string) =>
   readManifest(await readFile(path.join(folder, "athena-plugin.json"), "utf8"));
@@ -328,32 +221,15 @@ export async function checkOffers(options: {
   return problems.map((problem) => ({ plugin: "blocked.json", problem }));
 }
 
-/**
- * What is against the files of a community plugin, as the commit has them. Runs
- * nothing and installs nothing.
- */
-export async function communityProblems(
-  root: string,
-  folder: string,
-  packagesFrom: readonly string[],
-): Promise<string[]> {
-  const files = await gitFiles(root, "HEAD", folderName(root, folder));
-  // A link may be a file here, so the commit is asked before the folder is.
-  const problems = files.length ? fileProblems(files) : [];
-  if (problems.length) return problems;
-  try {
-    await treeHere(root, folder);
-  } catch (error) {
-    return [(error as Error).message];
-  }
-  return sourceProblems(folder, files, packagesFrom);
-}
-
 export async function checkPlugins(
   root: string,
   origin: { publisher: "phi" } | Repository,
   published: Published,
-  options: { cache?: string } = {},
+  options: {
+    cache?: string;
+    /** Whether to pack what is new, and of the community to start it. */
+    pack?: boolean;
+  } = {},
 ): Promise<Problem[]> {
   const { publisher } = origin;
   const problems: Problem[] = withoutAuthor(root, publisher).map((folder) => ({
@@ -388,11 +264,9 @@ export async function checkPlugins(
         // The tools may have changed since, and what is published has to go on.
         if (!old)
           wrong.push(
-            ...textProblems(manifest!),
-            ...(await readmeProblems(folder)),
-            ...iconProblems(folder),
+            ...(await shownProblems(folder, manifest!)),
             ...(publisher === "community"
-              ? await communityProblems(root, folder, origin.packagesFrom)
+              ? await committedProblems(root, folder, origin.packagesFrom)
               : []),
           );
         report(wrong);
@@ -401,28 +275,33 @@ export async function checkPlugins(
         let now = old;
         if (!now) {
           const tree = publisher === "community" ? await treeHere(root, folder) : undefined;
-          const made = await packFor(origin, folder, out, { cache, tree }).catch((error: Error) => {
-            throw new Error(`it cannot be packed: ${error.message}`, { cause: error });
-          });
           now = {
             id,
             version,
             manifest: manifest!,
-            sha256: made.sha256,
+            sha256: "",
             ...(tree && { source: { tree, kind: pluginKind(manifest!) } }),
           };
-          if (publisher === "community")
-            packed.push({
-              url: downloadUrl(origin, id, version),
-              bytes: await readFile(made.file),
-            });
+          if (options.pack !== false) {
+            const made = await packFor(origin, folder, out, { cache, tree }).catch(
+              (error: Error) => {
+                throw new Error(`it cannot be packed: ${error.message}`, { cause: error });
+              },
+            );
+            now.sha256 = made.sha256;
+            if (publisher === "community")
+              packed.push({
+                url: downloadUrl(origin, id, version),
+                bytes: await readFile(made.file),
+              });
+          }
         }
         report(versionProblems(now, published));
       } catch (error) {
         report([(error as Error).message]);
       }
     }
-    if (publisher === "community")
+    if (publisher === "community" && options.pack !== false)
       await refuseLongList(root, origin, nextContents(origin, published, packed)).catch(
         (error: Error) => problems.push({ plugin: "index.json", problem: error.message }),
       );
@@ -462,66 +341,6 @@ async function unchanged(
   return same && same.source?.tree === (await committedTree(root, folder)) ? same : undefined;
 }
 
-function textProblems(manifest: PluginManifest): string[] {
-  const { meta } = manifest;
-  const problems: string[] = [];
-  if (!meta.name.en?.trim()) problems.push("meta.name has no English text");
-  if (!meta.summary?.en?.trim()) problems.push("meta.summary has no English text");
-  // Another file would be shown without the checks of the icon.
-  if (meta.icon && !/^icon\.(?:svg|png)$/.test(meta.icon))
-    problems.push("meta.icon must be icon.svg or icon.png");
-  for (const { id, name } of providersOf(manifest))
-    if (!name.en?.trim()) problems.push(`the name of provider ${id} has no English text`);
-  return problems;
-}
-
-function versionProblems(
-  now: PublishedPlugin,
-  { versions, plugins, unapproved = [] }: Published,
-): string[] {
-  const { id, version, manifest } = now;
-  const [latest] = [...(versions.get(id) ?? [])].sort((a, b) => compareVersions(b, a));
-  if (latest === undefined) return [];
-  const read = (which: string) => plugins.find((item) => item.id === id && item.version === which);
-  const same = read(version);
-  if (same && (same.source ? same.source.tree !== now.source?.tree : same.sha256 !== now.sha256))
-    return [`it changed, but ${version} is published: raise the version above ${latest}`];
-  if (same?.retired)
-    return [`${version} is signed with a key that was replaced: raise the version above ${latest}`];
-  const before = read(latest);
-  // It did not change, and nobody is offered the higher version.
-  if (same && !before?.manifest) return [];
-  const orApprove = (which: string) =>
-    unapproved.some((item) => item.id === id && item.version === which)
-      ? `, or name ${which} in approved-packages.json if it is ours`
-      : "";
-  // Two that differ in what follows a + are the same one to Athena.
-  if (version !== latest && compareVersions(version, latest) <= 0)
-    return [
-      `${version} is not above ${latest}, which is published` +
-        // With a higher one in the list it would need a new version all the same.
-        (!before?.manifest && orApprove(version) ? `: raise the version${orApprove(version)}` : ""),
-    ];
-  if (before?.source && before.source.kind !== now.source?.kind)
-    return [`${latest} is of the kind ${before.source.kind}, which no version may change`];
-  if (!before?.manifest)
-    return isMajorChange(latest, version)
-      ? []
-      : [
-          `${latest} is published and cannot be compared with: raise the major version` +
-            orApprove(latest),
-        ];
-  let changes: string[];
-  try {
-    changes = breakingChanges(before.manifest, manifest!);
-  } catch (error) {
-    // No version may do that.
-    return [(error as Error).message];
-  }
-  if (isMajorChange(latest, version)) return [];
-  return changes.map((change) => `${change}: this needs a new major version`);
-}
-
 export async function main(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
@@ -529,13 +348,19 @@ export async function main(argv: string[]): Promise<void> {
       root: { type: "string", default: "." },
       branch: { type: "string" },
       "other-blocked": { type: "string" },
+      static: { type: "boolean" },
     },
   });
   const root = path.resolve(values.root);
   const publisher = await readPublisher(root);
   const other = values["other-blocked"];
-  if (publisher === "community" && other !== undefined) {
-    console.error("Usage: check [--branch main]");
+  // Ours are compared by what packing them gives.
+  if (publisher === "community" ? other !== undefined : values.static) {
+    console.error(
+      publisher === "community"
+        ? "Usage: check [--static] [--branch main]"
+        : "Usage: check [--branch staging|main] [--other-blocked <file>]",
+    );
     process.exit(2);
   }
   const repository = await readRepository(root, branchOf(publisher, values.branch));
@@ -545,12 +370,13 @@ export async function main(argv: string[]): Promise<void> {
   const published = await readPublished(root, repository, releases, cache);
   const { versions } = published;
   const problems = [
-    ...(await checkFiles(root)),
+    ...(await (publisher === "community" ? checkCommit(root, "HEAD") : checkFiles(root))),
     ...(await checkLists(root, repository, versions, otherBlocked)),
     ...(await checkApproved(root, repository, releases)),
     ...(await checkOffers({ root, repository, versions, otherBlocked, releases, cache })),
     ...(await checkPlugins(root, repository, published, {
       cache: path.join(root, ".cache", "assets"),
+      pack: !values.static,
     })),
   ];
   for (const { plugin, problem } of problems) console.error(harmless(`${plugin}: ${problem}`));

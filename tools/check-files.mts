@@ -1,5 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { gitFiles, readBlobs } from "./git-files.mts";
+import { shown } from "./words.mts";
 
 export interface Problem {
   /** The plugin's folder, or the file. */
@@ -27,28 +29,33 @@ const SECRETS: readonly [string, RegExp][] = [
  */
 export async function checkFiles(root: string): Promise<Problem[]> {
   const problems: Problem[] = [];
-  for (const file of await sourceFiles(root)) {
-    const text = await readFile(path.join(root, file), "utf8");
-    if (isPluginCode(file) && /\bconsole\s*\.\s*\w/.test(text))
-      problems.push({
-        plugin: file,
-        problem: "it uses console; write to api.log",
-      });
-    for (const [what, pattern] of SECRETS)
-      if (pattern.test(text))
-        problems.push({
-          plugin: file,
-          problem: `it has what looks like ${what}`,
-        });
-  }
+  for (const file of await sourceFiles(root))
+    problems.push(...textProblems(file, await readFile(path.join(root, file), "utf8")));
   return problems;
+}
+
+/** The same of every file that is committed, as it is in the commit. */
+export async function checkCommit(repository: string, commit: string): Promise<Problem[]> {
+  // A submodule has no text here.
+  const files = (await gitFiles(repository, commit)).filter(({ mode }) => mode !== "160000");
+  const texts = await readBlobs(repository, files);
+  return files.flatMap(({ path: file }, at) => textProblems(file, texts[at]!.toString()));
+}
+
+function textProblems(file: string, text: string): Problem[] {
+  const problems: string[] = [];
+  if (isPluginCode(file) && /\bconsole\s*\.\s*\w/.test(text))
+    problems.push("it uses console; write to api.log");
+  for (const [what, pattern] of SECRETS)
+    if (pattern.test(text)) problems.push(`it has what looks like ${what}`);
+  return problems.map((problem) => ({ plugin: shown(file), problem }));
 }
 
 /** Code that runs in Athena, not the tools, the tests or their helpers. */
 const isPluginCode = (file: string) =>
   /\.[cm]?[jt]sx?$/.test(file) &&
   !/\.test\.[cm]?[jt]sx?$/.test(file) &&
-  !/^(?:tools|scripts|test-support|docs|\.github)\//.test(file);
+  !/^(?:tools|release|scripts|test-support|docs|\.github)\//.test(file);
 
 async function sourceFiles(root: string, below = ""): Promise<string[]> {
   const found: string[] = [];

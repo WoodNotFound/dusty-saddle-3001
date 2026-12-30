@@ -3,7 +3,7 @@
  * the plugin or of a package runs, and pnpm sees nothing of the repository.
  */
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileProblems, filesOnDisk, type GitFile } from "./git-files.mts";
@@ -11,6 +11,7 @@ import { dependencyProblems, lockfileToInstall, PNPM } from "./lockfile.mts";
 import { quoted } from "./words.mts";
 
 const [MANIFEST, LOCKFILE] = ["package.json", "pnpm-lock.yaml"] as const;
+const MAX_MANIFEST_BYTES = 64 * 1024;
 
 /** All that pnpm is told of this process: where things are, and how to reach npm. */
 const NEEDED = [
@@ -44,6 +45,10 @@ export async function sourceProblems(
   const problems = fileProblems(files);
   for (const name of [MANIFEST, LOCKFILE])
     if (!files.some((file) => file.path === name)) problems.push(`${name} is missing`);
+  // A few with huge names would make the list too long for everybody.
+  const about = await stat(path.join(folder, "athena-plugin.json")).catch(() => undefined);
+  if (about && about.size > MAX_MANIFEST_BYTES)
+    problems.push("athena-plugin.json is over 64 KB, which is all that it may have");
   if (problems.length) return problems;
   const read = (name: string) => readFile(path.join(folder, name), "utf8");
   return dependencyProblems(await read(MANIFEST), await read(LOCKFILE), packagesFrom);

@@ -52,15 +52,23 @@ async function check(s: Setup): Promise<string[]> {
 const buildAsItIs = ({ work, root, releases, cache }: Setup) =>
   buildRelease({ work, root, repository: COMMUNITY, releases, cache });
 
-function put(s: Setup, version: string, source: object | undefined, more = {}): void {
+function put(
+  s: Setup,
+  version: string,
+  source: object | undefined,
+  more = {},
+  id: string = NOTES,
+): void {
   const files: Record<string, string> = source ? { "SOURCE.json": JSON.stringify(source) } : {};
-  const bytes = signPackage(
-    packageOf(NOTES, version, files, more),
-    "primary",
-    s.privateKeys.primary,
-  );
-  s.stored.set(tagOf(COMMUNITY, NOTES, version), { name: fileOf(NOTES, version), bytes });
+  const bytes = signPackage(packageOf(id, version, files, more), "primary", s.privateKeys.primary);
+  s.stored.set(tagOf(COMMUNITY, id, version), { name: fileOf(id, version), bytes });
 }
+
+/** Not what is here, whatever that is. */
+const OTHER = { tree: "0".repeat(40), kind: "model" };
+const longName = (size: number) => ({
+  meta: { name: { en: "n".repeat(size) }, summary: { en: "A" } },
+});
 
 const sourceIn = (bytes: Uint8Array) => {
   const file = unzipSync(bytes)["SOURCE.json"];
@@ -230,15 +238,6 @@ test("a link shows in the check, whatever the checkout made of it", async (t) =>
   await assert.rejects(s.build(), /notes\.txt is a link/);
 });
 
-/** One with a name that is far too long for a list with a few of them. */
-const longName = (s: Setup, version: string, size: number) =>
-  writePlugin(
-    s.root,
-    FOLDER,
-    manifestOf(NOTES, version, { meta: { name: { en: "n".repeat(size) }, summary: { en: "A" } } }),
-    NO_DEPENDENCIES,
-  );
-
 test("what the tools make is no name for a file or a folder of a plugin", async (t) => {
   for (const name of ["SOURCE.json", "source.JSON", "LICENSES.txt", "licenses.TXT"]) {
     const s = await setup(t, COMMUNITY);
@@ -283,30 +282,23 @@ test("the check counts what a release puts into the package", async (t) => {
 
 test("a list that would be too long to be signed is found by the check, and stops the release", async (t) => {
   const s = await setup(t, COMMUNITY);
-  await s.add("ada/notes");
+  const CLOCK = "community.bob.clock";
+  // From before a manifest had a limit. Each is right by itself, and together they are not.
+  for (const id of [NOTES, CLOCK]) put(s, "1.0.0", OTHER, longName(2_700_000), id);
   const tooLong = "the list would be over 5 MB, which is all that Athena reads";
-  await longName(s, "1.0.0", 2_700_000);
-  await s.release();
-  // Each is right by itself. Together with the old one they are not.
-  await longName(s, "1.0.1", 2_700_000);
+  await s.add("ada/notes", "1.0.1");
+  // Nobody reads the package of a plugin that is not here.
+  assert.deepEqual(
+    (await check(s)).filter((problem) => problem.startsWith("index.json")),
+    [],
+  );
+  await s.add("bob/clock", "1.0.1");
   assert.deepEqual(await check(s), [`index.json: ${tooLong}`]);
   await assert.rejects(s.build(), { message: tooLong });
-  await longName(s, "1.0.1", 100);
-  assert.deepEqual(await check(s), []);
-  await s.build();
-  // Blocked, the old one is not in it.
-  await longName(s, "1.0.1", 2_700_000);
-  await s.block([{ id: NOTES, versions: ["1.0.0"], reason: { en: "Its name is too long." } }]);
+  // Blocked, it is not in the list.
+  await s.block([{ id: CLOCK, versions: ["1.0.0"], reason: { en: "Its name is too long." } }]);
   assert.deepEqual(await check(s), []);
   await s.release();
-  // Nor are two new ones, each of which is right by itself.
-  await longName(s, "1.0.2", 1_300_000);
-  await s.add("bob/clock");
-  const clock = manifestOf("community.bob.clock", "1.0.0", {
-    meta: { name: { en: "n".repeat(1_300_000) }, summary: { en: "A" } },
-  });
-  await writeFile(path.join(s.root, "plugins/bob/clock/athena-plugin.json"), JSON.stringify(clock));
-  assert.deepEqual(await check(s), [`index.json: ${tooLong}`]);
 });
 
 test("only a package that we signed counts as published", async (t) => {

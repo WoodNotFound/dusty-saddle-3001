@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { commit, git, workspace, type Files } from "./fixtures";
-import { committedTree, fileProblems, filesOnDisk, gitFiles, treeOf } from "./git-files.mts";
+import {
+  committedTree,
+  fileProblems,
+  filesOnDisk,
+  gitFiles,
+  readBlobs,
+  treeOf,
+  writeFiles,
+} from "./git-files.mts";
 
 const FOLDER = "plugins/ada/notes";
 
@@ -44,6 +53,45 @@ test("the files of a folder are those of the commit, whatever is on disk", async
   assert.deepEqual(await gitFiles(root, first, "plugins/bob"), []);
   await assert.rejects(gitFiles(root, "0".repeat(40), FOLDER));
   await assert.rejects(gitFiles(root, "--help", FOLDER));
+});
+
+test("the files are read and written as the commit has them, and not as a checkout would", async (t) => {
+  const { root, folder, write } = await repository(t, { "a/ü b.txt": "line\r\nline\n", empty: "" });
+  await writeFile(path.join(root, ".gitattributes"), "* text eol=crlf export-subst\n");
+  await writeFile(path.join(folder, "bytes"), Buffer.from([0, 255, 10, 13]));
+  const made = commit(root);
+  await write({ "README.md": "changed" });
+  const files = await gitFiles(root, made, FOLDER);
+  const read = await readBlobs(root, files);
+  assert.equal(read.length, files.length);
+  const into = path.join(await workspace(t), "copy");
+  await writeFiles(root, files, into);
+  for (const [at, { path: name }] of files.entries()) {
+    const expected = execFileSync("git", [
+      "-C",
+      root,
+      "cat-file",
+      "blob",
+      `${made}:${FOLDER}/${name}`,
+    ]);
+    assert.deepEqual(read[at], expected, name);
+    assert.deepEqual(await readFile(path.join(into, name)), expected, name);
+  }
+  assert.deepEqual(await readBlobs(root, []), []);
+  await assert.rejects(readBlobs(root, [{ ...files[0]!, sha: "0".repeat(40) }]), /missing/);
+});
+
+test("nothing is written outside of the folder, nor what is no file", async (t) => {
+  const { root } = await repository(t);
+  const [file] = await gitFiles(root, commit(root), FOLDER);
+  const into = path.join(await workspace(t), "copy");
+  for (const wrong of [
+    { path: "../escaped" },
+    { path: "/escaped" },
+    { mode: "120000" },
+    { mode: "160000" },
+  ] as const)
+    await assert.rejects(writeFiles(root, [{ ...file!, ...wrong }], into), /may not be written/);
 });
 
 test("git gets no key, though the step that signs asks it", async (t) => {

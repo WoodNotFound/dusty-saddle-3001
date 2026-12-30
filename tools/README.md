@@ -9,6 +9,7 @@ athena-plugin package --all               # every plugin
 athena-plugin test plugins/ada/example    # of the community: installs it alone, runs its tests
 athena-plugin test --all
 athena-plugin check                       # packs all and compares them with the releases
+athena-plugin check --static              # of the community: reads the files alone
 athena-plugin release build <work>        # collects what is published, packs what is new
 athena-plugin sign <work> --other-blocked <file>   # with the private key in PLUGIN_SIGNING_KEY
 athena-plugin publish <upload|ready> <work> --other-blocked <file>
@@ -101,6 +102,13 @@ the plugin's folder and the kind of the plugin. So it needs a commit without cha
 folder. A version that is published is compared by that tree: it is neither read, installed
 nor packed again, also when the tools have changed. `package --all` and `test --all` leave
 it out too, when its release is signed with a key in use.
+
+`check --static` reads the files of the plugins that are not published as they are, and
+asks GitHub for the releases of this repository. It installs, packs and starts nothing, so
+no plugin can change what the same job makes of another one. The rest of what `check` finds
+has to have been found before.
+
+An `athena-plugin.json` is at most 64 KB, and a plugin has one icon.
 
 `check` packs a plugin with its `SOURCE.json` too, and makes the list with it and the newest
 published versions, so that it finds what would stop a release: a package or a list that is

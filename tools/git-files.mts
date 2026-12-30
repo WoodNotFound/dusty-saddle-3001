@@ -1,7 +1,7 @@
 /** The files of a plugin as a commit has them. Nothing here runs any of them. */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, readdir, readFile, readlink } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, readlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { entryKey, entryProblems } from "./entries.mts";
@@ -45,14 +45,10 @@ async function list(
   tree: string,
   ...paths: string[]
 ): Promise<Entry[]> {
-  // sign.mts has it, and nothing that is started needs it.
-  const { PLUGIN_SIGNING_KEY: _, ...env } = process.env;
-  const { stdout } = await promisify(execFile)(
-    "git",
-    ["ls-tree", "-z", "--full-tree", ...options, "--end-of-options", tree, ...paths],
-    { cwd: repository, env, maxBuffer: 256 * 1024 * 1024 },
-  );
+  const args = ["-z", "--full-tree", ...options, "--end-of-options", tree, ...paths];
+  const stdout = await git(repository, ["ls-tree", ...args]);
   return stdout
+    .toString()
     .split("\0")
     .filter(Boolean)
     .map((line) => {
@@ -60,6 +56,62 @@ async function list(
       const [mode, , sha] = about.split(" ");
       return { path: name, mode: mode as Entry["mode"], sha: sha! };
     });
+}
+
+/** Runs git with what it is to read. The step that asks may have a key, which git does not need. */
+export async function git(
+  repository: string,
+  args: readonly string[],
+  input = "",
+): Promise<Buffer> {
+  const { PLUGIN_SIGNING_KEY: _, GITHUB_TOKEN: _1, GH_TOKEN: _2, ...env } = process.env;
+  const running = promisify(execFile)("git", args, {
+    cwd: repository,
+    env,
+    encoding: "buffer",
+    maxBuffer: Infinity,
+  });
+  // It may end before it has read all, and says why itself.
+  running.child.stdin!.on("error", () => {}).end(input);
+  return (await running).stdout;
+}
+
+/** What the files have in them, in the same order. No filter of a checkout is applied. */
+export async function readBlobs(repository: string, files: readonly GitFile[]): Promise<Buffer[]> {
+  const found: Buffer[] = [];
+  // Not all at once, since a submission may have as much as it likes.
+  for (let start = 0; start < files.length; start += 500) {
+    const part = files.slice(start, start + 500);
+    const names = part.map(({ sha }) => `${sha}\n`).join("");
+    const out = await git(repository, ["cat-file", "--batch"], names);
+    let at = 0;
+    for (const { sha } of part) {
+      const end = out.indexOf("\n", at);
+      const about = out.toString("utf8", at, end);
+      const size = /^[0-9a-f]+ blob (\d+)$/.exec(about)?.[1];
+      if (size === undefined) throw new Error(`git has no file ${sha}: ${about}`);
+      at = end + 1 + Number(size);
+      found.push(out.subarray(end + 1, at));
+      at++;
+    }
+  }
+  return found;
+}
+
+/** Writes files that `fileProblems` says nothing against into a folder of their own. */
+export async function writeFiles(
+  repository: string,
+  files: readonly GitFile[],
+  into: string,
+): Promise<void> {
+  const contents = await readBlobs(repository, files);
+  for (const [at, { path: name, mode }] of files.entries()) {
+    const file = path.resolve(into, name);
+    if (!file.startsWith(path.resolve(into) + path.sep) || !mode.startsWith("100"))
+      throw new Error(`${shown(name)} may not be written`);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, contents[at]!);
+  }
 }
 
 /** These change how a plugin is installed, built or shown on GitHub, or are made from it. */

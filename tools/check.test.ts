@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
-import { checkPlugins, type Published, type PublishedPlugin } from "./check.mts";
+import { checkPlugins } from "./check.mts";
 import { ICON, manifestOf, workspace, writePlugin, type Files } from "./fixtures";
 import { packPlugin } from "./pack.mts";
 import { readManifest } from "./plugins.mts";
+import type { Published, PublishedPlugin } from "./published.mts";
 
 const ID = "ai.phi.fixture";
 const FOLDER = "plugins/fixture";

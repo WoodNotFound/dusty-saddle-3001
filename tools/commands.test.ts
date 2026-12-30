@@ -239,7 +239,8 @@ test("the commands need no plugin in the community's repository, but a word on w
   const { root, run, forCommunity } = await repository(t);
   await forCommunity();
   await rm(path.join(root, "plugins"), { recursive: true });
-  for (const args of [["package", "--all"], ["test", "--all"], ["check"]]) {
+  commit(root);
+  for (const args of [["package", "--all"], ["test", "--all"], ["check"], ["check", "--static"]]) {
     const { status, stderr } = await run(args);
     assert.equal(status, 0, stderr);
   }
@@ -313,6 +314,46 @@ test("the name of a folder gives a workflow no command, whether its tests pass o
   assert.match(stdout, /a\.test\.ts: 1 passed/);
   assert.match(stderr, /a\.test\.ts: it ended before/);
   assert.doesNotMatch(stdout + stderr, /^\s*::/m);
+});
+
+test("the static check of the community runs nothing, and asks only for our releases", async (t) => {
+  const { root, run, forCommunity } = await repository(t);
+  const usage = await run(["check", "--static"]);
+  assert.equal(usage.status, 2);
+  assert.match(usage.stderr, /^Usage: check \[--branch/);
+  await forCommunity();
+  await writePlugin(root, "plugins/ada/notes", manifestOf("community.ada.notes"), {
+    ...NO_DEPENDENCIES,
+    "src/index.ts": `import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(path.join(root, "ran.txt"))}, "");
+      export const plugin = { manifest: {}, activate() {} };`,
+    "assets.json": JSON.stringify({
+      files: [{ path: "a", url: "https://assets.test/a", size: 1, sha256: "0".repeat(64) }],
+    }),
+  });
+  // Whatever else is asked for ends it.
+  await writeFile(
+    path.join(root, "online.mjs"),
+    `globalThis.fetch = async (url) => {
+      const { origin, pathname } = new URL(url);
+      if (origin !== "https://api.github.com" || pathname !== "/repos/someone/plugins/releases")
+        throw new Error("nobody may ask for " + url);
+      return Response.json([]);
+    };`,
+  );
+  commit(root);
+  const done = await run(["check", "--static"]);
+  assert.equal(done.status, 0, done.stderr);
+  assert.equal(done.stdout, "Every plugin can be published.\n");
+  await assert.rejects(readFile(path.join(root, "ran.txt")), { code: "ENOENT" });
+  // The other one does start it.
+  assert.match((await run(["check"])).stderr, /assets\.test/);
+
+  await writePlugin(root, "plugins/ada/notes", manifestOf("community.ada.other"), NO_DEPENDENCIES);
+  commit(root);
+  const refused = await run(["check", "--static"]);
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stderr, "plugins/ada/notes: its id must be community.ada.notes\n");
 });
 
 test("what is for two branches is refused in the community's repository", async (t) => {

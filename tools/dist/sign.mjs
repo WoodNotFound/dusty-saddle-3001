@@ -27,7 +27,7 @@
 // SOFTWARE.
 // tools/sign.mts
 import { createPrivateKey } from "node:crypto";
-import { mkdir, readFile as readFile5, rm, writeFile } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile5, rm, writeFile as writeFile2 } from "node:fs/promises";
 import path6 from "node:path";
 import { parseArgs } from "node:util";
 
@@ -2324,7 +2324,7 @@ function mayReplace(online, next, keys) {
 // tools/git-files.mts
 import { execFile } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { lstat, readdir as readdir2, readFile as readFile4, readlink } from "node:fs/promises";
+import { lstat, mkdir, readdir as readdir2, readFile as readFile4, readlink, writeFile } from "node:fs/promises";
 import path5 from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2, promisify } from "node:util";
 
@@ -2341,17 +2341,25 @@ async function treeOf(repository, commit, folder) {
   return entry?.mode === "040000" ? entry.sha : void 0;
 }
 async function list(repository, options, tree, ...paths) {
-  const { PLUGIN_SIGNING_KEY: _, ...env } = process.env;
-  const { stdout } = await promisify(execFile)(
-    "git",
-    ["ls-tree", "-z", "--full-tree", ...options, "--end-of-options", tree, ...paths],
-    { cwd: repository, env, maxBuffer: 256 * 1024 * 1024 }
-  );
-  return stdout.split("\0").filter(Boolean).map((line) => {
+  const args = ["-z", "--full-tree", ...options, "--end-of-options", tree, ...paths];
+  const stdout = await git(repository, ["ls-tree", ...args]);
+  return stdout.toString().split("\0").filter(Boolean).map((line) => {
     const [about, name] = [line.slice(0, line.indexOf("	")), line.slice(line.indexOf("	") + 1)];
     const [mode, , sha] = about.split(" ");
     return { path: name, mode, sha };
   });
+}
+async function git(repository, args, input = "") {
+  const { PLUGIN_SIGNING_KEY: _, GITHUB_TOKEN: _1, GH_TOKEN: _2, ...env } = process.env;
+  const running = promisify(execFile)("git", args, {
+    cwd: repository,
+    env,
+    encoding: "buffer",
+    maxBuffer: Infinity
+  });
+  running.child.stdin.on("error", () => {
+  }).end(input);
+  return (await running).stdout;
 }
 var NOT_HERE = new Set(
   ["node_modules", "dist", "pnpm-workspace.yaml", "tsconfig.json", "jsconfig.json"].map(entryKey)
@@ -2449,7 +2457,7 @@ async function signRelease(options) {
   if (publisher === "community" && gone.length) throw new Error(gone.join("\n"));
   const signed = path6.join(work, "signed");
   await rm(signed, { recursive: true, force: true });
-  await mkdir(signed, { recursive: true });
+  await mkdir2(signed, { recursive: true });
   for (const { file, bytes } of await packagesIn(work, "unsigned")) {
     const { id, version } = named2(file, bytes);
     const source = sources.get(id);
@@ -2464,7 +2472,7 @@ async function signRelease(options) {
     if (check.state !== "signed" || check.key !== key)
       throw new Error(`the private key is not the one of ${key} in keys.json`);
     packages.push({ url: downloadUrl(repository, id, version), bytes: result });
-    await writeFile(path6.join(signed, file), result);
+    await writeFile2(path6.join(signed, file), result);
   }
   if (sources.size) throw new Error(`no package came of ${[...sources.keys()].join(", ")}`);
   const { index, files } = buildIndex({
@@ -2485,8 +2493,8 @@ async function signRelease(options) {
   await rm(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)]]) {
     const target = path6.join(site, "v1", name);
-    await mkdir(path6.dirname(target), { recursive: true });
-    await writeFile(target, bytes);
+    await mkdir2(path6.dirname(target), { recursive: true });
+    await writeFile2(target, bytes);
   }
   return index;
 }
