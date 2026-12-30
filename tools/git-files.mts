@@ -45,10 +45,12 @@ async function list(
   tree: string,
   ...paths: string[]
 ): Promise<Entry[]> {
+  // sign.mts has it, and nothing that is started needs it.
+  const { PLUGIN_SIGNING_KEY: _, ...env } = process.env;
   const { stdout } = await promisify(execFile)(
     "git",
     ["ls-tree", "-z", "--full-tree", ...options, "--end-of-options", tree, ...paths],
-    { cwd: repository, maxBuffer: 256 * 1024 * 1024 },
+    { cwd: repository, env, maxBuffer: 256 * 1024 * 1024 },
   );
   return stdout
     .split("\0")

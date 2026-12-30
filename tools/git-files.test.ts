@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, lstat, mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { commit, git, workspace, type Files } from "./fixtures";
@@ -44,6 +44,28 @@ test("the files of a folder are those of the commit, whatever is on disk", async
   assert.deepEqual(await gitFiles(root, first, "plugins/bob"), []);
   await assert.rejects(gitFiles(root, "0".repeat(40), FOLDER));
   await assert.rejects(gitFiles(root, "--help", FOLDER));
+});
+
+test("git gets no key, though the step that signs asks it", async (t) => {
+  const { root } = await repository(t);
+  const first = commit(root);
+  const { PATH, PLUGIN_SIGNING_KEY } = process.env;
+  const bin = path.join(root, "bin");
+  await mkdir(bin);
+  await writeFile(
+    path.join(bin, "git"),
+    `#!/bin/sh\necho "key: $PLUGIN_SIGNING_KEY" >> "${root}/asked.txt"\nPATH='${PATH}' exec git "$@"\n`,
+    { mode: 0o755 },
+  );
+  t.after(() => {
+    process.env.PATH = PATH;
+    if (PLUGIN_SIGNING_KEY === undefined) delete process.env.PLUGIN_SIGNING_KEY;
+    else process.env.PLUGIN_SIGNING_KEY = PLUGIN_SIGNING_KEY;
+  });
+  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  process.env.PLUGIN_SIGNING_KEY = "made-up";
+  assert.equal((await gitFiles(root, first, FOLDER)).length, 2);
+  assert.match(await readFile(path.join(root, "asked.txt"), "utf8"), /^(?:key: \n)+$/);
 });
 
 test("the tree changes with every name, mode and content, and with nothing else", async (t) => {

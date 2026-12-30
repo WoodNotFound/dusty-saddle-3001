@@ -95,10 +95,11 @@ export async function main(argv: string[]): Promise<void> {
     : positionals.map((folder) => path.resolve(folder));
   const cache = path.join(root, ".cache", "assets");
   for (const folder of folders) {
-    const plugin = folderName(root, folder);
+    // Nobody has looked at its name yet.
+    const plugin = shown(folderName(root, folder));
     try {
       for (const line of await testPlugin(repository.packagesFrom, folder, { cache }))
-        console.log(`${plugin}: ${line}`);
+        console.log(harmless(`${plugin}: ${line}`));
     } catch (error) {
       // The others are tested all the same.
       console.error(harmless(`${plugin}: ${(error as Error).message}`));

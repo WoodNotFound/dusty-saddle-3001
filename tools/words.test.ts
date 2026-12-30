@@ -9,6 +9,8 @@ test("a message with the words of a stranger gives a workflow no command", () =>
     harmless("no x\n::a::\r  ::b::\r\n\u2028::c:: d::e\n##[f]"),
     "no x\n| ::a::\n| ::b::\n\n| ::c:: d::e\n## [f]",
   );
+  // .NET takes this one for a space too, and JavaScript does not.
+  assert.equal(harmless("a\n\u0085::b::\u0085 ::c::"), "a\n\n| ::b::\n| ::c::");
 });
 
 test("what a stranger wrote begins no line and changes no terminal", () => {

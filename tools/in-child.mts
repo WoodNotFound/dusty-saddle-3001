@@ -59,7 +59,11 @@ const DO: { [K in keyof Answers]: (task: Extract<Task, { kind: K }>) => Promise<
     for await (const text of results.compose(spec)) process.stdout.write(text);
     const { success, counts } = summary!;
     const { tests, passed, skipped, todo } = counts;
-    if (!success) throw new Error(`${tests - passed - skipped - todo} of ${tests} tests failed`);
+    const failed = tests - passed - skipped - todo;
+    if (!success)
+      throw new Error(
+        failed ? `${failed} of ${tests} tests failed` : "an error came outside of a test",
+      );
     if (!passed || isEmpty) throw new Error("no test passed: there has to be one");
     return { passed };
   },

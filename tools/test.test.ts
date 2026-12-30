@@ -57,6 +57,10 @@ test("a plugin whose tests do not say themselves that they passed fails", async 
       'test("one", () => assert.ok(false, "it broke"));',
       /src\/index\.test\.ts: 1 of 1 .*it broke/s,
     ],
+    [
+      `${PASSES}setTimeout(() => { throw new Error("it was late"); }, 50);`,
+      /src\/index\.test\.ts: an error came outside of a test.*it was late/s,
+    ],
     [`${PASSES}test("two", () => process.exit(0));`, /src\/index\.test\.ts: it ended before/],
     [`${PASSES}process.exit(0);`, /src\/index\.test\.ts: it ended before/],
     [

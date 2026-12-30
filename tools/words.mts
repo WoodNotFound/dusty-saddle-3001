@@ -11,7 +11,8 @@ export const shown = (text: string): string =>
  */
 export const harmless = (text: string): string =>
   text
-    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
+    // U+0085 is a space to .NET alone.
+    .replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")
     .replace(/^[^\S\n]*(?=::)/gm, "| ")
     .replaceAll("##[", "## [");
 

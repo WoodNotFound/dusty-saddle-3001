@@ -2186,7 +2186,7 @@ import path4 from "node:path";
 
 // tools/words.mts
 var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
-var harmless = (text) => text.replace(/\r\n?|[\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
+var harmless = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
 
 // tools/online.mts
 async function readKeys(root, { publisher, branch }) {
@@ -2341,10 +2341,11 @@ async function treeOf(repository, commit, folder) {
   return entry?.mode === "040000" ? entry.sha : void 0;
 }
 async function list(repository, options, tree, ...paths) {
+  const { PLUGIN_SIGNING_KEY: _, ...env } = process.env;
   const { stdout } = await promisify(execFile)(
     "git",
     ["ls-tree", "-z", "--full-tree", ...options, "--end-of-options", tree, ...paths],
-    { cwd: repository, maxBuffer: 256 * 1024 * 1024 }
+    { cwd: repository, env, maxBuffer: 256 * 1024 * 1024 }
   );
   return stdout.split("\0").filter(Boolean).map((line) => {
     const [about, name] = [line.slice(0, line.indexOf("	")), line.slice(line.indexOf("	") + 1)];

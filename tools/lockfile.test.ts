@@ -397,6 +397,34 @@ describe("the dependencies of a plugin", () => {
       assert.match(problems(manifest, text).join("\n"), /^pnpm-lock\.yaml/, text.slice(0, 40));
   });
 
+  test("nothing is hidden from the checks by a tag", () => {
+    const address = "http://example.com/evil.tgz";
+    const checksum = `sha512-${"A".repeat(86)}==`;
+    const top = "lockfileVersion: '9.0'\nimporters: { '.': ";
+    const hidden = `${top}{} }
+packages: !!omap [ "evil@${address}": { resolution: { tarball: "${address}" } } ]
+snapshots: !!omap [ "evil@${address}": {} ]
+`;
+    const elsewhere = `${top}{ dependencies: { a: { specifier: 1.0.0, version: 1.0.0 } } } }
+packages:
+  a@1.0.0: { resolution: { integrity: ${checksum} } }
+  evil@1.0.0: { resolution: { integrity: ${checksum} } }
+snapshots:
+  evil@1.0.0: {}
+  a@1.0.0: { dependencies: !!omap [ "../../../../../escaped": "evil@1.0.0" ] }
+`;
+    const a = { dependencies: { a: "1.0.0" } };
+    assert.deepEqual(problems(a, elsewhere.replace(/!!omap.*\]/, "{}")), []);
+    for (const [name, about, text] of [
+      ["omap", {}, hidden],
+      ["omap below", a, elsewhere],
+      ["set", {}, `${top}{} }\npackages: !!set { "evil@${address}" }\n`],
+      ["1.1", {}, `%YAML 1.1\n---\n${hidden}`],
+      ["the first document", {}, `---\n${hidden}---\n${top}{} }\n`],
+    ] as const)
+      assert.match(problems(about, text).join("\n"), /^pnpm-lock\.yaml: .*tag/, name);
+  });
+
   test("a stranger's words begin no line of their own", () => {
     const name = "a\n::error::b";
     const text = changed((one) => {

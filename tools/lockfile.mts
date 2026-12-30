@@ -68,8 +68,19 @@ function documentsOf(text: string): unknown[] {
     const [error] = [...document.errors, ...document.warnings];
     if (error) throw new Error(`it cannot be read: ${shown(error.message.split("\n")[0]!)}`);
     // A name for another part of the file is nothing that pnpm writes.
-    return document.toJS({ maxAliasCount: 0 });
+    const value: unknown = document.toJS({ maxAliasCount: 0 });
+    if (!isPlain(value)) throw new Error("it has a tag, which nothing that pnpm writes has");
+    return value;
   });
+}
+
+/** Whether all of it shows as fields and items. A tag can make a `Map`, whose content does not. */
+function isPlain(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return true;
+  return (
+    (Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype) &&
+    Object.values(value).every(isPlain)
+  );
 }
 
 /** Where a package is from, or undefined when it may not be there. */

@@ -296,6 +296,25 @@ test("package and test of all community plugins leave out what is published as i
   assert.deepEqual(await readdir(out), ["community.ada.clock-1.0.0.athenapkg"]);
 });
 
+test("the name of a folder gives a workflow no command, whether its tests pass or not", async (t) => {
+  const { root, run, forCommunity } = await repository(t);
+  await forCommunity();
+  await rm(path.join(root, "plugins"), { recursive: true });
+  for (const [name, code] of [
+    ["a\n::add-mask::x", ""],
+    ["b\n::add-mask::x", "process.exit(0);"],
+  ])
+    await writePlugin(root, `plugins/ada/${name}`, manifestOf("community.ada.notes"), {
+      ...NO_DEPENDENCIES,
+      "a.test.ts": `import { test } from "node:test";\ntest("one", () => {});\n${code}`,
+    });
+  const { status, stdout, stderr } = await run(["test", "--all"]);
+  assert.equal(status, 1);
+  assert.match(stdout, /a\.test\.ts: 1 passed/);
+  assert.match(stderr, /a\.test\.ts: it ended before/);
+  assert.doesNotMatch(stdout + stderr, /^\s*::/m);
+});
+
 test("what is for two branches is refused in the community's repository", async (t) => {
   const { root, run, work, forCommunity } = await repository(t);
   await forCommunity();
