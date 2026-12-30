@@ -1,0 +1,134 @@
+/** The files of a plugin as a commit has them. Nothing here runs any of them. */
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstat, readdir, readFile, readlink } from "node:fs/promises";
+import path from "node:path";
+import { isDeepStrictEqual, promisify } from "node:util";
+import { entryKey, entryProblems, shown } from "./entries.mts";
+
+/** A file as the commit has it: so a link shows as one, whatever the checkout made of it. */
+export interface GitFile {
+  path: string;
+  /** A file, one that can be run, a link, a submodule. */
+  mode: "100644" | "100755" | "120000" | "160000";
+  sha: string;
+}
+
+interface Entry extends Omit<GitFile, "mode"> {
+  mode: GitFile["mode"] | "040000";
+}
+
+/** Every file of the commit; of a folder, with the paths from there. */
+export async function gitFiles(
+  repository: string,
+  commit: string,
+  folder?: string,
+): Promise<GitFile[]> {
+  const tree = folder === undefined ? commit : await treeOf(repository, commit, folder);
+  return tree === undefined ? [] : ((await list(repository, ["-r"], tree)) as GitFile[]);
+}
+
+/** The id of the folder's tree: changes with every name, mode and content in it. */
+export async function treeOf(
+  repository: string,
+  commit: string,
+  folder: string,
+): Promise<string | undefined> {
+  const [entry] = await list(repository, [], commit, folder.replace(/\/+$/, ""));
+  return entry?.mode === "040000" ? entry.sha : undefined;
+}
+
+async function list(
+  repository: string,
+  options: readonly string[],
+  tree: string,
+  ...paths: string[]
+): Promise<Entry[]> {
+  const { stdout } = await promisify(execFile)(
+    "git",
+    ["ls-tree", "-z", "--full-tree", ...options, "--end-of-options", tree, ...paths],
+    { cwd: repository, maxBuffer: 256 * 1024 * 1024 },
+  );
+  return stdout
+    .split("\0")
+    .filter(Boolean)
+    .map((line) => {
+      const [about, name] = [line.slice(0, line.indexOf("\t")), line.slice(line.indexOf("\t") + 1)];
+      const [mode, , sha] = about.split(" ");
+      return { path: name, mode: mode as Entry["mode"], sha: sha! };
+    });
+}
+
+/** These change how a plugin is installed, built or shown on GitHub, or are made from it. */
+const NOT_HERE = new Set(
+  ["node_modules", "dist", "pnpm-workspace.yaml", "tsconfig.json", "jsconfig.json"].map(entryKey),
+);
+
+/** Problems in words for the author; empty when all is well. Run nothing, fetch nothing. */
+export function fileProblems(files: readonly GitFile[]): string[] {
+  const problems = new Set<string>();
+  for (const { path: file, mode } of files) {
+    const names = file.split("/");
+    const at = names.findIndex((name) => name.startsWith(".") || NOT_HERE.has(entryKey(name)));
+    if (at >= 0)
+      problems.add(
+        `${shown(names.slice(0, at + 1).join("/"))} may not be in the folder of a plugin`,
+      );
+    if (mode === "120000") problems.add(`${shown(file)} is a link: put the file itself there`);
+    else if (mode === "160000") problems.add(`${shown(file)} is a submodule: put its files there`);
+  }
+  return [...problems, ...entryProblems(files.map((file) => file.path))];
+}
+
+/**
+ * The same of a folder on disk. Without the `node_modules` its author has, which is
+ * never copied, and what a Mac leaves everywhere.
+ */
+export async function filesOnDisk(
+  folder: string,
+  hash: "sha1" | "sha256" = "sha1",
+): Promise<GitFile[]> {
+  const found: GitFile[] = [];
+  const visit = async (below: string) => {
+    for (const { name } of await readdir(path.join(folder, below), { withFileTypes: true })) {
+      const file = below ? `${below}/${name}` : name;
+      if (file === "node_modules" || name === ".DS_Store") continue;
+      const full = path.join(folder, file);
+      const stat = await lstat(full);
+      if (stat.isDirectory()) {
+        await visit(file);
+        continue;
+      }
+      if (!stat.isFile() && !stat.isSymbolicLink()) throw new Error(`${shown(file)} is no file`);
+      const isLink = stat.isSymbolicLink();
+      const bytes = isLink ? await readlink(full, { encoding: "buffer" }) : await readFile(full);
+      // What git calls it: `git hash-object`.
+      const sha = createHash(hash).update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+      found.push({
+        path: file,
+        mode: isLink ? "120000" : stat.mode & 0o100 ? "100755" : "100644",
+        sha,
+      });
+    }
+  };
+  await visit("");
+  return found;
+}
+
+/**
+ * The tree of a plugin's folder in the commit that is checked out. Undefined when
+ * there is none, or when the folder has anything else than the commit, also a file
+ * that git was told to pass over: it would be packed and nobody would have seen it.
+ */
+export async function committedTree(root: string, folder: string): Promise<string | undefined> {
+  const name = path.relative(root, folder).split(path.sep).join("/");
+  const tree = await treeOf(root, "HEAD", name);
+  if (!tree) return undefined;
+  const byPath = (files: readonly GitFile[]) =>
+    [...files]
+      .sort((a, b) => (a.path < b.path ? -1 : 1))
+      .map(({ path, mode, sha }) => ({ path, mode, sha }));
+  const committed = await gitFiles(root, "HEAD", name);
+  const here = await filesOnDisk(folder, tree.length === 64 ? "sha256" : "sha1");
+  return isDeepStrictEqual(byPath(committed), byPath(here)) ? tree : undefined;
+}

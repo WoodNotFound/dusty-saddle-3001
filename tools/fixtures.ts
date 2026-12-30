@@ -1,4 +1,5 @@
 /** A small copy of the repository, and packages, for the tests of the tools. */
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +54,21 @@ export async function writePlugin(
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
+}
+
+/** Runs git without the settings of whoever runs the tests. */
+export const git = (root: string, ...args: string[]): string =>
+  execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@test", ...args], {
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  }).trim();
+
+/** Commits a folder as it is, in a repository that is made when there is none. Returns the commit. */
+export function commit(root: string, folder = "."): string {
+  git(root, "init", "--quiet");
+  git(root, "add", "--all", "--force", folder);
+  git(root, "commit", "--quiet", "--allow-empty", "--message", "A commit");
+  return git(root, "rev-parse", "HEAD");
 }
 
 /** A package as `packPlugin` would name it, made without building anything. */
