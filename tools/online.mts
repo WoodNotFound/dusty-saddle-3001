@@ -27,6 +27,7 @@ import {
   listUrl,
   tagOf,
   type Branch,
+  type OfficialList,
   type Publisher,
   type Repository,
 } from "./names.mts";
@@ -39,11 +40,15 @@ export interface OurKeys {
   retired: readonly string[];
 }
 
-/** The keys of one branch. The other branch must have none of them. */
+/** The keys are made shortly before the first release. */
+export class NoKeysYet extends Error {}
+
+/** The keys of one branch. The other branch must have none of them, and the community none of ours. */
 export async function readKeys(
   root: string,
-  { publisher, branch }: Pick<Repository, "publisher" | "branch">,
+  repository: Pick<Repository, "publisher" | "branch"> & { official?: readonly OfficialList[] },
 ): Promise<OurKeys> {
+  const { publisher, branch, official = [] } = repository;
   const file = JSON.parse(await readFile(path.join(root, "keys.json"), "utf8")) as Partial<
     Record<Branch, Partial<PublicKeys> & { retired?: string[] }>
   >;
@@ -64,9 +69,13 @@ export async function readKeys(
   // Once it is retired, nothing the lost key signed counts, and `backup` can publish.
   const isLost = publisher === "community" && retired.length > 0;
   if (!current.backup || !(current.primary || isLost))
-    throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+    throw new NoKeysYet(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
   if (publisher === "community" && retired.some((key) => Object.values(current).includes(key)))
     throw new Error(`keys.json: a key of ${branch} is in use and retired`);
+  // Or whoever has one could sign for both.
+  const ours = new Set(official.flatMap(({ keys: { primary, backup } }) => [primary, backup]));
+  if ([current.primary, current.backup, ...retired].some((key) => ours.has(key)))
+    throw new Error(`keys.json: a key of ${branch} is one of our own lists`);
   // Or the Athena of everybody would take what staging signs without approval.
   const [staging, main] = BRANCHES.map(keysOf).map(({ current, retired }) =>
     [current.primary, current.backup, ...retired].filter(Boolean),

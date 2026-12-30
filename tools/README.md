@@ -138,7 +138,8 @@ checked out, installed or run. `main` decides who may do what, never the pull re
   `{ "owners": [{ "login": "someone", "id": 1234567 }] }`.
 
 Only the number counts, which `https://api.github.com/users/<login>` has. A login can become
-somebody else's.
+somebody else's. When an `owners.json` has the login of one of us or of the author with
+another number, a note says so.
 
 | Who                                         | May change                                                                                            | Needs the approval of        |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -161,6 +162,10 @@ reviews it. No word of a name may mix Latin with a script whose letters look lik
 A path has at most 180 characters, since git on Windows stops at about 260. Code may have no
 character that nobody sees or that changes the order of what is shown, but for the ones that
 emoji and some scripts need: write it as an escape.
+
+`keys.json` may have no key of the lists in `official`. When keys are replaced, a note names
+each published version that is then left out of the list, because only a replaced key signed
+it and it is not in `approved-packages.json`.
 
 A plugin on `main` that cannot be packed stops every release, also one that blocks another
 plugin. Then one of us opens a pull request that puts its folder back to exactly what is

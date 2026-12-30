@@ -483,8 +483,11 @@ test("a key is replaced only with a word on every version that is still here", a
       from,
     );
     s.open(7, head, WE, { head: { sha: head, repo: { id: HERE } } });
-    return (await s.rules(7, head)).report.problems;
+    const { report } = await s.rules(7, head);
+    said = report.notes;
+    return report.problems;
   };
+  let said: string[] = [];
   const words =
     "plugins/ada/notes: 1.0.0 is published and cannot be compared with: " +
     "raise the major version, or name 1.0.0 in approved-packages.json if it is ours";
@@ -492,6 +495,16 @@ test("a key is replaced only with a word on every version that is still here", a
   // An entry for another package names nothing.
   assert.deepEqual(await problems([ofClock, { ...ofNotes, sha256: "0".repeat(64) }]), [words]);
   assert.deepEqual(await problems([ofClock, ofNotes]), []);
+  assert.deepEqual(said, []);
+  // The folder has a later one now, so nothing stops, and still people lose this one.
+  await s.onMain(() => s.add("bob/clock", "2.0.0"));
+  s.github.main = s.main();
+  await rm(s.checkout, { recursive: true });
+  assert.deepEqual(await problems([ofNotes]), []);
+  assert.deepEqual(said, [
+    "only a replaced key signed these, so the list leaves them out: community.bob.clock 1.0.0. " +
+      "Name those that are ours in approved-packages.json",
+  ]);
   // `check` says the same of the same commit.
   await problems([ofClock]);
   const head = s.github.pulls.at(-1)!.head.sha;

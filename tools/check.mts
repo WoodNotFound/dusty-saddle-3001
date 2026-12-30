@@ -46,7 +46,7 @@ import {
   type Repository,
 } from "./names.mts";
 import { refuseLongList } from "./next-list.mts";
-import { offersOf, onlineList, readApproved, readKeys } from "./online.mts";
+import { NoKeysYet, offersOf, onlineList, readApproved, readKeys } from "./online.mts";
 import { packFor } from "./pack.mts";
 import {
   communityId,
@@ -128,6 +128,21 @@ export async function checkLists(
     );
   return problems;
 }
+
+/** What stops the first release. After it nothing is compared without the keys. */
+async function checkKeys(root: string, repository: Repository): Promise<Problem[]> {
+  if (repository.publisher === "phi") return [];
+  try {
+    await readKeys(root, repository);
+  } catch (error) {
+    if (!(error instanceof NoKeysYet))
+      return [{ plugin: "keys.json", problem: withoutName("keys.json", error as Error) }];
+  }
+  return [];
+}
+
+const withoutName = (file: string, { message }: Error) =>
+  message.startsWith(`${file}: `) ? message.slice(file.length + 2) : message;
 
 /** The entries of approved-packages.json that would list nothing. */
 export async function checkApproved(
@@ -349,6 +364,42 @@ async function unchanged(
   return same && same.source?.tree === (await committedTree(root, folder)) ? same : undefined;
 }
 
+/** All that `check` looks at. `cache` is a folder for what is downloaded. */
+export async function checkAll(options: {
+  root: string;
+  repository: Repository;
+  otherBlocked?: readonly BlockedEntry[];
+  releases: Releases;
+  cache: string;
+  /** Whether to pack what is new, and of the community to start it. */
+  pack?: boolean;
+  fetch?: typeof fetch;
+}): Promise<Problem[]> {
+  const { root, repository, otherBlocked = [], releases, cache, pack } = options;
+  const isOurs = repository.publisher === "phi";
+  const published = await readPublished(root, repository, releases, path.join(cache, "releases"));
+  const { versions } = published;
+  return [
+    ...(await (isOurs ? checkFiles(root) : checkCommit(root, "HEAD"))),
+    ...(await checkKeys(root, repository)),
+    ...(await checkLists(root, repository, versions, otherBlocked)),
+    ...(await checkApproved(root, repository, releases)),
+    ...(await checkOffers({
+      root,
+      repository,
+      versions,
+      otherBlocked,
+      releases,
+      cache: path.join(cache, "releases"),
+      fetch: options.fetch,
+    })),
+    ...(await checkPlugins(root, repository, published, {
+      cache: path.join(cache, "assets"),
+      pack,
+    })),
+  ];
+}
+
 export async function main(argv: string[]): Promise<void> {
   const { values } = parseArgs({
     args: argv,
@@ -373,20 +424,14 @@ export async function main(argv: string[]): Promise<void> {
   }
   const repository = await readRepository(root, branchOf(publisher, values.branch));
   const otherBlocked = other === undefined ? [] : await readOtherBlocked(other);
-  const releases = githubReleases(repository);
-  const cache = path.join(root, ".cache", "releases");
-  const published = await readPublished(root, repository, releases, cache);
-  const { versions } = published;
-  const problems = [
-    ...(await (publisher === "community" ? checkCommit(root, "HEAD") : checkFiles(root))),
-    ...(await checkLists(root, repository, versions, otherBlocked)),
-    ...(await checkApproved(root, repository, releases)),
-    ...(await checkOffers({ root, repository, versions, otherBlocked, releases, cache })),
-    ...(await checkPlugins(root, repository, published, {
-      cache: path.join(root, ".cache", "assets"),
-      pack: !values.static,
-    })),
-  ];
+  const problems = await checkAll({
+    root,
+    repository,
+    otherBlocked,
+    releases: githubReleases(repository),
+    cache: path.join(root, ".cache"),
+    pack: !values.static,
+  });
   for (const { plugin, problem } of problems) console.error(harmless(`${plugin}: ${problem}`));
   if (problems.length) process.exit(1);
   console.log("Every plugin can be published.");

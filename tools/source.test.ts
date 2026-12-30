@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { unzipSync } from "fflate";
 import { signPackage, withoutSignature } from "@phi-ai/athena-plugin-sdk/package-format";
-import { checkLists, checkPlugins } from "./check.mts";
+import { checkAll, checkPlugins } from "./check.mts";
 import { commit, git, manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { sha256 } from "./index.mts";
 import { fileOf, tagOf } from "./names.mts";
@@ -41,11 +41,12 @@ type Setup = Awaited<ReturnType<typeof setup>>;
 const treeIn = (s: Setup) => git(s.root, "rev-parse", `HEAD:${FOLDER}`);
 
 async function check(s: Setup): Promise<string[]> {
-  const released = await s.published();
-  return [
-    ...(await checkLists(s.root, COMMUNITY, released.versions)),
-    ...(await checkPlugins(s.root, COMMUNITY, released)),
-  ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
+  // Which also commits what is there.
+  await s.published();
+  const { root, releases, cache } = s;
+  return (await checkAll({ root, repository: COMMUNITY, releases, cache })).map(
+    ({ plugin, problem }) => `${plugin}: ${problem}`,
+  );
 }
 
 /** Without a commit before it. */

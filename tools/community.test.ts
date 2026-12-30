@@ -5,7 +5,7 @@ import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { publicKeyText, signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
-import { checkApproved, checkLists, checkPlugins } from "./check.mts";
+import { checkAll } from "./check.mts";
 import { manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { parseBlocked, sha256 } from "./index.mts";
 import {
@@ -31,14 +31,20 @@ const reason = { en: "It lost keys." };
 
 type Setup = Awaited<ReturnType<typeof setup>>;
 
-/** What a pull request is told, but for the plugins' own files. */
-async function check({ root, repository, published, releases }: Setup): Promise<string[]> {
-  const released = await published();
-  return [
-    ...(await checkLists(root, repository, released.versions)),
-    ...(await checkApproved(root, repository, releases)),
-    ...(await checkPlugins(root, repository, released)),
-  ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
+/** What a pull request is told. */
+async function check({
+  root,
+  repository,
+  published,
+  releases,
+  cache,
+  site,
+}: Setup): Promise<string[]> {
+  // Which also commits what is there.
+  await published();
+  return (await checkAll({ root, repository, releases, cache, fetch: site })).map(
+    ({ plugin, problem }) => `${plugin}: ${problem}`,
+  );
 }
 
 /** What the tools say beside their result. */
@@ -582,6 +588,16 @@ test("keys.json of the community has one branch, and says why a key is missing",
   );
   await readKeys(s.root, COMMUNITY);
   await assert.rejects(readKeys(s.root, MAIN), /keys\.json has no keys for main yet/);
+});
+
+test("the check finds a key of ours before the first release, and waits for the keys", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  await s.add("ada/notes");
+  await s.writeKeys({ primary: "", backup: "" });
+  assert.deepEqual(await check(s), []);
+  const [ours] = FROM_OURS.official;
+  await s.writeKeys({ ...s.publicKeys, backup: ours!.keys.primary });
+  assert.deepEqual(await check(s), ["keys.json: a key of main is one of our own lists"]);
 });
 
 test("approved-packages.json is held to its form", async (t) => {

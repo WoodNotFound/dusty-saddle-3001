@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, rename } from "node:fs/promises";
+import { chmod, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { git, ICON, manifestOf } from "./fixtures";
@@ -575,9 +575,19 @@ test("the files that say how all is published are read before they count", async
     ),
   );
   passes(await check("maintainers.json", JSON.stringify([WE, BOB])));
+  // Also when it is our list that is new.
+  const settings = JSON.parse(await readFile(path.join(s.root, "repository.json"), "utf8"));
+  settings.official[0].keys.backup = keys.backup;
+  only(await check("repository.json", JSON.stringify(settings)), /a key of main is one of our own/);
   for (const [name, content, words] of [
     ["keys.json", "{}", /no keys for main/],
     ["keys.json", JSON.stringify({ main: keys, staging: keys }), /only main is published/],
+    // Those of FROM_OURS: whoever has one could sign for both.
+    [
+      "keys.json",
+      JSON.stringify({ main: { primary: keys.primary, backup: "two" } }),
+      /^keys\.json: a key of main is one of our own lists/,
+    ],
     ["blocked.json", '[{ "id": "ai.phi.gmail" }]', /ai\.phi\.gmail/],
     ["approved-packages.json", "[{}]", /approved-packages\.json/],
     ["repository.json", "{}", /publisher/],
@@ -637,5 +647,22 @@ test("each package that a lockfile has more than main is named", async (t) => {
   assert.deepEqual(await check(await add("1.0.1", "good@1.0.0", "leaf@1.0.0")), []);
   assert.deepEqual(await check(await add("1.0.1", "good@1.0.0", "leaf@1.0.1", "more@2.0.0")), [
     "plugins/ada/notes: new in pnpm-lock.yaml: leaf@1.0.1, more@2.0.0",
+  ]);
+});
+
+test("a list of owners with the login of somebody else is pointed out", async (t) => {
+  const s = await setupRules(t);
+  const notes = async (...people: Someone[]) => {
+    const head = await s.change(() => s.write({ "plugins/ada/owners.json": owners(...people) }));
+    const result = await s.check(head, ADA, { reviews: [s.by(WE, head)] });
+    passes(result);
+    return result.notes;
+  };
+  assert.deepEqual(await notes(ADA, WE, BOB), []);
+  assert.deepEqual(await notes(ADA, { login: "We", id: 99 }), [
+    "plugins/ada/owners.json: We has the number 99 there, and the one we know has 1",
+  ]);
+  assert.deepEqual(await notes({ ...ADA, id: 98 }, ADA), [
+    "plugins/ada/owners.json: Ada has the number 98 there, and the one we know has 11",
   ]);
 });

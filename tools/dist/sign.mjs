@@ -2194,7 +2194,10 @@ var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 import { createPublicKey as createPublicKey2 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import path4 from "node:path";
-async function readKeys(root, { publisher, branch }) {
+var NoKeysYet = class extends Error {
+};
+async function readKeys(root, repository) {
+  const { publisher, branch, official = [] } = repository;
   const file = JSON.parse(await readFile3(path4.join(root, "keys.json"), "utf8"));
   const keysOf = (name) => {
     const { primary = "", backup = "", retired: retired2 = [] } = file[name] ?? {};
@@ -2212,9 +2215,12 @@ async function readKeys(root, { publisher, branch }) {
     throw new Error(`keys.json: retired of ${branch} must be a list of public keys`);
   const isLost = publisher === "community" && retired.length > 0;
   if (!current.backup || !(current.primary || isLost))
-    throw new Error(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
+    throw new NoKeysYet(`keys.json has no keys for ${branch} yet; see docs/publishing.md`);
   if (publisher === "community" && retired.some((key) => Object.values(current).includes(key)))
     throw new Error(`keys.json: a key of ${branch} is in use and retired`);
+  const ours = new Set(official.flatMap(({ keys: { primary, backup } }) => [primary, backup]));
+  if ([current.primary, current.backup, ...retired].some((key) => ours.has(key)))
+    throw new Error(`keys.json: a key of ${branch} is one of our own lists`);
   const [staging, main2] = BRANCHES.map(keysOf).map(
     ({ current: current2, retired: retired2 }) => [current2.primary, current2.backup, ...retired2].filter(Boolean)
   );

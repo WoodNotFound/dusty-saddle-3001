@@ -6,7 +6,7 @@ import { unzipSync, zipSync } from "fflate";
 import { checkPackage, sealIndex, signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
 import { packageOf, testKeys, workspace } from "./fixtures";
 import { MAIN, NAME, setup, SITES, STAGING } from "./release-fixtures";
-import { checkLists, checkOffers, checkPlugins } from "./check.mts";
+import { checkAll, checkLists, checkPlugins } from "./check.mts";
 import type { Releases } from "./github.mts";
 import { parseBlocked, readOtherBlocked, sha256 } from "./index.mts";
 import {
@@ -559,14 +559,10 @@ const problemsOf = async (
   otherBlocked = ourBlocked([]),
   fetch = site,
 ) => {
-  const released = await published();
-  const { versions } = released;
-  const offers = { root, repository, versions, otherBlocked, releases, cache, fetch };
-  return [
-    ...(await checkLists(root, repository, versions, otherBlocked)),
-    ...(await checkOffers(offers)),
-    ...(await checkPlugins(root, { publisher: "phi" }, released)),
-  ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
+  await published();
+  return (await checkAll({ root, repository, otherBlocked, releases, cache, fetch })).map(
+    ({ plugin, problem }) => `${plugin}: ${problem}`,
+  );
 };
 
 test("staging and main publish the same version, each with its tag and its keys", async (t) => {

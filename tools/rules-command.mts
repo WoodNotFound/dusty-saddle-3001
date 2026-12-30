@@ -17,8 +17,8 @@ import { changesBetween } from "./changes.mts";
 import { git, gitFiles, readBlobs, treeOf } from "./git-files.mts";
 import { gitHubApi } from "./github-api.mts";
 import { githubReleases } from "./github.mts";
-import { identityIn } from "./index.mts";
-import { readRepository, type Repository } from "./names.mts";
+import { identityIn, isBlocked, parseBlocked } from "./index.mts";
+import { isOwnId, readRepository, type Repository } from "./names.mts";
 import { readOfficial } from "./official.mts";
 import { parseMaintainers, type Person } from "./people.mts";
 import { readPublished, type Published } from "./published.mts";
@@ -110,20 +110,25 @@ async function check(
   const result = await checkRules({ repository: root, pull, published, official });
   // Lists that cannot be read are said by then.
   const signers = ["keys.json", "approved-packages.json"];
-  if (!result.problems.length && signers.some((name) => others.includes(name)))
-    result.problems.push(...(await signerProblems(root, head, publishedAs)));
+  if (!result.problems.length && signers.some((name) => others.includes(name))) {
+    const found = await lostVersions(root, head, published.versions, publishedAs);
+    result.problems.push(...found.problems);
+    why.push(...found.notes);
+  }
   return { ...result, notes: [...result.notes, ...why] };
 }
 
 /**
- * What `check` says of a version that is still here once the lists of `head` say whose
- * signature counts. sign.mts would stop at it, and with it every release.
+ * The versions that no longer count once the lists of `head` say whose signature does.
+ * What `check` says of one that is still here is a problem: sign.mts would stop at it, and
+ * with it every release. The others are only no longer listed, which nothing else says.
  */
-async function signerProblems(
+async function lostVersions(
   root: string,
   head: string,
+  versions: Published["versions"],
   publishedAs: (lists: string, all: { id: string; version: string }[]) => Promise<Published>,
-): Promise<string[]> {
+): Promise<{ problems: string[]; notes: string[] }> {
   const work = await mkdtemp(path.join(tmpdir(), "rules-"));
   try {
     const lists = path.join(work, "head");
@@ -132,17 +137,36 @@ async function signerProblems(
       /^plugins\/[^/]+\/[^/]+\/athena-plugin\.json$/.test(file),
     );
     const texts = await readBlobs(root, files);
-    const all = files.map((file, at) =>
+    const here = files.map((file, at) =>
       identityIn(path.posix.dirname(file.path), texts[at]!.toString()),
     );
-    const after = await publishedAs(lists, all);
-    return all.flatMap(({ id, version }, at) =>
-      after.unapproved?.some((item) => item.id === id && item.version === version)
+    const blocked = parseBlocked(
+      JSON.parse(await readFile(path.join(lists, "blocked.json"), "utf8")),
+      "community",
+    );
+    const others = [...versions]
+      .filter(([id]) => isOwnId("community", id))
+      .flatMap(([id, all]) => all.map((version) => ({ id, version })))
+      .filter(({ id, version }) => !isBlocked(blocked, id, version))
+      .filter((one) => !here.some(({ id, version }) => id === one.id && version === one.version));
+    const after = await publishedAs(lists, [...here, ...others]);
+    const isLost = ({ id, version }: { id: string; version: string }) =>
+      after.unapproved?.some((item) => item.id === id && item.version === version);
+    const problems = here.flatMap(({ id, version }, at) =>
+      isLost({ id, version })
         ? versionProblems({ id, version, sha256: "" }, after).map(
             (problem) => `${shown(path.posix.dirname(files[at]!.path))}: ${problem}`,
           )
         : [],
     );
+    const lost = others.filter(isLost).map(({ id, version }) => `${id} ${version}`);
+    const notes = lost.length
+      ? [
+          `only a replaced key signed these, so the list leaves them out: ${lost.join(", ")}. ` +
+            "Name those that are ours in approved-packages.json",
+        ]
+      : [];
+    return { problems, notes };
   } finally {
     await rm(work, { recursive: true, force: true });
   }

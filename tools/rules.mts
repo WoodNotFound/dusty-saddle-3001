@@ -28,7 +28,7 @@ import { newPackages } from "./lockfile.mts";
 import { isOwnId, readRepository, type Repository } from "./names.mts";
 import { likeOurs } from "./official.mts";
 import { readApproved, readKeys } from "./online.mts";
-import { parseMaintainers, parseOwners } from "./people.mts";
+import { parseMaintainers, parseOwners, type Person } from "./people.mts";
 import { folderProblems, idProblems, readManifest } from "./plugins.mts";
 import type { Published } from "./published.mts";
 import { shownProblems, versionNameProblems, versionProblems } from "./static-check.mts";
@@ -134,6 +134,7 @@ export async function checkRules(input: {
     const lists = await listProblems(input, changes, path.join(work, "head"));
     problems.push(...lists.problems);
     problems.push(...(await ownersProblems(repository, head, changes)));
+    notes.push(...(await strangerNotes(input, changes, path.join(work, "main"))));
     notes.push(...(await formerNotes(input, changes)));
     for (const plugin of changes.plugins) {
       // Before anything is asked of git or written to a disk under such a name.
@@ -229,7 +230,11 @@ async function listProblems(
     Boolean(published.versions.get(id)?.includes(version));
   const looks: Record<(typeof LISTS)[number], () => Promise<unknown>> = {
     "repository.json": () => communityIn(into),
-    "keys.json": () => readKeys(into, { publisher: "community", branch: "main" }),
+    "keys.json": async () => {
+      // What is wrong with repository.json is said of it.
+      const official = (await communityIn(into).catch(() => undefined))?.official;
+      await readKeys(into, { publisher: "community", branch: "main", official });
+    },
     "maintainers.json": async () => parseMaintainers(await read("maintainers.json")),
     "approved-packages.json": async () => {
       for (const { id, version } of await readApproved(into, "community"))
@@ -240,8 +245,13 @@ async function listProblems(
       blocked = parseBlocked(JSON.parse(await read("blocked.json")), "community");
     },
   };
+  const isLookedAt = (name: (typeof LISTS)[number]) =>
+    name === "blocked.json" ||
+    others.includes(name) ||
+    // It has the keys of our own lists, which are none of the community.
+    (name === "keys.json" && others.includes("repository.json"));
   for (const name of LISTS) {
-    if (missing.includes(name) || (name !== "blocked.json" && !others.includes(name))) continue;
+    if (missing.includes(name) || !isLookedAt(name)) continue;
     try {
       await looks[name]();
     } catch (error) {
@@ -312,6 +322,36 @@ async function ownersProblems(
     }
   }
   return problems;
+}
+
+/** Only the number counts, so a login that people know could stand for somebody else. */
+async function strangerNotes(
+  { repository, pull }: Pick<Checked, "repository" | "pull">,
+  { owners }: Changes,
+  main: string,
+): Promise<string[]> {
+  const maintainers = parseMaintainers(await readFile(path.join(main, "maintainers.json"), "utf8"));
+  const notes: string[] = [];
+  for (const author of owners) {
+    let people: Person[];
+    try {
+      people = parseOwners((await textIn(repository, pull.head, ownersFile(author))) ?? "");
+    } catch {
+      // Said by `ownersProblems`, or it is gone.
+      continue;
+    }
+    for (const { login, id } of people) {
+      const known = [pull.author, ...maintainers].filter(
+        (one) => one.login.toLowerCase() === login.toLowerCase(),
+      );
+      if (known.length && !known.some((one) => one.id === id))
+        notes.push(
+          `${ownersFile(shown(author))}: ${login} has the number ${id} there, ` +
+            `and the one we know has ${known[0]!.id}`,
+        );
+    }
+  }
+  return notes;
 }
 
 async function pluginProblems(
