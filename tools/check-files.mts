@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { gitFiles, readBlobs } from "./git-files.mts";
+import { hiddenProblem } from "./hidden.mts";
 import { shown } from "./words.mts";
 
 export interface Problem {
@@ -25,7 +26,8 @@ const SECRETS: readonly [string, RegExp][] = [
 
 /**
  * No code of a plugin writes to the console, where Athena's log does not see
- * it, and no file has something that looks like a key.
+ * it, no code has a character that nobody sees, and no file has something that
+ * looks like a key.
  */
 export async function checkFiles(root: string): Promise<Problem[]> {
   const problems: Problem[] = [];
@@ -46,6 +48,8 @@ function textProblems(file: string, text: string): Problem[] {
   const problems: string[] = [];
   if (isPluginCode(file) && /\bconsole\s*\.\s*\w/.test(text))
     problems.push("it uses console; write to api.log");
+  const hidden = hiddenProblem(file, text);
+  if (hidden) problems.push(hidden);
   for (const [what, pattern] of SECRETS)
     if (pattern.test(text)) problems.push(`it has what looks like ${what}`);
   return problems.map((problem) => ({ plugin: shown(file), problem }));

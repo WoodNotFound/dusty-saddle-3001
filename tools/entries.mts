@@ -2,14 +2,20 @@
 import { MAX_PACKAGE_FILES } from "@phi-ai/athena-plugin-sdk/package-format";
 import { shown } from "./words.mts";
 
+/** What a disk takes for one name. */
+const MAX_NAME_BYTES = 255;
 /**
- * What a disk takes for one name, and well below what any system takes for a path. A
- * checkout stops at a longer one, and with it every release.
+ * Git on Windows stops at about 260 characters, and with a longer path there every checkout
+ * does. This leaves some for the folder that it is in.
  */
-const [MAX_NAME_BYTES, MAX_PATH_BYTES] = [255, 512];
+const MAX_PATH_LENGTH = 180;
 
-/** Two names with the same key are one file, or one folder, on many computers. */
-export const entryKey = (name: string): string => name.normalize("NFC").toLowerCase();
+/**
+ * Two names with the same key are one file, or one folder, on many computers. A Mac takes
+ * two letters for one when either their small or their capital ones are the same.
+ */
+export const entryKey = (name: string): string =>
+  name.normalize("NFC").toLowerCase().toUpperCase().normalize("NFC");
 
 /** What stops Athena, or is another file on another computer. Folders count as well. */
 export function entryProblems(files: readonly string[]): string[] {
@@ -24,8 +30,8 @@ export function entryProblems(files: readonly string[]): string[] {
     const start = `${shown([...file].slice(0, 40).join(""))}…`;
     if (parts.some((part) => Buffer.byteLength(part) > MAX_NAME_BYTES))
       problems.add(`${start} has a name of over ${MAX_NAME_BYTES} bytes`);
-    else if (Buffer.byteLength(file) > MAX_PATH_BYTES)
-      problems.add(`${start} is a path of over ${MAX_PATH_BYTES} bytes`);
+    else if (file.length > MAX_PATH_LENGTH)
+      problems.add(`${start} is a path of over ${MAX_PATH_LENGTH} characters`);
     for (let end = 1; end <= parts.length; end++) {
       const name = parts.slice(0, end).join("/");
       const isFolder = end < parts.length;

@@ -2343,7 +2343,7 @@ import path5 from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2, promisify } from "node:util";
 
 // tools/entries.mts
-var entryKey = (name) => name.normalize("NFC").toLowerCase();
+var entryKey = (name) => name.normalize("NFC").toLowerCase().toUpperCase().normalize("NFC");
 
 // tools/git-files.mts
 var FOLDER = "040000";

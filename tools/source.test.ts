@@ -264,8 +264,8 @@ test("the check counts what a release puts into the package", async (t) => {
   const fill = async (entries: number) => {
     const files = [];
     // Folders count, and a deep one needs only one download.
-    for (let left = entries - 6; left > 0; left -= 200) {
-      const place = Array.from({ length: Math.min(left, 200) }, () => "a");
+    for (let left = entries - 6; left > 0; left -= 80) {
+      const place = Array.from({ length: Math.min(left, 80) }, () => "a");
       files.push({ ...asset, path: [`d${files.length}`, ...place.slice(1)].join("/") });
     }
     await writeFile(path.join(s.root, FOLDER, "assets.json"), JSON.stringify({ files }));

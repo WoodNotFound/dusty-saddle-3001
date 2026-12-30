@@ -158,6 +158,10 @@ A plugin needs a higher version than on `main` and than any that is published. I
 have the name or the icon of one of ours; a name that is only close is a note for whoever
 reviews it. No word of a name may mix Latin with a script whose letters look like it, such as Cyrillic or Greek. A plugin that is deleted needs every released version in `blocked.json`.
 
+A path has at most 180 characters, since git on Windows stops at about 260. Code may have no
+character that nobody sees or that changes the order of what is shown, but for the ones that
+emoji and some scripts need: write it as an escape.
+
 A plugin on `main` that cannot be packed stops every release, also one that blocks another
 plugin. Then one of us opens a pull request that puts its folder back to exactly what is
 published, although that version is lower, or removes it when it was never published; what

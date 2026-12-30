@@ -15,6 +15,9 @@ test("two names that are one on some computers are refused", () => {
     ["images/é.png", "images/e\u0301.png"],
     ["images/É.png", "images/e\u0301.png"],
     ["images/a.png", "images/a.png"],
+    // A long s and a final sigma, whose small letters differ. A Mac takes them for one.
+    ["athena-plugin.json", "athena-plugin.j\u017fon"],
+    ["images/\u03c3.png", "images/\u03c2.png"],
     // On one computer that is one folder, and on another two.
     ["images/a.png", "Images/b.png"],
     // A file and a folder.
@@ -52,12 +55,11 @@ test("a name that Athena leaves out or stops at is refused", () => {
 });
 
 test("a name or a path that is too long for a disk is refused", () => {
-  // Counted in bytes, of which this letter has three.
-  const deep = (count: number) => `${"a/".repeat(count)}ab`;
+  // A name counts in bytes, of which this letter has three, and a path in characters.
   for (const [right, wrong, words] of [
     [`images/${"图".repeat(85)}`, `images/${"图".repeat(86)}`, /a name of over 255 bytes$/],
     [`${"图".repeat(85)}/a`, `${"图".repeat(86)}/a`, /a name of over 255 bytes$/],
-    [deep(255), deep(256), /^a\/[a/]+… is a path of over 512 bytes$/],
+    ["图/".repeat(89) + "ab", "图/".repeat(89) + "abc", /^图\/[图/]+… is a path of over 180 char/],
   ] as const) {
     assert.deepEqual(entryProblems([right]), []);
     const [problem, ...more] = entryProblems([wrong]);
