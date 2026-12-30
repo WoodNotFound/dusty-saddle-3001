@@ -8,6 +8,7 @@ import {
 } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { PLUGIN_LANGUAGES } from "@phi-ai/athena-plugin-sdk/store-index";
 import { isOwnId, type Publisher } from "./names.mts";
+import { shown } from "./words.mts";
 
 /** Every plugin of the repository. One of the community is in the folder of its author. */
 export function pluginFolders(root: string, publisher: Publisher): string[] {
@@ -29,6 +30,14 @@ export const folderName = (root: string, folder: string): string =>
 export const communityId = (root: string, folder: string): string =>
   `community.${folderName(root, folder).split("/").slice(1).join(".")}`;
 
+/** What is wrong with the names of its folders alone, as `folderName` has it. */
+export const folderProblems = (folder: string): string[] =>
+  folder
+    .split("/")
+    .slice(1)
+    .filter((name) => !/^[a-z0-9][a-z0-9-]*$/.test(name))
+    .map((name) => `the folder ${shown(name)} may have only a-z, 0-9 and -`);
+
 /**
  * What is wrong with the id of a plugin and the names of its folders. Both the
  * check and the signing ask: a key is for the plugins of its repository alone.
@@ -39,10 +48,7 @@ export function idProblems(
   publisher: Publisher,
   id: string,
 ): string[] {
-  const [, ...names] = folderName(root, folder).split("/");
-  const problems = names
-    .filter((name) => !/^[a-z0-9][a-z0-9-]*$/.test(name))
-    .map((name) => `the folder ${name} may have only a-z, 0-9 and -`);
+  const problems = folderProblems(folderName(root, folder));
   if (publisher === "community") {
     const expected = communityId(root, folder);
     if (id !== expected) problems.push(`its id must be ${expected}`);

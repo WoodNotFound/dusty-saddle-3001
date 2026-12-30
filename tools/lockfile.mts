@@ -48,6 +48,79 @@ export function dependencyProblems(
   return [...problems];
 }
 
+export const TOOLS = "@phi-ai/athena-plugin-tools";
+
+export interface LockedTools {
+  problems: string[];
+  /** Where our package of the tools is from, and its checksum. */
+  tools?: { url: string; integrity: string };
+  /** The checksum of every other package, by its name and version. */
+  packages: Record<string, string>;
+  /** The same of what pnpm notes of itself. */
+  pnpm: Record<string, string>;
+}
+
+/**
+ * The same of the top of the community's repository, which has the tools and nothing
+ * else. What the tools bring is for whoever has their package to compare.
+ */
+export function readLockedTools(
+  manifest: string,
+  lockfile: string,
+  packagesFrom: readonly string[],
+): LockedTools {
+  const problems = new Set<string>();
+  const locked: LockedTools = { problems: [], packages: {}, pnpm: {} };
+  const sourceOf: SourceOf = (name, version) => {
+    if (name !== TOOLS)
+      return !name.startsWith("@phi-ai/") && NAME.test(name) && isVersion(version)
+        ? "npm"
+        : undefined;
+    const number = /-v(\d+\.\d+\.\d+)\//.exec(version)?.[1];
+    const file = `releases/download/tools-v${number}/athena-plugin-tools-${number}.tgz`;
+    return packagesFrom.some((one) => version === `https://github.com/${one}/${file}`)
+      ? "us"
+      : undefined;
+  };
+  const wanted = checkManifest(
+    manifest,
+    sourceOf,
+    (problem) => problems.add(`package.json: ${problem}`),
+    ["packageManager"],
+  );
+  const names = GROUPS.flatMap((group) => [...wanted[group].keys()]);
+  if (names.join() !== TOOLS) problems.add(`package.json: it must have ${TOOLS} and nothing else`);
+  const report: Report = (problem) => problems.add(`pnpm-lock.yaml: ${problem}`);
+  try {
+    const documents = documentsOf(lockfile);
+    const own = documents.pop();
+    checkDocument(own, ["settings"], sourceOf, report, (importer, targets) => {
+      only(importer, GROUPS, "importers", report);
+      for (const group of GROUPS) checkImporter(importer[group], wanted[group], targets, report);
+    });
+    for (const pnpm of documents) checkPnpmDocument(pnpm, sourceOf, report);
+    // Only what has the right form can be read further.
+    if (!problems.size) {
+      locked.pnpm = Object.assign({}, ...documents.map(checksumsOf));
+      for (const [id, integrity] of Object.entries(checksumsOf(own)))
+        if (id.startsWith(`${TOOLS}@`))
+          locked.tools = { url: id.slice(TOOLS.length + 1), integrity };
+        else locked.packages[id] = integrity;
+    }
+  } catch (error) {
+    report((error as Error).message);
+  }
+  return { ...locked, problems: [...problems] };
+}
+
+const checksumsOf = (document: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(
+      (document as { packages?: Record<string, { resolution: { integrity: string } }> }).packages ??
+        {},
+    ).map(([id, { resolution }]) => [id, resolution.integrity]),
+  );
+
 /**
  * What pnpm gets of a lockfile without problems. It is written anew, so pnpm reads
  * nothing in another way than it was checked, and without the part about pnpm itself.
@@ -109,6 +182,7 @@ function checkManifest(
   text: string,
   sourceOf: SourceOf,
   report: Report,
+  more: readonly string[] = [],
 ): Record<(typeof GROUPS)[number], Wanted> {
   const wanted = { dependencies: new Map(), devDependencies: new Map() };
   let value: unknown;
@@ -123,11 +197,13 @@ function checkManifest(
     return wanted;
   }
   for (const field of Object.keys(value))
-    if (!["name", "private", "type", ...GROUPS].includes(field))
+    if (!["name", "private", "type", ...GROUPS, ...more].includes(field))
       report(`${shown(field)} may not be there`);
   const { name = "", private: isPrivate = true, type = "module" } = value;
   if (typeof name !== "string") report("name must be a text");
   if (isPrivate !== true) report("private must be true");
+  if (more.includes("packageManager") && !isPackageManager(value.packageManager))
+    report("packageManager must be an exact pnpm");
   if (type !== "module" && type !== "commonjs") report('type must be "module" or "commonjs"');
   for (const group of GROUPS) {
     const own = value[group] ?? {};
@@ -148,6 +224,10 @@ function checkManifest(
   }
   return wanted;
 }
+
+const isPackageManager = (value: unknown): boolean =>
+  value === undefined ||
+  (typeof value === "string" && /^pnpm@\d+\.\d+\.\d+(?:\+sha512\.[0-9a-f]{128})?$/.test(value));
 
 /** What pnpm notes about itself when a package.json names its version. */
 function checkPnpmDocument(document: unknown, sourceOf: SourceOf, report: Report): void {

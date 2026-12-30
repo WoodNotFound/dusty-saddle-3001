@@ -10,6 +10,7 @@ athena-plugin test plugins/ada/example    # of the community: installs it alone,
 athena-plugin test --all
 athena-plugin check                       # packs all and compares them with the releases
 athena-plugin check --static              # of the community: reads the files alone
+athena-plugin rules --pr <number> --commit <commit> [--result <file>]   # may it be merged?
 athena-plugin release build <work>        # collects what is published, packs what is new
 athena-plugin sign <work> --other-blocked <file>   # with the private key in PLUGIN_SIGNING_KEY
 athena-plugin publish <upload|ready> <work> --other-blocked <file>
@@ -113,6 +114,46 @@ An `athena-plugin.json` is at most 64 KB, and a plugin has one icon.
 `check` packs a plugin with its `SOURCE.json` too, and makes the list with it and the newest
 published versions, so that it finds what would stop a release: a package or a list that is
 too long.
+
+### Pull requests
+
+`rules` says whether a pull request may be merged. It is started in a checkout of `main` as
+it is now, asks GitHub for the pull request, and only reads it out of git: nothing of it is
+checked out, installed or run. `main` decides who may do what, never the pull request:
+
+- `maintainers.json` has us: `[{ "login": "someone", "id": 1234567 }]`.
+- `plugins/<author>/owners.json` has the owners of the plugins there:
+  `{ "owners": [{ "login": "someone", "id": 1234567 }] }`.
+
+Only the number counts, which `https://api.github.com/users/<login>` has. A login can become
+somebody else's.
+
+| Who                                         | May change                                                                                            | Needs the approval of        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------- |
+| An owner                                    | one plugin of theirs, or `owners.json` alone                                                          | one of us                    |
+| A new author                                | a new folder `plugins/<their login in small letters>`, with one plugin and an `owners.json` with them | one of us                    |
+| Anybody else                                | one plugin                                                                                            | one of its owners, one of us |
+| One of us, from a branch of this repository | everything                                                                                            | nobody                       |
+
+With the label `organization confirmed` a new folder may have another name, and with
+`high risk` two of us have to approve. An approval counts as long as the plugin and the list
+of its owners are the same as in the commit it was given for.
+
+A plugin needs a higher version than on `main` and than any that is published. It may not
+have the name or the icon of one of ours; a name that is only close is a note for whoever
+reviews it. A plugin that is deleted needs every released version in `blocked.json`.
+
+New tools come in a pull request of their own. `package.json` and `pnpm-lock.yaml` at the top
+have `@phi-ai/athena-plugin-tools` and nothing else, from a stable release of one of
+`packagesFrom`. `release/` has the files of that package's `release/`, to the byte, without
+`locked.json`, which has the checksums of all that the tools bring with them:
+
+```json
+{ "packages": { "esbuild@0.28.2": "sha512-…" }, "pnpm": { "pnpm@12.15.0": "sha512-…" } }
+```
+
+`release/status.mjs` writes the result to the commit as the status `rules`, together with a
+digest of all that the rules went by.
 
 ## Packing
 

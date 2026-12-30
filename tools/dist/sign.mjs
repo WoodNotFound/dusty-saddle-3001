@@ -1932,15 +1932,21 @@ var downloadUrl = (repository, id, version) => `https://github.com/${repository.
 // tools/plugins.mts
 import { globSync } from "node:fs";
 import path2 from "node:path";
+
+// tools/words.mts
+var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
+var harmless = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
+
+// tools/plugins.mts
 function pluginFolders(root, publisher) {
   const folders = publisher === "phi" ? "plugins/*" : "plugins/*/*";
   return globSync(`${folders}/athena-plugin.json`, { cwd: root }).map((file) => path2.join(root, path2.dirname(file))).sort();
 }
 var folderName = (root, folder) => path2.relative(root, folder).split(path2.sep).join("/");
 var communityId = (root, folder) => `community.${folderName(root, folder).split("/").slice(1).join(".")}`;
+var folderProblems = (folder) => folder.split("/").slice(1).filter((name) => !/^[a-z0-9][a-z0-9-]*$/.test(name)).map((name) => `the folder ${shown(name)} may have only a-z, 0-9 and -`);
 function idProblems(root, folder, publisher, id) {
-  const [, ...names] = folderName(root, folder).split("/");
-  const problems = names.filter((name) => !/^[a-z0-9][a-z0-9-]*$/.test(name)).map((name) => `the folder ${name} may have only a-z, 0-9 and -`);
+  const problems = folderProblems(folderName(root, folder));
   if (publisher === "community") {
     const expected = communityId(root, folder);
     if (id !== expected) problems.push(`its id must be ${expected}`);
@@ -2183,12 +2189,6 @@ var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 import { createPublicKey as createPublicKey2 } from "node:crypto";
 import { readFile as readFile3 } from "node:fs/promises";
 import path4 from "node:path";
-
-// tools/words.mts
-var shown = (text) => /[\p{C}\ufffd]/u.test(text) ? JSON.stringify(text) : text;
-var harmless = (text) => text.replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(/^[^\S\n]*(?=::)/gm, "| ").replaceAll("##[", "## [");
-
-// tools/online.mts
 async function readKeys(root, { publisher, branch }) {
   const file = JSON.parse(await readFile3(path4.join(root, "keys.json"), "utf8"));
   const keysOf = (name) => {

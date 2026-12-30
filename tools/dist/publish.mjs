@@ -1916,14 +1916,14 @@ function readPackage({ url, bytes }) {
   const manifestText = manifestIn(url, unzipped);
   const manifest = readManifest(manifestText);
   const { id, version, engines, meta, contributes } = manifest;
-  const shown = new Map(
+  const shown2 = new Map(
     [...files].filter(([name]) => SHOWN.test(name)).sort(([a], [b]) => a < b ? -1 : 1)
   );
   const icon = meta.icon && files.get(meta.icon);
   if (icon) {
-    shown.delete("icon.svg");
-    shown.delete("icon.png");
-    shown.set(meta.icon.endsWith(".svg") ? "icon.svg" : "icon.png", icon);
+    shown2.delete("icon.svg");
+    shown2.delete("icon.png");
+    shown2.set(meta.icon.endsWith(".svg") ? "icon.svg" : "icon.png", icon);
   }
   const offers = [...new Set(providersOf(manifest).flatMap((item) => item.offers ?? []))];
   const [source] = contributes.sources ?? [];
@@ -1934,7 +1934,7 @@ function readPackage({ url, bytes }) {
     id,
     manifest,
     manifestText,
-    shown,
+    shown: shown2,
     stands: {
       kind: pluginKind(manifest),
       ...source && "service" in source && { service: source.service },
@@ -1953,7 +1953,7 @@ function readPackage({ url, bytes }) {
       ...offers.length && { offers },
       ...givenToPlugin.length && { givenToPlugin },
       package: { url, size: bytes.length, sha256: sha256(bytes) },
-      files: Object.fromEntries([...shown].map(([name, content]) => [name, sha256(content)]))
+      files: Object.fromEntries([...shown2].map(([name, content]) => [name, sha256(content)]))
     }
   };
 }
