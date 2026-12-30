@@ -103,9 +103,16 @@ three were reviewed and committed. After a change of `tools/sign.mts`,
 The check of a pull request compares them. `tools/dist/status.mjs` is for the community's
 repository alone.
 
+A job takes what another one made by the number that GitHub gave the artifact, never by
+its name. The code that **Test** runs can put something else under the same name; the
+number is gone then, and the run stops. No job keeps packages for another run either, and
+none that has a key or may write installs any. `tools/workflows.test.ts` reads all
+workflows for this.
+
 Until the last step people have the list from before. When a step fails, start
 the failed jobs again: a package that is there already is used again when it is
-the same, and stops the run when it is not. Only the run of the newest commit on
+the same, and stops the run when it is not. When a download says that the number of an
+artifact was not found, start all jobs again. Only the run of the newest commit on
 its branch goes through, and no list replaces a newer one, so an old run that is
 started again cannot free a blocked version.
 
