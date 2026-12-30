@@ -428,7 +428,7 @@ describe("the three packages", { concurrency: true }, () => {
       assert.deepEqual(await refused(args), {
         code: 2,
         stdout: "",
-        usage: ["Usage:", "athena-plugin", "<check|package|test|release|sign|publish>"],
+        usage: ["Usage:", "athena-plugin", "<check|package|test|rules|merge|release|sign|publish>"],
       });
   });
 
