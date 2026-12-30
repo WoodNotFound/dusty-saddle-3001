@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { openIndex, sealIndex } from "@phi-ai/athena-plugin-sdk/package-format";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
+import { build } from "esbuild";
 import { buildPackage, PACKAGES, type PackageName } from "./build-packages.mts";
 import type { GhState } from "./fake-gh";
 import { git, MODEL_MANIFEST, MODEL_PLUGIN, testKeys, writePlugin } from "./fixtures";
@@ -47,6 +48,8 @@ const addressOf = (name: PackageName, version: string) =>
 let work: string;
 let root: string;
 let github: FakeGitHub;
+/** What stands in for GitHub in a command, and for `gh`. */
+let standIns: string;
 let env: NodeJS.ProcessEnv;
 const signing = testKeys();
 // Those of a `before` would run right after it.
@@ -255,10 +258,22 @@ before(async () => {
   const clean = Object.entries(process.env).filter(
     ([name]) => !/^(?:npm_|pnpm_|GITHUB_|GH_|GIT_|PLUGIN_|NODE_)/i.test(name),
   );
-  const online = pathToFileURL(path.join(import.meta.dirname, "fake-online.ts")).href;
+  // As plain JavaScript: with tsx beside it, a command would run that needs TypeScript.
+  standIns = path.join(work, "stand-ins");
+  await build({
+    entryPoints: ["fake-online.ts", "fake-gh.ts"],
+    absWorkingDir: import.meta.dirname,
+    outdir: standIns,
+    outExtension: { ".js": ".mjs" },
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: "node24",
+    logLevel: "silent",
+  });
   env = {
     ...Object.fromEntries(clean),
-    NODE_OPTIONS: `--import=${import.meta.resolve("tsx")} --import=${online}`,
+    NODE_OPTIONS: `--import=${pathToFileURL(path.join(standIns, "fake-online.mjs")).href}`,
     FAKE_ONLINE: path.join(work, "online.json"),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -285,6 +300,9 @@ async function copyRelease(): Promise<void> {
 
 test("one plugin of each kind is checked, tested and packed, each with its own dependencies", async () => {
   assert.deepEqual(await readdir(path.join(root, "node_modules/@phi-ai")), ["athena-plugin-tools"]);
+  // Nothing went into the pnpm of whoever runs the tests.
+  const installed = await realpath(path.join(root, "node_modules", TOOLS));
+  assert.ok(installed.startsWith(await realpath(tmpdir())), installed);
   assert.equal(await says(["check"]), "Every plugin can be published.\n");
   await says(["check", "--static"]);
   const passed = (await says(["test", "--all"])).trim().split("\n");
@@ -343,7 +361,7 @@ test("a pull request is held to the rules, and merged with gh", async (t) => {
   const known: GhState = { github, meanwhile: "nothing", polls: 1, calls: [] };
   await writeFile(state, JSON.stringify(known));
   const gh = path.join(folder, "gh");
-  const script = path.join(import.meta.dirname, "fake-gh.ts");
+  const script = path.join(standIns, "fake-gh.mjs");
   await writeFile(gh, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   await chmod(gh, 0o755);
   await says(["merge", "--pr", "7", "--commit", head], {

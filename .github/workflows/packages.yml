@@ -38,6 +38,10 @@ jobs:
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm test
+      # The package of the tools has them. Two pull requests that each passed the check
+      # can leave old ones behind.
+      - name: The committed steps are made from their sources
+        run: pnpm build:dist --check
 
   build:
     if: vars.PUBLISH_PLUGINS == 'true' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')

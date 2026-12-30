@@ -368,10 +368,11 @@ test("a broken key file is replaced, and the command says so", async (t) => {
   assert.match(printed.errors, /local-store-key\.pem had no usable key.*PHI_PLUGIN_STORE_KEYS/);
 });
 
-test("a wrong port gets the usage, with the port it takes by itself", async (t) => {
+test("a wrong port gets the usage, with the port it takes by itself and all else", async (t) => {
   const { printed, end } = await start(t, await workspace(t), { args: ["--port", "none"] });
   assert.deepEqual(await end, [2, null]);
-  assert.match(printed.errors, /--port 28791/);
+  for (const option of ["--port 28791", "--for-parent", "--root <repository>"])
+    assert.ok(printed.errors.includes(option), option);
 });
 
 const FOR_PARENT = { args: ["--for-parent"], stdin: "pipe" } as const;

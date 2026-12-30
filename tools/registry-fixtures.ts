@@ -77,8 +77,17 @@ export async function openRegistry(
   });
   // GitHub is asked through a proxy, which has a certificate of its own for it.
   const [key, cert] = [path.join(work, "key"), path.join(work, "cert")];
-  const options = "req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=github.com";
-  await run("openssl", [...options.split(" "), "-keyout", key, "-out", cert]);
+  const about = path.join(work, "about-cert");
+  // Of a server and of nobody who signs for others, or pnpm would not take it.
+  const settings = {
+    req: "prompt = no\ndistinguished_name = name\nx509_extensions = more",
+    name: "CN = github.com",
+    more: "basicConstraints = CA:FALSE\nsubjectAltName = DNS:github.com",
+  };
+  const parts = Object.entries(settings).map(([name, lines]) => `[${name}]\n${lines}\n`);
+  await writeFile(about, parts.join(""));
+  const options = "req -x509 -newkey rsa:2048 -nodes -days 2 -config".split(" ");
+  await run("openssl", [...options, about, "-keyout", key, "-out", cert]);
   const github = createTlsServer(
     { key: await readFile(key), cert: await readFile(cert) },
     (request, response) => {
@@ -109,7 +118,8 @@ export async function openRegistry(
       ...(realNpm ? [] : [`registry=http://127.0.0.1:${portOf(npm)}/`]),
       `https-proxy=http://127.0.0.1:${portOf(proxy)}`,
       `noproxy=127.0.0.1${realNpm ? ",registry.npmjs.org" : ""}`,
-      "strict-ssl=false",
+      // For that address alone: npm still has to show a certificate that everybody trusts.
+      `//github.com/:cafile=${cert}`,
     ].join("\n"),
   );
   // Of a Mac, and of the others. Whoever has these loosens nothing with them.
@@ -121,7 +131,10 @@ export async function openRegistry(
         "minimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n",
     );
   }
-  const before = { HOME: process.env.HOME, COREPACK_HOME: process.env.COREPACK_HOME };
+  const { HOME, COREPACK_HOME, PNPM_HOME } = process.env;
+  const before = { HOME, COREPACK_HOME, PNPM_HOME };
+  // It says where the store is, whatever the home.
+  delete process.env.PNPM_HOME;
   // Where corepack has the pnpm that is used here too.
   process.env.COREPACK_HOME ??= path.join(homedir(), ".cache", "node", "corepack");
   process.env.HOME = home;

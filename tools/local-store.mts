@@ -242,7 +242,7 @@ export async function main(argv: string[]): Promise<void> {
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     console.error(
-      `Usage: local-store [--port ${DEFAULT_PORT}] [--for-parent] [<plugin folder>...]`,
+      `Usage: local-store [--port ${DEFAULT_PORT}] [--for-parent] [--root <repository>] [<plugin folder>...]`,
     );
     process.exit(2);
   }

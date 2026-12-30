@@ -99,3 +99,18 @@ test("a job with a key or a right to write installs nothing", () => {
       if (uses) assert.match(uses, /^actions\//, where);
     }
 });
+
+test("a package is released only when the committed steps are what their sources give", () => {
+  // The package of the tools has them. Two pull requests that each passed can leave old ones.
+  const releases = jobs.filter(({ job }) =>
+    job.steps.some(({ run }) => run?.includes("gh release create")),
+  );
+  assert.ok(releases.length);
+  for (const { where, job, others } of releases)
+    assert.ok(
+      needsOf(job).some((name) =>
+        others[name]!.steps.some(({ run }) => run?.trim() === "pnpm build:dist --check"),
+      ),
+      where,
+    );
+});
