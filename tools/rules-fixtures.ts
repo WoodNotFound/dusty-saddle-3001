@@ -1,4 +1,5 @@
 /** The community's repository with a main and pull requests, for the tests of the rules. */
+import { execFileSync } from "node:child_process";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -50,6 +51,58 @@ export const official = buildIndex({
   serial: 1,
   publishedAt: "2026-01-01T00:00:00.000Z",
 }).index;
+
+/** One line of `git ls-tree`: what a tree has in it. */
+export interface TreeEntry {
+  mode: string;
+  sha: string;
+  name: string;
+}
+
+/**
+ * A commit after `head` whose folder `folder` has this in it, made by hand: so it can hold
+ * what no checkout makes. An entry of the same name is replaced.
+ */
+export function commitByHand(
+  root: string,
+  head: string,
+  folder: string,
+  ...entries: TreeEntry[]
+): string {
+  const mktree = (own: readonly TreeEntry[]) =>
+    execFileSync("git", ["-C", root, "mktree"], {
+      input: own
+        .map(({ mode, sha, name }) => `${mode} ${isTree(mode) ? "tree" : "blob"} ${sha}\t${name}\n`)
+        .join(""),
+      encoding: "utf8",
+    }).trim();
+  const build = (tree: string | undefined, [name, ...below]: readonly string[]): string => {
+    const own: TreeEntry[] = tree
+      ? git(root, "ls-tree", tree)
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => {
+            const [about = "", file = ""] = line.split("\t");
+            const [mode = "", , sha = ""] = about.split(" ");
+            return { mode, sha, name: file };
+          })
+      : [];
+    const more =
+      name === undefined
+        ? entries
+        : [{ mode: "040000", sha: build(own.find((one) => one.name === name)?.sha, below), name }];
+    return mktree([
+      ...own.filter((one) => !more.some((other) => other.name === one.name)),
+      ...more,
+    ]);
+  };
+  const tree = build(git(root, "rev-parse", `${head}^{tree}`), folder ? folder.split("/") : []);
+  return git(root, "commit-tree", tree, "-p", head, "-m", "By hand");
+}
+const isTree = (mode: string) => mode === "040000";
+/** The tree of a folder with nothing in it, which git never makes itself. */
+export const emptyTree = (root: string): string =>
+  execFileSync("git", ["-C", root, "mktree"], { input: "", encoding: "utf8" }).trim();
 
 export async function setupRules(t: TestContext) {
   const root = await workspace(t);

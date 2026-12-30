@@ -1,7 +1,17 @@
 /** The files of a plugin as a commit has them. Nothing here runs any of them. */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, readlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
 import { entryKey, entryProblems } from "./entries.mts";
@@ -15,9 +25,11 @@ export interface GitFile {
   sha: string;
 }
 
-interface Entry extends Omit<GitFile, "mode"> {
-  mode: GitFile["mode"] | "040000";
+/** A file, or a folder with everything in it. */
+export interface GitEntry extends Omit<GitFile, "mode"> {
+  mode: GitFile["mode"] | typeof FOLDER;
 }
+export const FOLDER = "040000";
 
 /** Every file of the commit; of a folder, with the paths from there. */
 export async function gitFiles(
@@ -36,7 +48,38 @@ export async function treeOf(
   folder: string,
 ): Promise<string | undefined> {
   const [entry] = await list(repository, [], commit, folder.replace(/\/+$/, ""));
-  return entry?.mode === "040000" ? entry.sha : undefined;
+  return entry?.mode === FOLDER ? entry.sha : undefined;
+}
+
+/** Every file and folder of the commit. Only a folder's own id tells all that is in it. */
+export const gitEntries = (repository: string, commit: string): Promise<GitEntry[]> =>
+  list(repository, ["-r", "-t"], commit);
+
+/**
+ * The folders of the commit that git itself would not make of its files, or check out: one
+ * with an empty folder in it, with a file of an odd mode, or with a name that leads out of
+ * it. No list of files shows these, and still the folder has another id than before.
+ */
+export async function strangeFolders(repository: string, commit: string): Promise<string[]> {
+  const work = await mkdtemp(path.join(tmpdir(), "git-index-"));
+  try {
+    const env = { GIT_INDEX_FILE: path.join(work, "index") };
+    const files = await git(repository, ["ls-tree", "-r", "-z", "--full-tree", commit]);
+    // As strict as on a Mac and on Windows, wherever this runs.
+    const strict = ["-c", "core.protectHFS=true", "-c", "core.protectNTFS=true"];
+    await git(repository, [...strict, "update-index", "-z", "--index-info"], files, env);
+    const made = (await git(repository, ["write-tree"], "", env)).toString().trim();
+    const right = new Set((await gitEntries(repository, made)).map(({ path, sha }) => sha + path));
+    const wrong = (await gitEntries(repository, commit))
+      .filter(({ mode, path, sha }) => mode === FOLDER && !right.has(sha + path))
+      .map((folder) => folder.path);
+    const top = (await git(repository, ["rev-parse", `${commit}^{tree}`])).toString().trim();
+    if (!wrong.length && top !== made) return ["the top of the repository"];
+    // The folders above are wrong only for what is in them.
+    return wrong.filter((one) => !wrong.some((other) => other.startsWith(`${one}/`)));
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 async function list(
@@ -44,7 +87,7 @@ async function list(
   options: readonly string[],
   tree: string,
   ...paths: string[]
-): Promise<Entry[]> {
+): Promise<GitEntry[]> {
   const args = ["-z", "--full-tree", ...options, "--end-of-options", tree, ...paths];
   const stdout = await git(repository, ["ls-tree", ...args]);
   return stdout
@@ -54,7 +97,7 @@ async function list(
     .map((line) => {
       const [about, name] = [line.slice(0, line.indexOf("\t")), line.slice(line.indexOf("\t") + 1)];
       const [mode, , sha] = about.split(" ");
-      return { path: name, mode: mode as Entry["mode"], sha: sha! };
+      return { path: name, mode: mode as GitEntry["mode"], sha: sha! };
     });
 }
 
@@ -62,12 +105,13 @@ async function list(
 export async function git(
   repository: string,
   args: readonly string[],
-  input = "",
+  input: string | Uint8Array = "",
+  more: NodeJS.ProcessEnv = {},
 ): Promise<Buffer> {
   const { PLUGIN_SIGNING_KEY: _, GITHUB_TOKEN: _1, GH_TOKEN: _2, ...env } = process.env;
   const running = promisify(execFile)("git", args, {
     cwd: repository,
-    env,
+    env: { ...env, ...more },
     encoding: "buffer",
     maxBuffer: Infinity,
   });

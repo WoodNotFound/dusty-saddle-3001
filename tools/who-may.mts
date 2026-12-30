@@ -32,7 +32,7 @@ export async function mayChange(asked: Asked): Promise<Answer> {
   const [plugin] = changes.plugins;
   const author = plugin ? authorIn(plugin) : changes.owners[0]!;
   const place = `plugins/${shown(author)}`;
-  const isNew = !(await treeOf(asked.repository, pull.base, `plugins/${author}`));
+  const isNew = !(await gitFiles(asked.repository, pull.base, `plugins/${author}`)).length;
   if (isNew) {
     const problem = await firstProblem(asked, author);
     return problem ? { refused: problem } : approvals(asked, author, []);
@@ -66,7 +66,7 @@ async function outsideOf({ repository, pull, changes }: Asked): Promise<string |
   const manifest = plugin && (await textIn(repository, pull.head, `${plugin}/athena-plugin.json`));
   if (before.length && manifest === undefined) return "only we delete or rename a plugin";
   const authors = new Set([...owners, ...plugins.map(authorIn)]);
-  const isNew = !(await treeOf(repository, pull.base, `plugins/${[...authors][0]}`));
+  const isNew = !(await gitFiles(repository, pull.base, `plugins/${[...authors][0]}`)).length;
   if (authors.size > 1 || (plugin && owners.length && !isNew))
     return "a pull request changes a plugin or owners.json, not both";
   return undefined;

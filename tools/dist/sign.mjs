@@ -27,7 +27,7 @@
 // SOFTWARE.
 // tools/sign.mts
 import { createPrivateKey } from "node:crypto";
-import { mkdir as mkdir2, readFile as readFile5, rm, writeFile as writeFile2 } from "node:fs/promises";
+import { mkdir as mkdir2, readFile as readFile5, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
 import path6 from "node:path";
 import { parseArgs } from "node:util";
 
@@ -2324,7 +2324,16 @@ function mayReplace(online, next, keys) {
 // tools/git-files.mts
 import { execFile } from "node:child_process";
 import { createHash as createHash2 } from "node:crypto";
-import { lstat, mkdir, readdir as readdir2, readFile as readFile4, readlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir as readdir2,
+  readFile as readFile4,
+  readlink,
+  rm,
+  writeFile
+} from "node:fs/promises";
 import path5 from "node:path";
 import { isDeepStrictEqual as isDeepStrictEqual2, promisify } from "node:util";
 
@@ -2332,13 +2341,14 @@ import { isDeepStrictEqual as isDeepStrictEqual2, promisify } from "node:util";
 var entryKey = (name) => name.normalize("NFC").toLowerCase();
 
 // tools/git-files.mts
+var FOLDER = "040000";
 async function gitFiles(repository, commit, folder) {
   const tree = folder === void 0 ? commit : await treeOf(repository, commit, folder);
   return tree === void 0 ? [] : await list(repository, ["-r"], tree);
 }
 async function treeOf(repository, commit, folder) {
   const [entry] = await list(repository, [], commit, folder.replace(/\/+$/, ""));
-  return entry?.mode === "040000" ? entry.sha : void 0;
+  return entry?.mode === FOLDER ? entry.sha : void 0;
 }
 async function list(repository, options, tree, ...paths) {
   const args = ["-z", "--full-tree", ...options, "--end-of-options", tree, ...paths];
@@ -2349,11 +2359,11 @@ async function list(repository, options, tree, ...paths) {
     return { path: name, mode, sha };
   });
 }
-async function git(repository, args, input = "") {
+async function git(repository, args, input = "", more = {}) {
   const { PLUGIN_SIGNING_KEY: _, GITHUB_TOKEN: _1, GH_TOKEN: _2, ...env } = process.env;
   const running = promisify(execFile)("git", args, {
     cwd: repository,
-    env,
+    env: { ...env, ...more },
     encoding: "buffer",
     maxBuffer: Infinity
   });
@@ -2456,7 +2466,7 @@ async function signRelease(options) {
   const gone = goneButNotBlocked(released, (id) => withSource.has(id), blocked);
   if (publisher === "community" && gone.length) throw new Error(gone.join("\n"));
   const signed = path6.join(work, "signed");
-  await rm(signed, { recursive: true, force: true });
+  await rm2(signed, { recursive: true, force: true });
   await mkdir2(signed, { recursive: true });
   for (const { file, bytes } of await packagesIn(work, "unsigned")) {
     const { id, version } = named2(file, bytes);
@@ -2490,7 +2500,7 @@ async function signRelease(options) {
   mayReplace(options.online, envelope, keys);
   refuseBlockedOffers(options.online, envelope, keys, repository, onAnyBranch);
   const site = path6.join(work, "site");
-  await rm(site, { recursive: true, force: true });
+  await rm2(site, { recursive: true, force: true });
   for (const [name, bytes] of [...files, ["index.json", Buffer.from(envelope)]]) {
     const target = path6.join(site, "v1", name);
     await mkdir2(path6.dirname(target), { recursive: true });

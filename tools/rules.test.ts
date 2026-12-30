@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { chmod, rename } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,6 +6,8 @@ import { git, ICON, manifestOf } from "./fixtures";
 import {
   ADA,
   BOB,
+  commitByHand,
+  emptyTree,
   EVE,
   OUR_ICON,
   owners,
@@ -130,18 +131,73 @@ test("a new author under a name that had plugins before is pointed out", async (
 
 test("a folder that leads elsewhere is refused before anything is written", async (t) => {
   const s = await setupRules(t);
-  // No checkout can make this one, so it is put into git by hand.
-  const plugin = git(s.root, "rev-parse", "main:plugins/ada");
-  const tree = (lines: string) =>
-    execFileSync("git", ["-C", s.root, "mktree"], { input: lines, encoding: "utf8" }).trim();
-  const plugins = tree(`${git(s.root, "ls-tree", "main:plugins")}\n040000 tree ${plugin}\t..\n`);
-  const top = git(s.root, "ls-tree", "main").replace(
-    /^040000 tree [0-9a-f]+\tplugins$/m,
-    `040000 tree ${plugins}\tplugins`,
+  const sha = git(s.root, "rev-parse", "main:plugins/ada");
+  const head = commitByHand(s.root, "main", "plugins", { mode: "040000", sha, name: ".." });
+  // Also one that is a way to write .git on Windows.
+  const blob = git(s.root, "rev-parse", "main:README.md");
+  const other = commitByHand(s.root, "main", "plugins/ada/notes/src", {
+    mode: "100644",
+    sha: blob,
+    name: "git~1",
+  });
+  only(
+    await s.check(other, WE, { byUs: true }),
+    /^plugins\/ada\/notes\/src is not as git makes it/,
   );
-  const head = git(s.root, "commit-tree", tree(`${top}\n`), "-p", "main", "-m", "Elsewhere");
-  const { problems } = await s.check(head, WE, { byUs: true });
-  assert.match(problems.join("\n"), /^plugins\/\.\.\/notes: the folder \.\. may have only/m);
+  only(
+    await s.check(head, WE, { byUs: true }),
+    /^plugins\/\.\.\/notes\/src is not as git makes it/,
+  );
+});
+
+test("nothing is changed in another plugin that no list of files shows", async (t) => {
+  const s = await setupRules(t);
+  const raised = await update(s);
+  const clock = "plugins/bob/clock";
+  const readme = git(s.root, "rev-parse", `main:${clock}/README.md`);
+  const empty = { mode: "040000", sha: emptyTree(s.root), name: "nothing" };
+  for (const [head, where] of [
+    [commitByHand(s.root, raised, clock, empty), `${clock}/nothing`],
+    [
+      commitByHand(s.root, raised, clock, { mode: "100664", sha: readme, name: "README.md" }),
+      clock,
+    ],
+    [commitByHand(s.root, raised, "plugins", { ...empty, name: "eve" }), "plugins/eve"],
+    [commitByHand(s.root, raised, "docs", empty), "docs/nothing"],
+  ] as const) {
+    // What the author changes for all to see is right.
+    assert.equal(git(s.root, "diff", "--name-only", raised, head), "");
+    for (const pull of [{ reviews: [s.by(WE, head)] }, { byUs: true }]) {
+      const { problems } = await s.check(head, pull.byUs ? WE : ADA, pull);
+      assert.equal(problems.length, 1, problems.join("\n") || `it passed: ${where}`);
+      assert.match(problems[0]!, /is not as git makes it/);
+      assert.ok(problems[0]!.includes(where), problems[0]);
+    }
+  }
+});
+
+test("a folder that is already wrong on main counts as changed once it is repaired", async (t) => {
+  const s = await setupRules(t);
+  const empty = { mode: "040000", sha: emptyTree(s.root), name: "nothing" };
+  const good = s.main();
+  for (const [folder, words] of [
+    ["plugins/bob/clock", /approval of one of the owners of plugins\/bob|one plugin/],
+    ["docs", /outside of a plugin: docs/],
+  ] as const) {
+    const wrong = commitByHand(s.root, good, folder, empty);
+    // Its files are those of main, and git makes the folders anew.
+    const tree = git(s.root, "rev-parse", `${good}^{tree}`);
+    const head = git(s.root, "commit-tree", tree, "-p", wrong, "-m", "Repair");
+    const { problems } = await s.check(head, ADA, { base: wrong, reviews: [s.by(WE, head)] });
+    assert.match(problems.join("\n"), words);
+  }
+  // Nor does an empty folder keep an author from a first plugin.
+  const taken = commitByHand(s.root, good, "plugins", { ...empty, name: "eve" });
+  const first = await s.change(async () => {
+    await s.add("eve/tasks");
+    await s.write({ "plugins/eve/owners.json": owners(EVE) });
+  }, taken);
+  passes(await s.check(first, EVE, { base: taken, reviews: [s.by(WE, first)] }));
 });
 
 test("somebody else changes a plugin when one of its owners and one of us approve", async (t) => {

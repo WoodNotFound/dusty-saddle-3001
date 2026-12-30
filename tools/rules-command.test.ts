@@ -5,14 +5,24 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import { sealIndex } from "@phi-ai/athena-plugin-sdk/package-format";
+import { sealIndex, signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
 import { unzipSync } from "fflate";
-import { git, testKeys, workspace } from "./fixtures";
+import { git, packageOf, testKeys, workspace } from "./fixtures";
 import { answer, emptyGitHub, FORK, HERE, now } from "./github-fixtures";
 import { sha256 } from "./index.mts";
 import { FROM_OURS, NAME } from "./release-fixtures";
 import { digestOf, readPull } from "./pull.mts";
-import { ADA, BOB, EVE, official, setupRules, WE, type Someone } from "./rules-fixtures";
+import {
+  ADA,
+  BOB,
+  commitByHand,
+  emptyTree,
+  EVE,
+  official,
+  setupRules,
+  WE,
+  type Someone,
+} from "./rules-fixtures";
 import type { RulesReport } from "./status.mts";
 
 // The command as rules.yml starts it, with git and GitHub on this computer.
@@ -283,4 +293,53 @@ test("no step before the package runs a line of a submission or asks for its fil
   const again = await s.run(["release", "build", work, "--root", s.checkout, "--branch", "main"]);
   assert.equal(again.status, 1);
   assert.match(again.stderr, /SHA-256|size|bytes/);
+});
+
+test("what the rules let through is published with a plugin of somebody else unchanged", async (t) => {
+  const s = await setup(t);
+  const raised = await s.change(() => s.add("ada/notes", "1.0.1"));
+  const nothing = { mode: "040000", sha: emptyTree(s.root), name: "nothing" };
+  const hidden = commitByHand(s.root, raised, "plugins/bob/clock", nothing);
+  const bytes = packageOf("community.bob.clock", "1.0.0", {
+    "SOURCE.json": JSON.stringify({
+      tree: git(s.root, "rev-parse", "main:plugins/bob/clock"),
+      kind: "model",
+    }),
+  });
+  const signed = signPackage(bytes, "primary", s.privateKeys.primary);
+  const url = "https://downloads.example.org/clock";
+  s.github.web[url] = Buffer.from(signed).toString("base64");
+  s.github.releases = [
+    {
+      id: 1,
+      tag_name: "community.bob.clock-v1.0.0",
+      draft: false,
+      assets: [
+        {
+          name: "community.bob.clock-1.0.0.athenapkg",
+          state: "uploaded",
+          digest: `sha256:${sha256(signed)}`,
+          browser_download_url: url,
+        },
+      ],
+    },
+  ];
+  const main = s.main();
+  for (const [head, isRight] of [
+    [raised, true],
+    [hidden, false],
+  ] as const) {
+    s.open(7, head, ADA);
+    s.approve(7, WE, head);
+    assert.equal((await s.rules(7, head)).status, isRight ? 0 : 1);
+    // As GitHub merges it.
+    const tree = git(s.root, "merge-tree", "--write-tree", main, head);
+    const merged = git(s.root, "commit-tree", tree, "-p", main, "-p", head, "-m", "Merge");
+    git(s.checkout, "fetch", "--quiet", "origin", merged);
+    git(s.checkout, "checkout", "--quiet", merged);
+    const { status, stderr } = await s.run(["check", "--static", "--root", s.checkout]);
+    assert.equal(status, isRight ? 0 : 1, stderr);
+    if (!isRight) assert.match(stderr, /plugins\/bob\/clock: it changed, but 1\.0\.0 is published/);
+    git(s.checkout, "checkout", "--quiet", main);
+  }
 });

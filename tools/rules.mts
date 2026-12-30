@@ -12,7 +12,7 @@ import { compareVersions, isMajorChange } from "@phi-ai/athena-plugin-sdk/versio
 import { authorIn, changesBetween, ownersFile, type Changes } from "./changes.mts";
 import { checkCommit } from "./check-files.mts";
 import { breakingChanges } from "./compatibility.mts";
-import { fileProblems, git, gitFiles, treeOf, writeFiles } from "./git-files.mts";
+import { fileProblems, git, gitFiles, strangeFolders, treeOf, writeFiles } from "./git-files.mts";
 import {
   goneButNotBlocked,
   identityIn,
@@ -100,6 +100,15 @@ export async function checkRules(input: {
   // Merged, it would be another state than the one that is checked here.
   if (!(await contains(repository, head, base)))
     return done(["it does not have the newest main: merge main into it"]);
+  const strange = await strangeFolders(repository, head);
+  if (strange.length)
+    return done(
+      strange.map(
+        (folder) =>
+          `${shown(folder)} is not as git makes it: it has an empty folder, a file of an odd ` +
+          "kind or a name that is not checked out",
+      ),
+    );
   const changes = await changesBetween(repository, base, head);
   const allowed = await mayChange({ repository, pull, changes });
   // Who may not change it at all needs no list of what else is wrong.
