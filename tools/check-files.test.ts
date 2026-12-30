@@ -75,7 +75,30 @@ test("a character that nobody sees is found in code", async (t) => {
     // Joined, or kept apart, as these are written.
     '"می\u200cخواهم क्\u200dष"',
     '"a\u00a0b 图 é e\u0301 ไทย"',
+    // A letter that is an emoji, and a flag that is written with a word in tags.
+    '"\u2139\ufe0f"',
+    '"\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}"',
+    // A word that ends in one, where no name of the code can be.
+    '"می\u200c"',
+    "'خواهم می\u200c '",
+    "`${a} خواهم می\u200c`",
+    '"خانه\u200c خواهم"',
+    "// می\u200c\n",
+    // Hebrew, and what ends the sentence.
+    '"\u05e9\u05dc\u05d5\u05dd\u200f"',
+    '"\u05e9\u05dc\u05d5\u05dd!\u200f"',
   ])
     assert.deepEqual(await found(text), [], text);
+  // Another name than without it, and a word in tags that nobody sees.
+  for (const text of [
+    "const نام\u200c = 1;",
+    "return نام\u200c;",
+    "f(نام\u200c, 1)",
+    "نام\u200c`a`",
+    '"a\u200f"',
+    '"\u05e9" + a\u200f',
+    '"\u{1f3f4}\u{e0068}\u{e0069}\u{e007f}"',
+  ])
+    assert.equal((await found(text)).length, 1, text);
   assert.deepEqual(await found("a\u200bb", "README.md"), []);
 });
