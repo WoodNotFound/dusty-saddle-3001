@@ -8,24 +8,26 @@
  * checked: it ends with 1 when the pull request has another one by now. rules.yml hands
  * the file on to status.mts, which says it to GitHub.
  */
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import type { StoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { changesBetween } from "./changes.mts";
-import { git, treeOf } from "./git-files.mts";
+import { git, gitFiles, readBlobs, treeOf } from "./git-files.mts";
 import { gitHubApi } from "./github-api.mts";
 import { githubReleases } from "./github.mts";
 import { identityIn } from "./index.mts";
 import { readRepository, type Repository } from "./names.mts";
 import { readOfficial } from "./official.mts";
 import { parseMaintainers, type Person } from "./people.mts";
-import { readPublished } from "./published.mts";
+import { readPublished, type Published } from "./published.mts";
 import { digestOf, readPull, type PullState } from "./pull.mts";
-import { checkRules, type PullRequest, type RulesResult } from "./rules.mts";
+import { checkRules, copyLists, type PullRequest, type RulesResult } from "./rules.mts";
+import { versionProblems } from "./static-check.mts";
 import type { RulesReport } from "./status.mts";
 import { textIn } from "./text-in.mts";
-import { harmless } from "./words.mts";
+import { harmless, shown } from "./words.mts";
 
 /** Who of these people is one of us. Whoever may write to the repository is not, by that alone. */
 export function pullRequestOf(state: PullState, maintainers: readonly Person[]): PullRequest {
@@ -80,7 +82,7 @@ async function check(
     // One that is gone approves nothing, which `checkRules` says.
     await fetchCommit(root, repository.name, commit).catch(() => {});
 
-  const { plugins } = await changesBetween(root, state.main, head);
+  const { plugins, others } = await changesBetween(root, state.main, head);
   const sources: { id: string; version: string }[] = [];
   let hasPlugin = false;
   for (const plugin of plugins) {
@@ -93,13 +95,10 @@ async function check(
       // Said by `checkRules`.
     }
   }
-  const published = await readPublished(
-    root,
-    repository,
-    githubReleases(repository),
-    path.join(root, ".cache", "releases"),
-    sources,
-  );
+  const releases = githubReleases(repository);
+  const publishedAs = (lists: string, all: typeof sources) =>
+    readPublished(lists, repository, releases, path.join(root, ".cache", "releases"), all);
+  const published = await publishedAs(root, sources);
   let official: StoreIndex | undefined;
   const why: string[] = [];
   // Blocking a plugin has to go on when our own lists do not.
@@ -109,7 +108,44 @@ async function check(
       return undefined;
     });
   const result = await checkRules({ repository: root, pull, published, official });
+  // Lists that cannot be read are said by then.
+  const signers = ["keys.json", "approved-packages.json"];
+  if (!result.problems.length && signers.some((name) => others.includes(name)))
+    result.problems.push(...(await signerProblems(root, head, publishedAs)));
   return { ...result, notes: [...result.notes, ...why] };
+}
+
+/**
+ * What `check` says of a version that is still here once the lists of `head` say whose
+ * signature counts. sign.mts would stop at it, and with it every release.
+ */
+async function signerProblems(
+  root: string,
+  head: string,
+  publishedAs: (lists: string, all: { id: string; version: string }[]) => Promise<Published>,
+): Promise<string[]> {
+  const work = await mkdtemp(path.join(tmpdir(), "rules-"));
+  try {
+    const lists = path.join(work, "head");
+    await copyLists(root, head, lists);
+    const files = (await gitFiles(root, head)).filter(({ path: file }) =>
+      /^plugins\/[^/]+\/[^/]+\/athena-plugin\.json$/.test(file),
+    );
+    const texts = await readBlobs(root, files);
+    const all = files.map((file, at) =>
+      identityIn(path.posix.dirname(file.path), texts[at]!.toString()),
+    );
+    const after = await publishedAs(lists, all);
+    return all.flatMap(({ id, version }, at) =>
+      after.unapproved?.some((item) => item.id === id && item.version === version)
+        ? versionProblems({ id, version, sha256: "" }, after).map(
+            (problem) => `${shown(path.posix.dirname(files[at]!.path))}: ${problem}`,
+          )
+        : [],
+    );
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
 }
 
 /** With all that came before it. Without the settings of anybody, or their password. */

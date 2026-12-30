@@ -456,3 +456,47 @@ test("what cannot be packed is taken back by us, and a block gets out with it", 
     ["community.ada.notes"],
   );
 });
+
+test("a key is replaced only with a word on every version that is still here", async (t) => {
+  const s = await setup(t);
+  const [notes, clock] = ["ada/notes", "bob/clock"].map((name) => s.release(name, "main"));
+  const { publicKeys } = testKeys();
+  const retired = Object.values(s.publicKeys);
+  const approval = (id: string, { bytes }: { bytes: Uint8Array }) => ({
+    id,
+    version: "1.0.0",
+    sha256: sha256(bytes),
+  });
+  const ofNotes = approval("community.ada.notes", notes!);
+  const ofClock = approval("community.bob.clock", clock!);
+  const problems = async (approved: object[], from?: string) => {
+    const head = await s.change(
+      () =>
+        s.write({
+          "keys.json": JSON.stringify({ main: { ...publicKeys, retired } }),
+          "approved-packages.json": JSON.stringify(approved),
+          // Nobody gets it any more, and its folder still has this version.
+          "blocked.json": JSON.stringify([
+            { id: ofNotes.id, versions: ["1.0.0"], reason: { en: "It lost keys." } },
+          ]),
+        }),
+      from,
+    );
+    s.open(7, head, WE, { head: { sha: head, repo: { id: HERE } } });
+    return (await s.rules(7, head)).report.problems;
+  };
+  const words =
+    "plugins/ada/notes: 1.0.0 is published and cannot be compared with: " +
+    "raise the major version, or name 1.0.0 in approved-packages.json if it is ours";
+  assert.deepEqual(await problems([ofClock]), [words]);
+  // An entry for another package names nothing.
+  assert.deepEqual(await problems([ofClock, { ...ofNotes, sha256: "0".repeat(64) }]), [words]);
+  assert.deepEqual(await problems([ofClock, ofNotes]), []);
+  // `check` says the same of the same commit.
+  await problems([ofClock]);
+  const head = s.github.pulls.at(-1)!.head.sha;
+  git(s.checkout, "fetch", "--quiet", "origin", head);
+  git(s.checkout, "checkout", "--quiet", head);
+  const { stderr } = await s.run(["check", "--static", "--root", s.checkout]);
+  assert.ok(stderr.split("\n").includes(words), stderr);
+});

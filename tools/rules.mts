@@ -192,7 +192,11 @@ async function settingsOf(repository: string, commit: string, into: string): Pro
 }
 
 /** Copies the lists, which the tools read from a folder. Returns those that are not there. */
-async function copyLists(repository: string, commit: string, into: string): Promise<string[]> {
+export async function copyLists(
+  repository: string,
+  commit: string,
+  into: string,
+): Promise<string[]> {
   await mkdir(into);
   const missing: string[] = [];
   for (const name of LISTS) {
