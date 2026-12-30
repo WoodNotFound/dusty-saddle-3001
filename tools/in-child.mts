@@ -56,14 +56,20 @@ const DO: { [K in keyof Answers]: (task: Extract<Task, { kind: K }>) => Promise<
     // A file without a test counts as one that passed, by its own name.
     let isEmpty = false;
     results.on("test:pass", ({ name }) => (isEmpty ||= name === file));
+    // A hook of the whole file that fails has that name too, and the summary leaves it out.
+    let isBroken = false;
+    results.on("test:fail", ({ name }) => (isBroken ||= name === file));
     for await (const text of results.compose(spec)) process.stdout.write(text);
     const { success, counts } = summary!;
     const { tests, passed, skipped, todo } = counts;
     const failed = tests - passed - skipped - todo;
-    if (!success)
+    if (!success || isBroken)
       throw new Error(
         failed ? `${failed} of ${tests} tests failed` : "an error came outside of a test",
       );
+    // The runner says nothing of an error that came once there was a test. It is loaded
+    // already, so nothing runs again: this only throws what it threw.
+    await load(file);
     if (!passed || isEmpty) throw new Error("no test passed: there has to be one");
     return { passed };
   },

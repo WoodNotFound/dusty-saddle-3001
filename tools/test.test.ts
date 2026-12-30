@@ -38,11 +38,14 @@ test("a file beside it", () =>
     "src/fixture.txt": "here",
     "tests/more.test.mts": HEAD + PASSES,
     "tests/plain.test.js": HEAD + PASSES,
+    // Run once: there would be a folder already.
+    "tests/once.test.js": `${HEAD}import { mkdirSync } from "node:fs";\nmkdirSync("once");\n${PASSES}`,
     "tests/no-test.ts": "throw new Error('nobody asked for this');",
   };
   assert.deepEqual((await run(t, files)).sort(), [
     "src/words.test.ts: 2 passed",
     "tests/more.test.mts: 1 passed",
+    "tests/once.test.js: 1 passed",
     "tests/plain.test.js: 1 passed",
   ]);
 });
@@ -60,6 +63,23 @@ test("a plugin whose tests do not say themselves that they passed fails", async 
     [
       `${PASSES}setTimeout(() => { throw new Error("it was late"); }, 50);`,
       /src\/index\.test\.ts: an error came outside of a test.*it was late/s,
+    ],
+    [`${PASSES}throw new Error("at the end");`, /src\/index\.test\.ts: .*at the end/],
+    [
+      `${PASSES}await new Promise((done) => setTimeout(done, 20));\nthrow new Error("at the end");`,
+      /src\/index\.test\.ts: .*at the end/,
+    ],
+    [
+      `${PASSES}Promise.reject(new Error("nobody waits"));`,
+      /src\/index\.test\.ts: an error came outside of a test.*nobody waits/s,
+    ],
+    [
+      `import { after } from "node:test";\n${PASSES}after(() => { throw new Error("no end"); });`,
+      /src\/index\.test\.ts: an error came outside of a test.*no end/s,
+    ],
+    [
+      `${PASSES}test("two", () => process.exit(0));\n${PASSES}`,
+      /src\/index\.test\.ts: it ended before/,
     ],
     [`${PASSES}test("two", () => process.exit(0));`, /src\/index\.test\.ts: it ended before/],
     [`${PASSES}process.exit(0);`, /src\/index\.test\.ts: it ended before/],
