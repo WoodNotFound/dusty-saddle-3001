@@ -75,20 +75,28 @@ async function bundleCode(
     format: "esm",
     platform: "node",
     target: "node24",
-    // CommonJS code of a dependency loads Node's modules with it.
-    banner: {
-      js: 'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);',
-    },
+    banner: BANNER,
     legalComments: "none",
     logLevel: "silent",
     metafile: true,
-    // Or a tsconfig.json above the folder would count.
-    ...(alone && { plugins: [onlyInside(root)], tsconfigRaw: "{}" }),
+    ...(alone && aloneIn(root)),
   });
   return Object.keys(metafile.inputs)
     .filter((file) => file !== "<stdin>")
     .map((file) => path.resolve(root, file));
 }
+
+/** CommonJS code of a dependency loads Node's modules with it. */
+export const BANNER = {
+  js: 'import { createRequire } from "node:module";\nconst require = createRequire(import.meta.url);',
+};
+
+/** For code of the community, which takes nothing from outside of its folder. */
+export const aloneIn = (folder: string) => ({
+  plugins: [onlyInside(folder)],
+  // Or a tsconfig.json above the folder would count.
+  tsconfigRaw: "{}",
+});
 
 /** Asked before a file is read, so that not even a message has a line of it. */
 const onlyInside = (folder: string): Plugin => ({

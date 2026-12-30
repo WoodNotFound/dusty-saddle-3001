@@ -22,6 +22,8 @@ import { unzipSync } from "fflate";
 import { buildPackage, PACKAGES, type PackageName } from "./build-packages.mts";
 import { manifestOf, testKeys, writePlugin } from "./fixtures";
 import { packPlugin } from "./pack.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
+import { FROM_OURS } from "./release-fixtures";
 import { readManifest } from "./plugins.mts";
 
 // What somebody can do who has the three packages and npm, but not this
@@ -426,8 +428,31 @@ describe("the three packages", { concurrency: true }, () => {
       assert.deepEqual(await refused(args), {
         code: 2,
         stdout: "",
-        usage: ["Usage:", "athena-plugin", "<check|package|release|sign|publish>"],
+        usage: ["Usage:", "athena-plugin", "<check|package|test|release|sign|publish>"],
       });
+  });
+
+  test("the packed tools install, test and pack a plugin of the community by itself", async () => {
+    const community = path.join(work, "community");
+    await write(community, "repository.json", {
+      publisher: "community",
+      name: "someone/plugins",
+      branches: { main: { site: "https://example.com/plugins/", tagPrefix: "" } },
+      ...FROM_OURS,
+    });
+    await writePlugin(community, "plugins/ada/notes", manifestOf("community.ada.notes"), {
+      ...NO_DEPENDENCIES,
+      "src/index.test.ts": 'import { test } from "node:test";\ntest("one", () => {});\n',
+    });
+    const athena = async (...args: string[]) => {
+      const root = ["--root", community];
+      return (await run(command(toolsOnly), [...args, ...root], { cwd: community, env })).stdout;
+    };
+    assert.equal(
+      await athena("test", "plugins/ada/notes"),
+      "plugins/ada/notes: src/index.test.ts: 1 passed\n",
+    );
+    assert.match(await athena("package", "plugins/ada/notes"), /^dist\/community\.ada\.notes-1/);
   });
 
   test("the tools have their own SDK, and a plugin has the one it depends on", async () => {

@@ -25,7 +25,7 @@ import { compareVersions, isMajorChange } from "@phi-ai/athena-plugin-sdk/versio
 import { checkFiles, type Problem } from "./check-files.mts";
 import { breakingChanges } from "./compatibility.mts";
 import { iconProblems } from "./icon.mts";
-import { githubReleases, type Releases } from "./github.mts";
+import { download, githubReleases, type Releases } from "./github.mts";
 import {
   blockedOffers,
   blockedOn,
@@ -63,7 +63,6 @@ import {
 import { committedTree, fileProblems, gitFiles } from "./git-files.mts";
 import { sourceProblems } from "./install.mts";
 import { packFor } from "./pack.mts";
-import { download } from "./release.mts";
 import { identityHere, sourceOf, treeHere, type PackageSource } from "./source.mts";
 import {
   communityId,

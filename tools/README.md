@@ -1,11 +1,13 @@
 # Athena plugin tools
 
-The command `athena-plugin` checks, packs, signs and publishes the plugins of a
+The command `athena-plugin` checks, tests, packs, signs and publishes the plugins of a
 repository:
 
 ```bash
 athena-plugin package plugins/example     # one plugin, into dist/
 athena-plugin package --all               # every plugin
+athena-plugin test plugins/ada/example    # of the community: installs it alone, runs its tests
+athena-plugin test --all
 athena-plugin check                       # packs all and compares them with the releases
 athena-plugin release build <work>        # collects what is published, packs what is new
 athena-plugin sign <work> --other-blocked <file>   # with the private key in PLUGIN_SIGNING_KEY
@@ -69,6 +71,35 @@ Only these and what the keys in use signed are listed. A lost key goes to `retir
 `keys.json`, which is for the list that is online alone. As long as one is there, `primary`
 may be empty, and `--key backup` signs. A release that the lost key signed and that is not
 named is left out with a warning, whatever its id.
+
+### A plugin and its dependencies
+
+Each plugin has its own `package.json`, with nothing but `name`, `private`, `type`,
+`dependencies` and `devDependencies`, and its own `pnpm-lock.yaml`. Every version is exact
+and from npm, except our SDK and shared code, which come as a `.tgz` from a release of one
+of `packagesFrom`. Files that begin with a dot, `node_modules`, `dist`,
+`pnpm-workspace.yaml`, `tsconfig.json`, `jsconfig.json`, links and submodules may not be in
+the folder.
+
+`package`, `test`, `check`, `release build` and `pnpm local-store` copy the folder and
+install there with pnpm 12.15.0, which has to be the `pnpm` in `PATH`. No script of a
+package runs, and a package that is less than a day old on npm stops the install; a day
+later the same lockfile passes. A package is made only from the copy and what is installed
+in it. A dependency without a license file needs one in `licenses/<package>.txt` of the
+plugin.
+
+All but `release build` then start the package in a process of its own: `activate()` has to
+return, and everything that the manifest declares has to be registered. `test` also runs
+each `*.test.ts` in such a process. Types are not checked. These processes get no variable
+but `PATH` and an empty `HOME` and `TMPDIR`, yet **they are no jail**: a plugin has the
+rights of whoever starts them. So let nothing secret be there, and hand on no file from a
+run that started a plugin.
+
+`release build` starts none. It writes `SOURCE.json` into each package, with the git tree of
+the plugin's folder and the kind of the plugin. So it needs a commit without changes in that
+folder. A version that is published is compared by that tree: it is neither read, installed
+nor packed again, also when the tools have changed. `package --all` and `test --all` leave
+it out too.
 
 ## Packing
 

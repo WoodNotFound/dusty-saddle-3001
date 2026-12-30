@@ -19,6 +19,7 @@ import { commit } from "../tools/fixtures";
 import { packFor } from "../tools/pack.mts";
 import { pluginFolders } from "../tools/plugins.mts";
 import { lock, openRegistry } from "../tools/registry-fixtures";
+import { testPlugin } from "../tools/test.mts";
 
 // The example of docs/source-plugins.md. Its own tests are beside its code.
 
@@ -68,6 +69,11 @@ test("the example is none of the plugins that are checked and published", () => 
 test("the example passes the check of plugins where an author would have it", async () => {
   assert.deepEqual(pluginFolders(work, "community"), [own]);
   assert.deepEqual(await checkPlugins(work, COMMUNITY, { versions: new Map(), plugins: [] }), []);
+});
+
+test("the tests of the example pass with what it has installed itself", async () => {
+  const passed = await testPlugin(COMMUNITY.packagesFrom, own, { cache: path.join(work, "cache") });
+  assert.match(passed.join(), /^src\/index\.test\.ts: [1-9]\d* passed$/);
 });
 
 test("the package of the example is installed and starts", async (t) => {

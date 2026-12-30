@@ -8,12 +8,15 @@ type Command = { main(argv: string[]): Promise<void> };
 const COMMANDS: Record<string, () => Promise<Command>> = {
   check: () => import("./check.mts"),
   package: () => import("./pack.mts"),
+  test: () => import("./test.mts"),
   release: () => import("./release.mts"),
   sign: () => import("./sign.mts"),
   publish: () => import("./publish.mts"),
 };
 
 const [name = "", ...argv] = process.argv.slice(2);
+// Where child.mts runs code of a plugin. Nobody types it, so nobody is told of it.
+if (name === "in-child") COMMANDS[name] = () => import("./in-child.mts");
 if (!Object.hasOwn(COMMANDS, name)) {
   console.error(
     `Usage: athena-plugin <${Object.keys(COMMANDS).join("|")}> … [--root <repository>]`,

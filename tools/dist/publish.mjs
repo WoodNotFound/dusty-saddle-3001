@@ -31,94 +31,6 @@ import path4 from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
-// tools/github.mts
-function githubReleases(repository, ask = fetch, token = process.env.GITHUB_TOKEN, commit = process.env.GITHUB_SHA) {
-  const api = `https://api.github.com/repos/${repository.name}/releases`;
-  const send = async (url, init = {}) => {
-    const response = await ask(url, {
-      ...init,
-      headers: {
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        ...token && { authorization: `Bearer ${token}` },
-        ...init.headers
-      }
-    });
-    if (!response.ok)
-      throw new Error(
-        `GitHub answered ${response.status} to ${init.method ?? "GET"} ${new URL(url).pathname}`
-      );
-    return response;
-  };
-  const all = async () => {
-    const found = [];
-    for (let page = 1; ; page++) {
-      const response = await send(`${api}?per_page=100&page=${page}`);
-      const items = await response.json();
-      found.push(...items);
-      if (items.length < 100) return found;
-    }
-  };
-  let listed;
-  const packageOf = (release) => release.assets.find(({ name, state }) => name.endsWith(".athenapkg") && state === "uploaded");
-  return {
-    async tags() {
-      const releases = await (listed = all());
-      return releases.filter((release) => !release.draft && packageOf(release)).map((release) => release.tag_name);
-    },
-    async read(tag) {
-      const release = (await (listed ??= all())).find(
-        (item) => !item.draft && item.tag_name === tag
-      );
-      const asset = release && packageOf(release);
-      if (!asset) return void 0;
-      const digest = asset.digest?.replace(/^sha256:/, "");
-      if (!digest) throw new Error(`GitHub has no digest for ${asset.name}`);
-      return {
-        name: asset.name,
-        sha256: digest,
-        bytes: async () => {
-          const response = await ask(asset.browser_download_url);
-          if (!response.ok) throw new Error(`${asset.name} answered ${response.status}`);
-          return new Uint8Array(await response.arrayBuffer());
-        }
-      };
-    },
-    async create(tag, name, bytes) {
-      for (const left of await all())
-        if (left.draft && left.tag_name === tag)
-          await send(`${api}/${left.id}`, { method: "DELETE" });
-      const json = { "content-type": "application/json" };
-      const draft = await (await send(api, {
-        method: "POST",
-        headers: json,
-        body: JSON.stringify({
-          tag_name: tag,
-          name: tag,
-          draft: true,
-          // Not as `target_commitish`: a workflow's token may not use a commit
-          // whose workflows are not those of the default branch.
-          ...commit && { body: `Made from ${commit}.` }
-        })
-      })).json();
-      const upload = new URL(draft.upload_url.replace(/\{.*$/, ""));
-      upload.searchParams.set("name", name);
-      await send(upload.href, {
-        method: "POST",
-        headers: { "content-type": "application/octet-stream" },
-        body: new Blob([new Uint8Array(bytes)])
-      });
-      await send(`${api}/${draft.id}`, {
-        method: "PATCH",
-        headers: json,
-        body: JSON.stringify({ draft: false, make_latest: "false" })
-      });
-      listed = void 0;
-      return tag;
-    }
-  };
-}
-
 // tools/index.mts
 import { createHash } from "node:crypto";
 import { readdir, readFile as readFile2 } from "node:fs/promises";
@@ -2087,6 +1999,94 @@ async function packagesIn(work, folder) {
   );
 }
 var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+// tools/github.mts
+function githubReleases(repository, ask = fetch, token = process.env.GITHUB_TOKEN, commit = process.env.GITHUB_SHA) {
+  const api = `https://api.github.com/repos/${repository.name}/releases`;
+  const send = async (url, init = {}) => {
+    const response = await ask(url, {
+      ...init,
+      headers: {
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+        ...token && { authorization: `Bearer ${token}` },
+        ...init.headers
+      }
+    });
+    if (!response.ok)
+      throw new Error(
+        `GitHub answered ${response.status} to ${init.method ?? "GET"} ${new URL(url).pathname}`
+      );
+    return response;
+  };
+  const all = async () => {
+    const found = [];
+    for (let page = 1; ; page++) {
+      const response = await send(`${api}?per_page=100&page=${page}`);
+      const items = await response.json();
+      found.push(...items);
+      if (items.length < 100) return found;
+    }
+  };
+  let listed;
+  const packageOf = (release) => release.assets.find(({ name, state }) => name.endsWith(".athenapkg") && state === "uploaded");
+  return {
+    async tags() {
+      const releases = await (listed = all());
+      return releases.filter((release) => !release.draft && packageOf(release)).map((release) => release.tag_name);
+    },
+    async read(tag) {
+      const release = (await (listed ??= all())).find(
+        (item) => !item.draft && item.tag_name === tag
+      );
+      const asset = release && packageOf(release);
+      if (!asset) return void 0;
+      const digest = asset.digest?.replace(/^sha256:/, "");
+      if (!digest) throw new Error(`GitHub has no digest for ${asset.name}`);
+      return {
+        name: asset.name,
+        sha256: digest,
+        bytes: async () => {
+          const response = await ask(asset.browser_download_url);
+          if (!response.ok) throw new Error(`${asset.name} answered ${response.status}`);
+          return new Uint8Array(await response.arrayBuffer());
+        }
+      };
+    },
+    async create(tag, name, bytes) {
+      for (const left of await all())
+        if (left.draft && left.tag_name === tag)
+          await send(`${api}/${left.id}`, { method: "DELETE" });
+      const json = { "content-type": "application/json" };
+      const draft = await (await send(api, {
+        method: "POST",
+        headers: json,
+        body: JSON.stringify({
+          tag_name: tag,
+          name: tag,
+          draft: true,
+          // Not as `target_commitish`: a workflow's token may not use a commit
+          // whose workflows are not those of the default branch.
+          ...commit && { body: `Made from ${commit}.` }
+        })
+      })).json();
+      const upload = new URL(draft.upload_url.replace(/\{.*$/, ""));
+      upload.searchParams.set("name", name);
+      await send(upload.href, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream" },
+        body: new Blob([new Uint8Array(bytes)])
+      });
+      await send(`${api}/${draft.id}`, {
+        method: "PATCH",
+        headers: json,
+        body: JSON.stringify({ draft: false, make_latest: "false" })
+      });
+      listed = void 0;
+      return tag;
+    }
+  };
+}
 
 // tools/online.mts
 import { createPublicKey as createPublicKey2 } from "node:crypto";

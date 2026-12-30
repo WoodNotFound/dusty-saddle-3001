@@ -1,0 +1,86 @@
+import assert from "node:assert/strict";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import { manifestOf, workspace, writePlugin, type Files } from "./fixtures";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
+import { testPlugin } from "./test.mts";
+
+// The tests of a community plugin, each file in a process of its own.
+
+const HEAD = 'import assert from "node:assert/strict";\nimport { test } from "node:test";\n';
+const PASSES = 'test("one", () => assert.ok(true));\n';
+
+async function run(t: TestContext, files: Files, timeout?: number): Promise<string[]> {
+  const root = await workspace(t);
+  await writePlugin(root, "notes", manifestOf("community.ada.notes"), {
+    ...NO_DEPENDENCIES,
+    ...files,
+  });
+  const folder = path.join(root, "notes");
+  const before = await readdir(folder, { recursive: true });
+  try {
+    return await testPlugin([], folder, { cache: path.join(root, "cache"), timeout });
+  } finally {
+    assert.deepEqual(await readdir(folder, { recursive: true }), before);
+  }
+}
+
+test("the tests of a plugin run from its TypeScript, wherever they are", async (t) => {
+  const files = {
+    "src/words.ts": 'export type Word = string;\nexport const word: Word = "yes";\n',
+    "src/words.test.ts": `${HEAD}import { readFileSync } from "node:fs";
+import { word, type Word } from "./words";
+test("a word", () => assert.equal(word satisfies Word, "yes"));
+test("a file beside it", () =>
+  assert.equal(readFileSync(new URL("./fixture.txt", import.meta.url), "utf8"), "here"));
+`,
+    "src/fixture.txt": "here",
+    "tests/more.test.mts": HEAD + PASSES,
+    "tests/plain.test.js": HEAD + PASSES,
+    "tests/no-test.ts": "throw new Error('nobody asked for this');",
+  };
+  assert.deepEqual((await run(t, files)).sort(), [
+    "src/words.test.ts: 2 passed",
+    "tests/more.test.mts: 1 passed",
+    "tests/plain.test.js: 1 passed",
+  ]);
+});
+
+test("a plugin whose tests do not say themselves that they passed fails", async (t) => {
+  const file = "src/index.test.ts";
+  for (const [code, words] of [
+    [undefined, /^Error: it has no test: /],
+    ["", /src\/index\.test\.ts: no test passed/],
+    ['test.skip("one", () => {});', /src\/index\.test\.ts: no test passed/],
+    [
+      'test("one", () => assert.ok(false, "it broke"));',
+      /src\/index\.test\.ts: 1 of 1 .*it broke/s,
+    ],
+    [`${PASSES}test("two", () => process.exit(0));`, /src\/index\.test\.ts: it ended before/],
+    [`${PASSES}process.exit(0);`, /src\/index\.test\.ts: it ended before/],
+    [
+      `${PASSES}test("two", async () => { console.log("# pass 2"); process.exit(0); });`,
+      /it ended/,
+    ],
+    [`import "../../secret";`, /secret/],
+    ["this is no code", /src\/index\.test\.ts/],
+  ] as const)
+    await assert.rejects(
+      run(t, { [file]: code === undefined ? undefined : HEAD + code }),
+      words,
+      code,
+    );
+  const never = 'test("one", () => new Promise((done) => setTimeout(done, 1e9)));';
+  await assert.rejects(run(t, { [file]: HEAD + never }, 5000), /not done after 5 seconds/);
+});
+
+test("the package has to start too, whatever its tests say", async (t) => {
+  await assert.rejects(
+    run(t, {
+      "tests/a.test.ts": HEAD + PASSES,
+      "src/index.ts": "export const plugin = { manifest: {}, activate() { process.exit(0); } };",
+    }),
+    /it ended before it was done/,
+  );
+});

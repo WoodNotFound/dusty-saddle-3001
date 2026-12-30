@@ -24,12 +24,21 @@ import { zipSync, type Zippable } from "fflate";
 import { pluginKind } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { MAX_PACKAGE_BYTES } from "@phi-ai/athena-plugin-sdk/package-format";
 import { bundlePlugin } from "./bundle.mts";
+import { githubReleases } from "./github.mts";
+import { startPackage } from "./start.mts";
 import { entryKey, entryProblems } from "./entries.mts";
 import { sha256 } from "./index.mts";
 import { refuseOutside } from "./inside.mts";
 import { installPlugin } from "./install.mts";
 import { licensesOf } from "./licenses.mts";
-import { readOrigin, readPublisher, type Origin } from "./names.mts";
+import {
+  readOrigin,
+  readPublisher,
+  readRepository,
+  type Origin,
+  type Publisher,
+} from "./names.mts";
+import { notPublished } from "./new-plugins.mts";
 import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
 import { SOURCE_FILE, sourceText } from "./source.mts";
 
@@ -63,7 +72,7 @@ export interface PackOptions {
   /** Where downloaded files are kept, by their SHA-256. */
   cache: string;
   fetch?: typeof fetch;
-  /** Whether to run the code once, to see that it loads. */
+  /** Whether to run the code once, to see that it loads. Of the community it is started. */
   load?: boolean;
   /** Ends an install that is going on. */
   signal?: AbortSignal;
@@ -90,7 +99,14 @@ export async function packFor(
       origin.packagesFrom,
       options.signal,
     );
-    return await packPlugin(copy, out, { ...options, alone: true });
+    const packed = await packPlugin(copy, out, { ...options, alone: true });
+    if (options.load !== false)
+      await startPackage(packed.file, options).catch(async (error: Error) => {
+        // So a package that cannot start is never made.
+        await rm(packed.file);
+        throw new Error(`it cannot be started: ${error.message}`, { cause: error });
+      });
+    return packed;
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -289,6 +305,13 @@ async function filesIn(folder: string, except: readonly string[] = []): Promise<
   return found.sort();
 }
 
+async function allFolders(root: string, publisher: Publisher): Promise<string[]> {
+  if (publisher === "phi") return pluginFolders(root, publisher);
+  // Those that did not change may be too old for the tools of today.
+  const repository = await readRepository(root, "main");
+  return notPublished(root, repository, githubReleases(repository));
+}
+
 export async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -300,13 +323,13 @@ export async function main(argv: string[]): Promise<void> {
     },
   });
   const root = path.resolve(values.root);
-  const sources = values.all ? pluginFolders(root, await readPublisher(root)) : positionals;
-  if (!sources.length) {
+  if (!values.all && !positionals.length) {
     console.error("Usage: package <plugin folder>... | --all [--out <folder>]");
     process.exit(2);
   }
   const out = path.resolve(values.out ?? path.join(root, "dist"));
   const origin = await readOrigin(root);
+  const sources = values.all ? await allFolders(root, await readPublisher(root)) : positionals;
   for (const source of sources) {
     const packed = await packFor(origin, source, out, {
       cache: path.join(root, ".cache", "assets"),

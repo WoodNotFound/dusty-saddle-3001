@@ -1,3 +1,6 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { sha256 } from "./index.mts";
 import type { Repository } from "./names.mts";
 
 export interface Releases {
@@ -121,4 +124,20 @@ export function githubReleases(
       return tag;
     },
   };
+}
+
+/** The package of a release, which is kept in `cache` by its checksum. */
+export async function download(
+  release: { sha256: string; bytes(): Promise<Uint8Array> },
+  tag: string,
+  cache: string,
+): Promise<Uint8Array> {
+  const kept = path.join(cache, release.sha256);
+  const before = await readFile(kept).catch(() => undefined);
+  if (before && sha256(before) === release.sha256) return before;
+  const bytes = await release.bytes();
+  if (sha256(bytes) !== release.sha256) throw new Error(`the download of ${tag} is damaged`);
+  await mkdir(cache, { recursive: true });
+  await writeFile(kept, bytes);
+  return bytes;
 }

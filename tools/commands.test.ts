@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -234,6 +234,67 @@ for (const lost of [false, true])
     await publish("1.0.0");
     await publish("1.0.1");
   });
+
+test("the commands need no plugin in the community's repository, but a word on which", async (t) => {
+  const { root, run, forCommunity } = await repository(t);
+  await forCommunity();
+  await rm(path.join(root, "plugins"), { recursive: true });
+  for (const args of [["package", "--all"], ["test", "--all"], ["check"]]) {
+    const { status, stderr } = await run(args);
+    assert.equal(status, 0, stderr);
+  }
+  for (const name of ["package", "test"]) {
+    const { status, stderr } = await run([name]);
+    assert.equal(status, 2);
+    assert.match(stderr, new RegExp(`^Usage: ${name} <plugin folder>`));
+  }
+});
+
+test("package and test of all community plugins leave out what is published as it is", async (t) => {
+  const { root, run, work, forCommunity } = await repository(t);
+  await forCommunity();
+  const add = (name: string, version: string, test = 'test("one", () => {});') =>
+    writePlugin(root, `plugins/ada/${name}`, manifestOf(`community.ada.${name}`, version), {
+      ...NO_DEPENDENCIES,
+      "src/index.test.ts": `import { test } from "node:test";\n${test}`,
+    });
+  const done = async (...args: string[]) => {
+    const { status, stdout, stderr } = await run(args);
+    assert.equal(status, 0, stderr);
+    return stdout;
+  };
+  const out = path.join(root, "out");
+  // Nobody asks whether these pass today.
+  await add("notes", "1.0.0", "process.exit(0);");
+  commit(root, "plugins");
+  for (const args of [
+    ["release", "build", work],
+    ["sign", work],
+    ["publish", "upload", work],
+  ])
+    await done(...args);
+  await add("clock", "1.0.0");
+  assert.match(
+    await done("test", "--all"),
+    /^plugins\/ada\/clock: src\/index\.test\.ts: 1 passed$/m,
+  );
+  const packed = await done("package", "--all", "--out", out);
+  assert.match(packed, /community\.ada\.clock-1\.0\.0\.athenapkg/);
+  assert.doesNotMatch(packed, /notes/);
+  const { status, stderr } = await run(["test", path.join(root, "plugins/ada/notes")]);
+  assert.equal(status, 1);
+  assert.match(stderr, /^plugins\/ada\/notes: src\/index\.test\.ts: it ended before it was done/m);
+  // One that cannot start is no package.
+  await add("clock", "1.0.1");
+  await writeFile(
+    path.join(root, "plugins/ada/clock/src/index.ts"),
+    "export const plugin = { manifest: {}, activate() { throw new Error('not today'); } };",
+  );
+  const refused = await run(["package", "--all", "--out", out]);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /not today/);
+  assert.deepEqual(await readdir(out), ["community.ada.clock-1.0.0.athenapkg"]);
+});
 
 test("what is for two branches is refused in the community's repository", async (t) => {
   const { root, run, work, forCommunity } = await repository(t);
