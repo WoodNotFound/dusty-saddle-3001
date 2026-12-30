@@ -122,6 +122,7 @@ test("a package ends with whoever started it", async (t) => {
   );
   const command = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), starts], {
     stdio: "ignore",
+    env: { ...process.env, TMPDIR: root },
   });
   const end = once(command, "exit");
   while (!existsSync(pid)) await sleep(50);

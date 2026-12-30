@@ -82,6 +82,15 @@ test("a release says what a package was made from, and nothing else does", async
   assert.equal(sourceIn(await readFile(our)), undefined);
 });
 
+test("a release starts no plugin, which could change the package of another one", async (t) => {
+  const s = await setup(t, COMMUNITY);
+  await s.add("ada/notes");
+  const code = "export const plugin = { manifest: {}, activate() { throw new Error('it ran'); } };";
+  await writeFile(path.join(s.root, FOLDER, "src/index.ts"), code);
+  await s.build();
+  assert.match((await check(s)).join(), /it cannot be started: it ran/);
+});
+
 test("a release is made from a commit alone", async (t) => {
   const s = await setup(t, COMMUNITY);
   await s.add("ada/notes");
