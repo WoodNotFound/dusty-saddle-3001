@@ -1,12 +1,9 @@
 /** The names of the files of a package, held to what Athena does when it unpacks one. */
 import { MAX_PACKAGE_FILES } from "@phi-ai/athena-plugin-sdk/package-format";
+import { shown } from "./words.mts";
 
 /** Two names with the same key are one file, or one folder, on many computers. */
 export const entryKey = (name: string): string => name.normalize("NFC").toLowerCase();
-
-/** A name as it can be said: one of a stranger could begin a line of its own. */
-export const shown = (name: string): string =>
-  /[\p{C}\ufffd]/u.test(name) ? JSON.stringify(name) : name;
 
 /** What stops Athena, or is another file on another computer. Folders count as well. */
 export function entryProblems(files: readonly string[]): string[] {

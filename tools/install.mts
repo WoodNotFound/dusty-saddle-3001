@@ -1,0 +1,92 @@
+/**
+ * Installs what a community plugin depends on, in a copy of its folder. No code of
+ * the plugin or of a package runs, and pnpm sees nothing of the repository.
+ */
+import { execFile } from "node:child_process";
+import { copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { promisify } from "node:util";
+import { fileProblems, filesOnDisk } from "./git-files.mts";
+import { dependencyProblems, lockfileToInstall, PNPM } from "./lockfile.mts";
+import { quoted } from "./words.mts";
+
+const [MANIFEST, LOCKFILE] = ["package.json", "pnpm-lock.yaml"] as const;
+
+/** All that pnpm is told of this process: where things are, and how to reach npm. */
+const NEEDED = [
+  "PATH HOME TMPDIR COREPACK_HOME".split(" "),
+  "HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy".split(" "),
+].flat();
+
+const OPTIONS = [
+  "--frozen-lockfile",
+  "--ignore-scripts",
+  "--ignore-workspace",
+  "--ignore-pnpmfile",
+  // What follows is so by itself, unless whoever runs this has other settings.
+  // A package that is new on npm may be a stolen one, until somebody has noticed.
+  "--config.minimum-release-age=1440",
+  // The files are the plugin's alone, so its tests cannot change them for others.
+  "--config.enable-global-virtual-store=false",
+  "--config.package-import-method=clone-or-copy",
+  "--config.update-notifier=false",
+];
+
+/**
+ * Copies the folder to `into`, which must not be there yet, and installs there, once
+ * neither its files nor `dependencyProblems` say anything against it. Returns the copy.
+ */
+export async function installPlugin(
+  folder: string,
+  into: string,
+  packagesFrom: readonly string[],
+): Promise<string> {
+  const files = await filesOnDisk(folder);
+  const problems = fileProblems(files);
+  for (const name of [MANIFEST, LOCKFILE])
+    if (!files.some((file) => file.path === name)) problems.push(`${name} is missing`);
+  if (problems.length) throw new Error(problems.join("; "));
+  const read = (name: string) => readFile(path.join(folder, name), "utf8");
+  const [manifest, lockfile] = [await read(MANIFEST), await read(LOCKFILE)];
+  problems.push(...dependencyProblems(manifest, lockfile, packagesFrom));
+  if (problems.length) throw new Error(problems.join("; "));
+
+  await mkdir(into);
+  const copy = await realpath(into);
+  for (const { path: name } of files) {
+    await mkdir(path.dirname(path.join(copy, name)), { recursive: true });
+    await copyFile(path.join(folder, name), path.join(copy, name));
+  }
+  // Both as they were read, so that pnpm does not read them in another way.
+  await writeFile(
+    path.join(copy, MANIFEST),
+    JSON.stringify({ ...JSON.parse(manifest), packageManager: `pnpm@${PNPM}` }),
+  );
+  await writeFile(path.join(copy, LOCKFILE), lockfileToInstall(lockfile));
+  const version = (await pnpm(copy, ["--version"])).trim();
+  if (version !== PNPM)
+    throw new Error(`pnpm ${PNPM} is needed to install a plugin, and here it is ${version}`);
+  await pnpm(copy, ["install", ...OPTIONS]);
+  return copy;
+}
+
+async function pnpm(cwd: string, args: readonly string[]): Promise<string> {
+  const env = Object.fromEntries(
+    NEEDED.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])),
+  );
+  // Or it would want to add itself to the lockfile, which may not change.
+  env.pnpm_config_pm_on_fail = "ignore";
+  try {
+    const { stdout } = await promisify(execFile)("pnpm", args, {
+      cwd,
+      env,
+      timeout: 10 * 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return stdout;
+  } catch (error) {
+    const { code, stdout = "", stderr = "" } = error as { [name: string]: string | undefined };
+    if (code === "ENOENT") throw new Error(`pnpm ${PNPM} is needed to install a plugin`);
+    throw new Error(`pnpm could not install it:\n${quoted(`${stdout}\n${stderr}`)}`);
+  }
+}

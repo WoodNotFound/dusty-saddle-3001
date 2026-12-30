@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, readlink } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { entryKey, entryProblems, shown } from "./entries.mts";
+import { entryKey, entryProblems } from "./entries.mts";
+import { shown } from "./words.mts";
 
 /** A file as the commit has it: so a link shows as one, whatever the checkout made of it. */
 export interface GitFile {

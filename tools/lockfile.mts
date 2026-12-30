@@ -4,7 +4,7 @@
  */
 import { isVersion } from "@phi-ai/athena-plugin-sdk/version";
 import { parseAllDocuments, stringify } from "yaml";
-import { shown } from "./entries.mts";
+import { shown } from "./words.mts";
 
 /** The pnpm that installs a plugin, and whose lockfiles are read here: that of our repository. */
 export const PNPM = "12.15.0";

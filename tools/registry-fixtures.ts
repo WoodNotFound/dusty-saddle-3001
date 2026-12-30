@@ -106,6 +106,14 @@ export async function openRegistry(t: Pick<TestContext, "after">): Promise<Regis
       "strict-ssl=false",
     ].join("\n"),
   );
+  // Of a Mac, and of the others. Whoever has these loosens nothing with them.
+  for (const folder of ["Library/Preferences/pnpm", ".config/pnpm"]) {
+    await mkdir(path.join(home, folder), { recursive: true });
+    await writeFile(
+      path.join(home, folder, "config.yaml"),
+      "fetchRetries: 0\nminimumReleaseAge: 0\nenableGlobalVirtualStore: true\npackageImportMethod: hardlink\n",
+    );
+  }
   const before = { HOME: process.env.HOME, COREPACK_HOME: process.env.COREPACK_HOME };
   // Where corepack has the pnpm that is used here too.
   process.env.COREPACK_HOME ??= path.join(homedir(), ".cache", "node", "corepack");
@@ -162,6 +170,12 @@ export async function tarball(files: Files): Promise<Uint8Array> {
   }
 }
 
+/** The files that say the dependencies of a plugin without any. */
+export const NO_DEPENDENCIES = {
+  "package.json": '{ "private": true, "type": "module" }',
+  "pnpm-lock.yaml": "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n",
+};
+
 /**
  * Has pnpm write the lockfile of a plugin, as its author would. With
  * `packageManager` in its package.json there are two documents in it.
@@ -174,7 +188,9 @@ export async function lock(folder: string, { twice = false } = {}): Promise<stri
       path.join(copy, "package.json"),
       JSON.stringify({ ...manifest, packageManager: `pnpm@${PNPM}` }),
     );
-    await run("pnpm", ["install", "--lockfile-only", "--ignore-workspace"], {
+    // On another computer: here pnpm would remember that it has seen the lockfile.
+    const cache = `--config.cache-dir=${path.join(copy, "cache")}`;
+    await run("pnpm", ["install", "--lockfile-only", "--ignore-workspace", cache], {
       cwd: copy,
       env: { ...process.env, ...(!twice && { pnpm_config_pm_on_fail: "ignore" }) },
       timeout: 30_000,
