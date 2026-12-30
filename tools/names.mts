@@ -70,6 +70,20 @@ async function readSettings(root: string): Promise<Settings> {
 export const readPublisher = async (root: string): Promise<Publisher> =>
   (await readSettings(root)).publisher;
 
+/** Whose a plugin is, and for the community where it may have our packages from. */
+export type Origin =
+  | { publisher: "phi" }
+  | { publisher: "community"; packagesFrom: readonly string[] };
+
+/** What packing asks for. A folder without repository.json is packed as ours is. */
+export async function readOrigin(root: string): Promise<Origin> {
+  const publisher = await readPublisher(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "phi" as const;
+    throw error;
+  });
+  return publisher === "phi" ? { publisher } : readRepository(root, "main");
+}
+
 /** Reads what is said of every branch, so that a mistake shows on any. */
 export async function readRepository(root: string, branch: Branch): Promise<Repository> {
   const settings = await readSettings(root);

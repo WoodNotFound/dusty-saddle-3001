@@ -1,7 +1,8 @@
-import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
+import { refuseOutside } from "./inside.mts";
 import { ENTRY, packedManifest } from "./plugins.mts";
 
 export interface BundledPlugin {
@@ -23,23 +24,31 @@ export async function bundlePlugin(
   options: {
     /** Whether to run the code once, to see that it loads. */
     load?: boolean;
+    /** The folder has all it needs, and a file from anywhere else is refused. */
+    alone?: boolean;
   } = {},
 ): Promise<BundledPlugin> {
-  const text = await readFile(path.join(source, "athena-plugin.json"), "utf8");
+  const file = path.join(source, "athena-plugin.json");
+  if (options.alone) await refuseOutside(source, [file]);
+  const text = await readFile(file, "utf8");
   const manifest = JSON.parse(text);
   await rm(target, { recursive: true, force: true });
   await mkdir(target, { recursive: true });
   const hasCode = manifest.main !== undefined;
-  const inputs = hasCode ? await bundleCode(source, target) : [];
+  const inputs = hasCode ? await bundleCode(source, target, options) : [];
   // So a package that cannot load is never made.
   if (hasCode && options.load !== false)
     await import(`${pathToFileURL(path.resolve(target, ENTRY)).href}?built=${Date.now()}`);
-  await copyFiles(source, target, manifest);
+  await copyFiles(source, target, manifest, options);
   await writeFile(path.join(target, "athena-plugin.json"), packedManifest(text));
   return { id: manifest.id, version: manifest.version, inputs };
 }
 
-async function bundleCode(source: string, target: string): Promise<string[]> {
+async function bundleCode(
+  source: string,
+  target: string,
+  { alone = false }: { alone?: boolean },
+): Promise<string[]> {
   const entry = path.join(target, ENTRY);
   const root = path.resolve(source);
   const { metafile } = await build({
@@ -73,17 +82,30 @@ async function bundleCode(source: string, target: string): Promise<string[]> {
     legalComments: "none",
     logLevel: "silent",
     metafile: true,
+    // Or a tsconfig.json above the folder would count.
+    ...(alone && { plugins: [onlyInside(root)], tsconfigRaw: "{}" }),
   });
   return Object.keys(metafile.inputs)
     .filter((file) => file !== "<stdin>")
     .map((file) => path.resolve(root, file));
 }
 
+/** Asked before a file is read, so that not even a message has a line of it. */
+const onlyInside = (folder: string): Plugin => ({
+  name: "only-inside",
+  setup: ({ onLoad }) =>
+    onLoad({ filter: /.*/ }, async ({ path: file }) => {
+      await refuseOutside(folder, [file]);
+      return undefined;
+    }),
+});
+
 /** What a package has besides its code and manifest. */
 async function copyFiles(
   source: string,
   target: string,
   manifest: { meta?: { icon?: string }; ui?: { entry?: string } },
+  { alone = false }: { alone?: boolean },
 ): Promise<void> {
   const names = (await readdir(source, { withFileTypes: true }))
     .filter((file) =>
@@ -101,10 +123,16 @@ async function copyFiles(
     if (folder === ".") throw new Error("ui.entry must be in a folder of its own");
     names.push(folder);
   }
-  for (const name of new Set(names))
-    await cp(path.join(source, name), path.join(target, name), {
-      recursive: true,
-    });
+  for (const name of new Set(names)) {
+    const from = path.join(source, name);
+    if (alone) {
+      await refuseOutside(source, [from]);
+      if ((await stat(from)).isDirectory())
+        for (const below of await readdir(from, { recursive: true }))
+          await refuseOutside(source, [path.join(from, below)]);
+    }
+    await cp(from, path.join(target, name), { recursive: true });
+  }
 }
 
 function inside(root: string, name: string): string {

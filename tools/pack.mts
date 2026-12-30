@@ -21,16 +21,25 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { zipSync, type Zippable } from "fflate";
-import { MAX_PACKAGE_BYTES, MAX_PACKAGE_FILES } from "@phi-ai/athena-plugin-sdk/package-format";
+import { MAX_PACKAGE_BYTES } from "@phi-ai/athena-plugin-sdk/package-format";
 import { bundlePlugin } from "./bundle.mts";
+import { entryKey, entryProblems } from "./entries.mts";
 import { sha256 } from "./index.mts";
+import { refuseOutside } from "./inside.mts";
+import { installPlugin } from "./install.mts";
 import { licensesOf } from "./licenses.mts";
-import { readPublisher } from "./names.mts";
+import { readOrigin, readPublisher, type Origin } from "./names.mts";
 import { pluginFolders, readManifest, readmeProblems } from "./plugins.mts";
 
 /** Git keeps every version of a file for ever, so a large one is downloaded. */
 const MAX_SOURCE_FILE_BYTES = 5 * 1024 * 1024;
 const ASSETS = "assets.json";
+/** The comment that a signature is: sdk/src/package-format.ts. */
+const SIGNATURE_BYTES = JSON.stringify({
+  format: 1,
+  key: "primary",
+  signature: Buffer.alloc(64).toString("base64"),
+}).length;
 
 export interface PackedPlugin {
   file: string;
@@ -48,17 +57,44 @@ interface Asset {
   executable: boolean;
 }
 
+export interface PackOptions {
+  /** Where downloaded files are kept, by their SHA-256. */
+  cache: string;
+  fetch?: typeof fetch;
+  /** Whether to run the code once, to see that it loads. */
+  load?: boolean;
+}
+
+/**
+ * Packs a plugin of ours, or one of the community, whose dependencies are installed for
+ * it alone. All that packs a plugin comes here.
+ */
+export async function packFor(
+  origin: Origin,
+  folder: string,
+  out: string,
+  options: PackOptions,
+): Promise<PackedPlugin> {
+  if (origin.publisher === "phi") return packPlugin(folder, out, options);
+  const work = await mkdtemp(path.join(tmpdir(), "athena-install-"));
+  try {
+    const copy = await installPlugin(folder, path.join(work, "plugin"), origin.packagesFrom);
+    return await packPlugin(copy, out, { ...options, alone: true });
+  } finally {
+    await rm(work, { recursive: true, force: true });
+  }
+}
+
 export async function packPlugin(
   source: string,
   out: string,
-  options: {
-    /** Where downloaded files are kept, by their SHA-256. */
-    cache: string;
-    fetch?: typeof fetch;
-    /** Whether to run the code once, to see that it loads. */
-    load?: boolean;
+  options: PackOptions & {
+    /** The folder is the copy of a community plugin: none of its code runs in here. */
+    alone?: boolean;
   },
 ): Promise<PackedPlugin> {
+  const { alone = false } = options;
+  if (alone) await refuseOutside(source, [path.join(source, "athena-plugin.json")]);
   const manifest = readManifest(await readFile(path.join(source, "athena-plugin.json"), "utf8"));
   const problems = await readmeProblems(source);
   if (problems.length) throw new Error(problems.join("; "));
@@ -66,8 +102,14 @@ export async function packPlugin(
   const stage = await mkdtemp(path.join(tmpdir(), "athena-pack-"));
   try {
     const folder = path.join(stage, "plugin");
-    const { inputs } = await bundlePlugin(source, folder, options);
-    await writeFile(path.join(folder, "LICENSES.txt"), await licensesOf(inputs));
+    const { inputs } = await bundlePlugin(source, folder, {
+      ...options,
+      ...(alone && { load: false }),
+    });
+    await writeFile(
+      path.join(folder, "LICENSES.txt"),
+      await licensesOf(inputs, alone ? source : undefined),
+    );
     await addAssets(source, folder, options);
     const zip = await zipFolder(folder);
     await mkdir(out, { recursive: true });
@@ -95,7 +137,7 @@ async function refuseLargeFiles(source: string): Promise<void> {
 async function addAssets(
   source: string,
   folder: string,
-  { cache, fetch: ask = fetch }: { cache: string; fetch?: typeof fetch },
+  { cache, fetch: ask = fetch, alone }: PackOptions & { alone?: boolean },
 ): Promise<void> {
   const text = await readFile(path.join(source, ASSETS), "utf8").catch(
     (error: NodeJS.ErrnoException) => {
@@ -104,12 +146,20 @@ async function addAssets(
     },
   );
   if (text === undefined) return;
+  if (alone) await refuseOutside(source, [path.join(source, ASSETS)]);
   await writeFile(path.join(folder, ASSETS), text);
-  const taken = new Set((await filesIn(folder)).map((file) => file.toLowerCase()));
-  for (const asset of parseAssets(text)) {
-    if (taken.has(asset.path.toLowerCase()))
+  const files = await filesIn(folder);
+  const taken = new Set([...files, "SOURCE.json"].map(entryKey));
+  const assets = parseAssets(text);
+  for (const asset of assets) {
+    if (taken.has(entryKey(asset.path)))
       throw new Error(`${ASSETS}: ${asset.path} is there already`);
-    taken.add(asset.path.toLowerCase());
+    taken.add(entryKey(asset.path));
+  }
+  // Before any is written, since one may take the place of another there.
+  const problems = entryProblems([...files, ...assets.map((asset) => asset.path)]);
+  if (problems.length) throw new Error(`${ASSETS}: ${problems.join("; ")}`);
+  for (const asset of assets) {
     const target = path.join(folder, asset.path);
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, await assetBytes(asset, cache, ask));
@@ -176,8 +226,8 @@ const isAsset = (bytes: Uint8Array, asset: Asset) =>
 /** The files by name, with one time and only the modes 0644 and 0755. */
 async function zipFolder(folder: string): Promise<Uint8Array> {
   const files = await filesIn(folder);
-  if (files.length > MAX_PACKAGE_FILES)
-    throw new Error(`the package has over ${MAX_PACKAGE_FILES} files`);
+  const problems = entryProblems(files);
+  if (problems.length) throw new Error(problems.join("; "));
   const entries: Zippable = {};
   let size = 0;
   for (const file of files) {
@@ -198,8 +248,15 @@ async function zipFolder(folder: string): Promise<Uint8Array> {
   }
   // The host counts what a package unpacks to.
   if (size > MAX_PACKAGE_BYTES) throw new Error("the package's files are over 64 MB");
-  return zipSync(entries);
+  const zip = zipSync(entries);
+  const problem = sizeProblem(zip.length);
+  if (problem) throw new Error(problem);
+  return zip;
 }
+
+/** Athena counts the bytes of a package with its signature, which it gets later. */
+export const sizeProblem = (size: number): string | undefined =>
+  size + SIGNATURE_BYTES > MAX_PACKAGE_BYTES ? "the package is over 64 MB" : undefined;
 
 /** The files below a folder, sorted, with `/` between the names. */
 async function filesIn(folder: string, except: readonly string[] = []): Promise<string[]> {
@@ -234,8 +291,9 @@ export async function main(argv: string[]): Promise<void> {
     process.exit(2);
   }
   const out = path.resolve(values.out ?? path.join(root, "dist"));
+  const origin = await readOrigin(root);
   for (const source of sources) {
-    const packed = await packPlugin(source, out, {
+    const packed = await packFor(origin, source, out, {
       cache: path.join(root, ".cache", "assets"),
     });
     console.log(
