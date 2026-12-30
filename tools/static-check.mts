@@ -9,6 +9,7 @@ import { breakingChanges } from "./compatibility.mts";
 import { fileProblems, gitFiles } from "./git-files.mts";
 import { iconProblems } from "./icon.mts";
 import { sourceProblems } from "./install.mts";
+import { mixesScripts } from "./names-alike.mts";
 import { folderName, readmeProblems } from "./plugins.mts";
 import type { Published, PublishedPlugin } from "./published.mts";
 import { treeHere } from "./source.mts";
@@ -28,6 +29,11 @@ function textProblems(manifest: PluginManifest): string[] {
   const problems: string[] = [];
   if (!meta.name.en?.trim()) problems.push("meta.name has no English text");
   if (!meta.summary?.en?.trim()) problems.push("meta.summary has no English text");
+  for (const name of new Set(Object.values(meta.name)))
+    if (mixesScripts(name))
+      problems.push(
+        `meta.name ${shown(name)} has letters of two scripts in one word, which look alike`,
+      );
   for (const { id, name } of providersOf(manifest))
     if (!name.en?.trim()) problems.push(`the name of provider ${id} has no English text`);
   return problems;

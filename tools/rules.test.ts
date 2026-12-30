@@ -446,11 +446,14 @@ test("nothing takes the name or the icon of one of ours", async (t) => {
     { en: "gmail" },
     { en: "G Mail" },
     { en: "Ｇｍａｉｌ" },
-    { en: "Gmаіl" },
+    { en: "ɢmail" },
     { en: "Mail", ja: "GMAIL" },
     { en: "Mail", zh_CN: "谷歌邮箱" },
   ])
     only(await check({}, named(name)), /its name .* looks like .* of ai\.phi\.gmail/);
+  // Whether it is like one of ours or not.
+  for (const name of [{ en: "Ꮐmail" }, { en: "Words", ru: "Слoво" }])
+    only(await check({}, named(name)), /meta\.name .* has letters of two scripts in one word/);
   only(await check({ "icon.svg": OUR_ICON }, {}), /its icon is that of ai\.phi\.gmail/);
   const close = await check({}, named({ en: "Gmail Tools" }));
   passes(close);

@@ -1,7 +1,7 @@
 /**
  * Whether a person would take one name for the other. Both are brought to one form: full
- * width, accents, capitals, spaces and punctuation do not count, and letters that look
- * alike are the same one.
+ * width, accents, strokes, capitals, spaces and punctuation do not count, and letters that
+ * look alike are the same one.
  */
 
 /** Each Greek or Cyrillic letter, and the Latin one it looks like. */
@@ -10,12 +10,27 @@ const LOOK_ALIKE = pairs(
   ["ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "abezhikmnoptyx"],
   ["αγεικνορτυχωϲϳ", "ayeikvoptuxwcj"],
   ["авсԁеһніјкӏмпорԛгѕтуүѵԝхзб", "abcdehhijklmnopqrstyyvwx36"],
-  // Within Latin, and the digits.
-  ["ıɡɑ015|", "igaolsl"],
+  // The digits.
+  ["015|", "olsl"],
 );
 
 function pairs(...lines: [from: string, to: string][]): ReadonlyMap<string, string> {
   return new Map(lines.flatMap(([from, to]) => [...from].map((letter, at) => [letter, to[at]!])));
+}
+
+/** The letters of the alphabet, and the one that Unicode has next. */
+const ALPHABET = [..."abcdefghijklmnopqrstuvwxyzʒ"];
+/** The order of Unicode, and not that of a language: a Swede has ø after the z. */
+const ORDER = new Intl.Collator("en");
+
+/**
+ * The letter of the alphabet that a small letter of Latin is a kind of: a small capital, or
+ * one with a stroke or a hook. Unicode does not say it as such, but sorts it right after it.
+ */
+function plainOf(letter: string): string {
+  if (letter <= "\u007f" || !/\p{Script=Latin}/u.test(letter)) return letter;
+  const plain = ALPHABET.findLast((one) => ORDER.compare(one, letter) <= 0);
+  return !plain || plain === "ʒ" ? letter : plain;
 }
 
 const like = (letter: string): string => LOOK_ALIKE.get(letter) ?? letter;
@@ -26,7 +41,7 @@ function lookOf(name: string): string {
   const small = [...name.normalize("NFKD")].map(like).join("").toLowerCase();
   return (
     [...small]
-      .map(like)
+      .map((letter) => like(plainOf(letter)))
       .join("")
       .replace(/[^\p{L}\p{N}]|\p{Default_Ignorable_Code_Point}/gu, "")
       // A capital I, a small l and a 1.
@@ -35,6 +50,21 @@ function lookOf(name: string): string {
       .replaceAll("vv", "w")
   );
 }
+
+/** A letter of a script that nobody writes in one word with Latin, as they do with Chinese. */
+const FOREIGN = new RegExp(
+  `(?!${["Latin", "Han", "Hiragana", "Katakana", "Hangul", "Bopomofo", "Common", "Inherited"]
+    .map((script) => `\\p{Script=${script}}`)
+    .join("|")})\\p{L}`,
+  "u",
+);
+
+/** Whether a word has letters of Latin and of such a script. Most of what looks alike does. */
+export const mixesScripts = (name: string): boolean =>
+  name
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .some((word) => /\p{Script=Latin}/u.test(word) && FOREIGN.test(word));
 
 export function isSame(one: string, other: string): boolean {
   const look = lookOf(one);

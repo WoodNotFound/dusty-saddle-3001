@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isClose, isSame } from "./names-alike.mts";
+import { isClose, isSame, mixesScripts } from "./names-alike.mts";
 
 test("a name that a person takes for the other one is the same", () => {
   for (const [ours, theirs] of [
@@ -25,10 +25,37 @@ test("a name that a person takes for the other one is the same", () => {
     ["OpenRouter", "OPENROUTER"],
     ["GitHub", "GITHUВ"],
     ["深度求索", "深度 求索"],
+    // Latin all of it: a small capital, a stroke, a hook, and an i without a dot.
+    ["Gmail", "ɢmail"],
+    ["Gmail", "Gmaił"],
+    ["Gmail", "Ɠᴍɑıɭ"],
+    ["Notion", "Nøtiøn"],
+    ["Zoom", "Ƶoom"],
   ] as const) {
     assert.ok(isSame(ours, theirs), theirs);
     assert.ok(isSame(theirs, ours), theirs);
   }
+});
+
+test("a word has letters of one script, or of what is written together with Latin", () => {
+  for (const name of ["Ꮐmail", "Ԍmail", "Gmaiꓲ", "Gmаіl", "My Slасk", "G\u200bmаil", "Ωmega"])
+    assert.ok(mixesScripts(name), name);
+  for (const name of [
+    "Gmail",
+    "Notiz für Zoë",
+    "Яндекс Mail",
+    "Telegram-бот",
+    "Google ドライブ",
+    "LINE公式アカウント",
+    "KakaoTalk봇",
+    "ㄅㄆㄇabc",
+    "µTorrent",
+    "Ｇｍａｉｌ",
+    "e\u0301t\u00e9 2",
+    "Ε=mc²",
+    "🙂",
+  ])
+    assert.ok(!mixesScripts(name), name);
 });
 
 test("another name is not the same", () => {
@@ -42,6 +69,8 @@ test("another name is not the same", () => {
     // Nothing is left of these to compare.
     ["🙂", "!"],
     ["", ""],
+    // A letter of its own, which comes after the z.
+    ["Zorn", "Þorn"],
   ] as const)
     assert.ok(!isSame(ours, theirs), theirs);
 });
