@@ -48,6 +48,15 @@ var sender = (ask, token) => async (url, init = {}) => {
     );
   return response;
 };
+async function allPages(get, path5) {
+  const found = [];
+  for (let page = 1; ; page++) {
+    const items = await get(`${path5}${path5.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    if (!Array.isArray(items)) throw new Error(`GitHub has no list at ${path5}`);
+    if (!items.length) return found;
+    found.push(...items);
+  }
+}
 
 // tools/index.mts
 import { createHash } from "node:crypto";
@@ -2022,15 +2031,7 @@ var sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 function githubReleases(repository, ask = fetch, token = process.env.GITHUB_TOKEN, commit = process.env.GITHUB_SHA) {
   const api = `https://api.github.com/repos/${repository.name}/releases`;
   const send = sender(ask, token);
-  const all = async () => {
-    const found = [];
-    for (let page = 1; ; page++) {
-      const response = await send(`${api}?per_page=100&page=${page}`);
-      const items = await response.json();
-      found.push(...items);
-      if (items.length < 100) return found;
-    }
-  };
+  const all = () => allPages(async (page) => (await send(api + page)).json(), "");
   let listed;
   const packageOf = (release) => release.assets.find(({ name, state }) => name.endsWith(".athenapkg") && state === "uploaded");
   return {

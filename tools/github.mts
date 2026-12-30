@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { sender } from "./github-api.mts";
+import { allPages, sender } from "./github-api.mts";
 import { sha256 } from "./index.mts";
 import type { Repository } from "./names.mts";
 
@@ -36,15 +36,7 @@ export function githubReleases(
 ): Releases {
   const api = `https://api.github.com/repos/${repository.name}/releases`;
   const send = sender(ask, token);
-  const all = async (): Promise<Release[]> => {
-    const found: Release[] = [];
-    for (let page = 1; ; page++) {
-      const response = await send(`${api}?per_page=100&page=${page}`);
-      const items = (await response.json()) as Release[];
-      found.push(...items);
-      if (items.length < 100) return found;
-    }
-  };
+  const all = () => allPages<Release>(async (page) => (await send(api + page)).json(), "");
   let listed: Promise<Release[]> | undefined;
   const packageOf = (release: Release) =>
     release.assets.find(({ name, state }) => name.endsWith(".athenapkg") && state === "uploaded");

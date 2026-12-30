@@ -62,7 +62,10 @@ const takesReleases = (root: string) => `
     }
     if (method === "PATCH") releases.at(-1).draft = false;
     save(releases);
-    return Response.json(method === "GET" ? releases : releases.at(-1));
+    // All of them are on the first page.
+    if (method === "GET")
+      return Response.json(searchParams.get("page") === "1" ? releases : []);
+    return Response.json(releases.at(-1));
   };`;
 
 /** Without what this run was started with, such as the settings of a workflow. */
@@ -110,8 +113,9 @@ async function repository(t: TestContext) {
     globalThis.fetch = async (url, { method = "GET" } = {}) => {
       appendFileSync(${JSON.stringify(path.join(root, "asked.txt"))}, method + "\\n");
       if (method !== "GET") return new Response("", { status: 418 });
-      const { host, protocol } = new URL(url);
+      const { host, protocol, searchParams } = new URL(url);
       if (protocol === "file:") return new Response(readFileSync(new URL(url)));
+      if (host === "api.github.com" && searchParams.get("page") !== "1") return Response.json([]);
       return host === "api.github.com"
         ? new Response(readFileSync(${JSON.stringify(path.join(root, "releases.json"))}))
         : new Response("", { status: 404 });
