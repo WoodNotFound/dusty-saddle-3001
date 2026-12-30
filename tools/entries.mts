@@ -2,8 +2,11 @@
 import { MAX_PACKAGE_FILES } from "@phi-ai/athena-plugin-sdk/package-format";
 import { shown } from "./words.mts";
 
-/** What a disk takes for one name. A checkout stops at a longer one, and with it every release. */
-const MAX_NAME_BYTES = 255;
+/**
+ * What a disk takes for one name, and well below what any system takes for a path. A
+ * checkout stops at a longer one, and with it every release.
+ */
+const [MAX_NAME_BYTES, MAX_PATH_BYTES] = [255, 512];
 
 /** Two names with the same key are one file, or one folder, on many computers. */
 export const entryKey = (name: string): string => name.normalize("NFC").toLowerCase();
@@ -17,11 +20,12 @@ export function entryProblems(files: readonly string[]): string[] {
       problems.add(`${shown(file) || '""'} is no name for a file of a plugin`);
       continue;
     }
-    if (Buffer.byteLength(file) > MAX_NAME_BYTES)
-      problems.add(
-        `${shown([...file].slice(0, 40).join(""))}… is longer than ${MAX_NAME_BYTES} bytes, with its folders`,
-      );
     const parts = file.split("/");
+    const start = `${shown([...file].slice(0, 40).join(""))}…`;
+    if (parts.some((part) => Buffer.byteLength(part) > MAX_NAME_BYTES))
+      problems.add(`${start} has a name of over ${MAX_NAME_BYTES} bytes`);
+    else if (Buffer.byteLength(file) > MAX_PATH_BYTES)
+      problems.add(`${start} is a path of over ${MAX_PATH_BYTES} bytes`);
     for (let end = 1; end <= parts.length; end++) {
       const name = parts.slice(0, end).join("/");
       const isFolder = end < parts.length;
