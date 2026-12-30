@@ -11,6 +11,7 @@ athena-plugin test --all
 athena-plugin check                       # packs all and compares them with the releases
 athena-plugin check --static              # of the community: reads the files alone
 athena-plugin rules --pr <number> --commit <commit> [--result <file>]   # may it be merged?
+athena-plugin merge --pr <number> --commit <commit>   # with your own `gh`
 athena-plugin release build <work>        # collects what is published, packs what is new
 athena-plugin sign <work> --other-blocked <file>   # with the private key in PLUGIN_SIGNING_KEY
 athena-plugin publish <upload|ready> <work> --other-blocked <file>
@@ -153,7 +154,9 @@ have `@phi-ai/athena-plugin-tools` and nothing else, from a stable release of on
 ```
 
 `release/status.mjs` writes the result to the commit as the status `rules`, together with a
-digest of all that the rules went by.
+digest of all that the rules went by. An approval can be withdrawn after that, and nothing
+starts the rules then. So merge only with `merge`: it starts `rules.yml` once more, waits for
+that run, compares the digest with what there is now, and merges that one commit.
 
 ## Packing
 

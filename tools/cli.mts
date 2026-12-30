@@ -12,6 +12,7 @@ const COMMANDS: Record<string, () => Promise<Command>> = {
   package: () => import("./pack.mts"),
   test: () => import("./test.mts"),
   rules: () => import("./rules-command.mts"),
+  merge: () => import("./merge.mts"),
   release: () => import("./release.mts"),
   sign: () => import("./sign.mts"),
   publish: () => import("./publish.mts"),
