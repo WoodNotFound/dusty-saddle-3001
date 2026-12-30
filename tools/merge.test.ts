@@ -17,7 +17,10 @@ const [WE, ADA] = [
   { login: "we", id: 1 },
   { login: "ada", id: 11 },
 ];
-const MERGE = `pr merge 7 --repo ${NAME} --merge --admin --match-head-commit ${HEAD}`;
+/** With a message of its own: a title with [skip ci] in it would keep what is merged from people. */
+const MERGE =
+  `pr merge 7 --repo ${NAME} --merge --admin ` +
+  `--subject Merge pull request #7 --body  --match-head-commit ${HEAD}`;
 
 async function setup(t: TestContext, meanwhile: Meanwhile = "nothing") {
   const root = await workspace(t);

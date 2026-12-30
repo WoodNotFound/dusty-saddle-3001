@@ -74,7 +74,10 @@ export async function mergePull(options: {
       "the pull request, its approvals or main changed since the rules passed: start this again",
     );
   const merge = ["pr", "merge", String(pull), "--repo", name, "--merge", "--admin"];
-  await gh(...merge, "--match-head-commit", commit);
+  // Not the title of the pull request: nobody looked at it, and with [skip ci] in it nothing
+  // of what is merged would be published.
+  const message = ["--subject", `Merge pull request #${pull}`, "--body", ""];
+  await gh(...merge, ...message, "--match-head-commit", commit);
 }
 
 function refuse({ isOpen, into, head }: PullState, commit: string): void {
