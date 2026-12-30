@@ -24,7 +24,7 @@ import { isBranch, otherBranch, type Branch } from "./names.mts";
 import { readManifest } from "./plugins.mts";
 
 /** Every minor version of the interface there has been, one of each. */
-export const API_VERSIONS = [PLUGIN_API_VERSION] as const;
+export const API_VERSIONS = ["1.1.0", PLUGIN_API_VERSION] as const;
 /** So many of the newest versions stay in the list whatever they need. */
 const NEWEST = 3;
 
@@ -172,7 +172,7 @@ export function readPackage({ url, bytes }: PublishedPackage): ReadPackage {
     shown,
     stands: {
       kind: pluginKind(manifest),
-      ...(source && { service: source.service }),
+      ...(source && "service" in source && { service: source.service }),
       ...(channel && { channel }),
     },
     entry: {

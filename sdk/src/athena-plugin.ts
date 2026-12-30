@@ -6,16 +6,19 @@ import type {
   RequestKind,
   TestReport,
 } from "./model-provider";
-import { SPEECH_JOBS, type SpeechMethods } from "./speech";
+import type { SpeechMethods } from "./speech";
 import type { ModelCategory } from "./model-category";
 import type { ImChannelDriver } from "./im-channel";
 import {
+  isOwnSource,
   parseChannels,
   parseSources,
   parseTools,
   type ImChannelDeclaration,
+  type OwnSourceDeclaration,
   type PluginToolDeclaration,
-  type SourceDeclaration,
+  type ServiceSourceDeclaration,
+  type SourceAction,
 } from "./manifest-contributions";
 import {
   localeMap,
@@ -23,30 +26,37 @@ import {
   object,
   parseFields,
   strings,
-  type LocalizedText,
   type PluginField,
 } from "./manifest-fields";
+import type { LocalizedText } from "./localized-text";
+import { compatibleApi } from "./version";
 
+export { PLUGIN_SETTINGS_ERRORS, PluginSettingsError } from "./errors";
+export { localizedText, type LocalizedText } from "./localized-text";
 export { PLACEHOLDER_KEY } from "./socket-request";
 export {
   fieldOrigin,
-  localizedText,
   ManifestError,
   savesValue,
   selectOptions,
   sendToOrigin,
-  type LocalizedText,
   type PluginField,
   type SelectOption,
+  type SourceField,
 } from "./manifest-fields";
 export type {
   ImChannelDeclaration,
+  InvestigationMarks,
+  OwnSourceDeclaration,
   PluginToolDeclaration,
+  ServiceSourceDeclaration,
+  SourceAction,
+  SourceAuth,
   SourceDeclaration,
   ToolEffect,
 } from "./manifest-contributions";
 
-export const PLUGIN_API_VERSION = "1.1.0" as const;
+export const PLUGIN_API_VERSION = "1.2.0" as const;
 
 /** What a plugin brings, and it brings one kind only. */
 export type PluginKind = "model" | "source" | "tool" | "im";
@@ -110,7 +120,7 @@ export type PluginContributions =
   | (OneOf<
       {
         providers: PluginContributionManifest[];
-        sources: [SourceDeclaration];
+        sources: [ServiceSourceDeclaration];
         imChannels: [ImChannelDeclaration];
         tools: PluginToolDeclaration[];
       },
@@ -122,6 +132,14 @@ export type PluginContributions =
       toolSummary: string;
       providers?: undefined;
       sources?: undefined;
+      imChannels?: undefined;
+    }
+  | {
+      sources: [OwnSourceDeclaration];
+      /** For the model, one line in English: when to load the actions. */
+      toolSummary: string;
+      providers?: undefined;
+      tools?: undefined;
       imChannels?: undefined;
     };
 
@@ -139,29 +157,40 @@ export function providersOf({
   return contributes.providers ?? [];
 }
 
-/** What its tools can do, as shown before it is installed. */
+/** The declared source when the plugin has the code for it, and not Athena. */
+export function ownSourceOf({
+  contributes,
+}: Pick<PluginManifest, "contributes">): OwnSourceDeclaration | undefined {
+  const [source] = contributes.sources ?? [];
+  return source && !("service" in source) ? source : undefined;
+}
+
+/** What its tools or the actions of its source can do, as shown before it is installed. */
 export function pluginActions({
   contributes,
 }: Pick<PluginManifest, "contributes">): Array<
   Pick<PluginToolDeclaration, "name" | "title" | "effect" | "investigation">
 > {
-  return (contributes.tools ?? []).map(({ name, title, effect, investigation }) => ({
+  const calls: readonly (PluginToolDeclaration | SourceAction)[] =
+    contributes.tools ?? ownSourceOf({ contributes })?.actions ?? [];
+  return calls.map(({ name, title, effect, investigation }) => ({
     name,
     title,
     effect,
-    ...(investigation && { investigation }),
+    ...(investigation && { investigation: true as const }),
   }));
 }
 
 /**
  * The accounts or the bots it stands for: one plugin has them, and no later
- * version of it has others.
+ * version of it has others. None for a source with its own code, whose accounts
+ * belong to the plugin itself.
  */
 export function pluginBinding({
   id,
   contributes: { sources, imChannels },
 }: Pick<PluginManifest, "id" | "contributes">): string | undefined {
-  if (sources) return `source:${sources[0].service}`;
+  if (sources) return "service" in sources[0] ? `source:${sources[0].service}` : undefined;
   if (imChannels) return `im:${imChannels[0].id ?? id}`;
   return undefined;
 }
@@ -179,6 +208,7 @@ export function secretsGivenToPlugin({
   name: string;
   label?: LocalizedText;
 }> {
+  const auth = ownSourceOf({ contributes })?.auth;
   const given = (place: string, fields: Record<string, PluginField>, all = false) =>
     Object.entries(fields).flatMap(([name, field]) =>
       field.type === "secret" && (all || field.givenToPlugin)
@@ -199,6 +229,9 @@ export function secretsGivenToPlugin({
     ...(contributes.imChannels ?? []).flatMap((channel) =>
       given(`imChannels.${channel.id ?? id}`, channel.fields, true),
     ),
+    // So does a source with its own code. Its id is left out: the keys stay the
+    // same when the author gives it another one.
+    ...(auth?.type === "fields" ? given("sources", auth.fields, true) : []),
   ];
 }
 
@@ -206,21 +239,25 @@ const ID = /^[a-z0-9]+(?:\.[a-z0-9-]+)+$/;
 const CONTRIBUTION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-const PROVIDER_ABILITIES = new Set<ProviderAbility>([
-  "responses",
-  "chat",
-  "embeddings",
-  "decisions",
-  "images",
-  "images.edit",
-  "image",
-  "speech",
-  "transcribe",
-  ...SPEECH_JOBS,
-  "videos.submit",
-  "videos.status",
-  "videos.content",
-]);
+// No set made with a spread: a bundler would keep it in a plugin that uses nothing
+// of this file.
+const PROVIDER_ABILITIES: Record<ProviderAbility, true> = {
+  responses: true,
+  chat: true,
+  embeddings: true,
+  decisions: true,
+  images: true,
+  "images.edit": true,
+  image: true,
+  speech: true,
+  transcribe: true,
+  hearLive: true,
+  hearFile: true,
+  speak: true,
+  "videos.submit": true,
+  "videos.status": true,
+  "videos.content": true,
+};
 /** A relative .svg or .png path that cannot leave the package or be a URL. */
 function iconPath(value: string): boolean {
   return (
@@ -322,8 +359,10 @@ export function parseManifest(
         : undefined;
     if (kinds.length > 1 && !type)
       throw new ManifestError("invalid_contributes", "a plugin brings one kind of contribution");
+    const hasOwnSource = type === "sources" && isOwnSource(contributes.sources);
+    const hasToolSummary = type === "tools" || hasOwnSource;
     for (const [key, entries] of Object.entries(contributes)) {
-      if (key === type || (key === "toolSummary" && type === "tools")) continue;
+      if (key === type || (key === "toolSummary" && hasToolSummary)) continue;
       if (options.mode !== "load")
         throw new ManifestError("unsupported_contribution", `${key} is not supported yet`);
       warnings.push(`unsupported contribution type ${key}`);
@@ -353,7 +392,7 @@ export function parseManifest(
         if (
           !localeMap(provider.name) ||
           !strings(provider.supports) ||
-          provider.supports.some((ability) => !PROVIDER_ABILITIES.has(ability as ProviderAbility))
+          provider.supports.some((ability) => !Object.hasOwn(PROVIDER_ABILITIES, ability))
         )
           throw new ManifestError("invalid_supports");
         const instances = provider.instances === undefined ? undefined : object(provider.instances);
@@ -407,19 +446,24 @@ export function parseManifest(
       kind === "tool"
         ? parseTools(contributes)
         : kind === "source"
-          ? { sources: parseSources(contributes.sources, byPhi) }
+          ? parseSources(contributes, byPhi)
           : kind === "im"
             ? {
                 imChannels: parseChannels(contributes.imChannels, byPhi, warnings, options.mode),
               }
             : { providers };
-    // Only a source has no code: Athena has it.
-    if (kind === "source" ? root.main !== undefined : !root.main)
+    // Only a source of a service has no code: Athena has it.
+    const hasNoCode = kind === "source" && !hasOwnSource;
+    if (hasNoCode ? root.main !== undefined : !root.main)
       throw new ManifestError(
         "invalid_main",
-        kind === "source"
-          ? "a source of a service Athena connects to has no main"
-          : "main is required",
+        hasNoCode ? "a source of a service Athena connects to has no main" : "main is required",
+      );
+    // An older Athena would choose this version from the list and refuse it.
+    if (hasOwnSource && compatibleApi(engines.athenaPluginApi, "1.1.0"))
+      throw new ManifestError(
+        "invalid_engine",
+        "a source with its own code needs an engines.athenaPluginApi that begins with 1.2.0",
       );
     if (root.main !== undefined && typeof root.main !== "string")
       throw new ManifestError("invalid_main", "main is a file name");
@@ -580,26 +624,6 @@ export interface PluginProvider extends SpeechMethods<{
 /** Like `account.secrets.get`, for a key that is about to be saved. */
 export type DraftSecret = (key: string) => Promise<string | undefined>;
 
-export const PLUGIN_SETTINGS_ERRORS = [
-  "key_rejected",
-  "address_unreachable",
-  "vendor_unavailable",
-  "vendor_refused",
-] as const;
-
-/** Why settings were not saved. The host knows it by its `code`. */
-export class PluginSettingsError extends Error {
-  readonly code: (typeof PLUGIN_SETTINGS_ERRORS)[number];
-  /** The vendor's own words. The host shortens them and takes any key out. */
-  readonly detail?: string;
-  constructor(code: PluginSettingsError["code"], detail?: string) {
-    super(code);
-    this.name = "PluginSettingsError";
-    this.code = code;
-    if (detail) this.detail = detail;
-  }
-}
-
 /**
  * A public https address, or one from the settings with a path of it: `field`
  * is a `url`, or a `secret`, which stands for where its `sendTo` leads.
@@ -675,6 +699,40 @@ export type PluginToolResult =
       >;
     };
 
+/** A connected account, as the code of its source is given it. */
+export interface SourceAccount {
+  id: string;
+  name: string;
+  /** What the user filled in, keys included. Empty for `oauth2`. */
+  fields: Record<string, string>;
+  /** The access token of an `oauth2` account, refreshed when it is about to run out. */
+  token(): Promise<string>;
+}
+/** Whose account it is. */
+export interface SourceIdentity {
+  /** The service's own fixed id, which it gives to nobody else. */
+  id: string;
+  name: string;
+  groups?: string[];
+}
+export interface SourceImplementation {
+  /**
+   * Asked when an account is connected and when it signs in again. It has 20
+   * seconds.
+   */
+  identify(account: SourceAccount, options: { signal: AbortSignal }): Promise<SourceIdentity>;
+  /** Each action the manifest declares, by its name. */
+  actions: Record<
+    string,
+    (
+      input: never,
+      context: { account: SourceAccount; signal: AbortSignal },
+    ) => Promise<{ data: unknown }>
+  >;
+  /** Withdraws at the service what the account was connected with, before Athena forgets it. */
+  revoke?(account: SourceAccount, options: { signal: AbortSignal }): Promise<void>;
+}
+
 export interface AthenaPluginApi {
   host: {
     apiVersion: string;
@@ -721,6 +779,10 @@ export interface AthenaPluginApi {
         context: PluginToolContext,
       ) => Promise<PluginToolResult>,
     ): () => void;
+  };
+  sources: {
+    /** The declared source with all its actions, before `activate` ends. */
+    register(id: string, source: SourceImplementation): void;
   };
   imChannels: {
     /** `id` is the declared one, or the plugin's own without one. */

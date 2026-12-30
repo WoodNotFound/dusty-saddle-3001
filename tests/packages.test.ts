@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ManifestError,
+  ownSourceOf,
   parseManifest,
   type AthenaPlugin,
 } from "@phi-ai/athena-plugin-sdk/athena-plugin";
@@ -42,17 +43,25 @@ for (const folder of folders)
     );
     if (parsed instanceof ManifestError) throw parsed;
     const { manifest } = parsed;
-    // Athena has the code of a data source, by the service it names.
-    if (manifest.contributes.sources) {
+    // Athena has the code of a data source that names a service.
+    const source = ownSourceOf(manifest);
+    if (manifest.contributes.sources && !source) {
       assert.equal(manifest.main, undefined);
       const code = files.map(([name]) => name).filter((name) => /\.[cm]?js$/.test(name));
       assert.deepEqual(code, [], "a data source brings code");
       return;
     }
+    // Athena parses the manifest itself. With anything of the parser in it, each
+    // package would change, and need a new version, with every change of the parser.
+    assert.doesNotMatch(
+      await readFile(path.join(target, manifest.main), "utf8"),
+      /\bparseManifest\b|\/sdk\/src\/(?:athena-plugin|manifest-|tool-schema|version)/,
+      "the package contains the manifest parser",
+    );
     const { activate } = (await import(
       pathToFileURL(path.join(target, manifest.main)).href
     )) as Pick<AthenaPlugin, "activate">;
-    const { api, providers, tools, channels } = createTestApi({
+    const { api, providers, tools, sources, channels } = createTestApi({
       manifest,
       fetch: async () => {
         throw new Error("a plugin asks nobody while it starts");
@@ -70,6 +79,7 @@ for (const folder of folders)
       [...tools.keys()],
       (manifest.contributes.tools ?? []).map(({ name }) => name),
     );
+    assert.deepEqual([...sources.keys()], source ? [source.id] : []);
     assert.deepEqual(
       [...channels.keys()],
       (manifest.contributes.imChannels ?? []).map(({ id }) => id ?? manifest.id),
@@ -78,12 +88,23 @@ for (const folder of folders)
 
 for (const folder of ours)
   test(`${path.basename(folder)} is described in English and Chinese`, async () => {
-    const { meta, contributes } = await manifestIn(folder);
+    const manifest = await manifestIn(folder);
+    const { meta, contributes } = manifest;
+    const source = ownSourceOf(manifest);
     for (const text of [
       meta.name,
       meta.summary,
       ...(contributes.providers ?? []).map((provider) => provider.name),
       ...(contributes.tools ?? []).map((tool) => tool.title),
+      ...(source
+        ? [
+            source.name,
+            ...(source.auth.type === "fields"
+              ? Object.values(source.auth.fields).map((field) => field.label)
+              : []),
+            ...source.actions.map((action) => action.title),
+          ]
+        : []),
       ...(contributes.imChannels ?? []).flatMap(({ fields, pairing, problems, appLink, setup }) => [
         ...Object.values(fields).flatMap((field) =>
           field.type === "steps"

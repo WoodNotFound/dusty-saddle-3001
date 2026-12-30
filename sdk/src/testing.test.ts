@@ -4,6 +4,7 @@ import {
   PLACEHOLDER_KEY,
   type PluginManifest,
   type PluginWebSocketConstructor,
+  type SourceImplementation,
 } from "./athena-plugin";
 import { createTestApi } from "./testing";
 
@@ -308,4 +309,53 @@ test("there is no key while the settings name no address for it", async () => {
   assert.equal(await account.secrets.get("key"), undefined);
   settings.server = VENDOR;
   assert.equal(await account.secrets.get("key"), KEY);
+});
+
+test("a source is registered with all it declares, and nothing else", () => {
+  const action = {
+    name: "find",
+    title: { en: "Find" },
+    description: "Finds.",
+    effect: "read" as const,
+    inputSchema: { type: "object" },
+  };
+  const { api, sources } = createTestApi({
+    manifest: {
+      ...manifest,
+      contributes: {
+        toolSummary: "Finds.",
+        sources: [
+          {
+            id: "tasks",
+            name: { en: "Tasks" },
+            auth: { type: "fields", fields: { key: { type: "secret" } } },
+            actions: [action],
+            watches: false,
+          },
+        ],
+      },
+    },
+    fetch: async () => new Response(),
+  });
+  assert.equal(api.host.supports("source"), true);
+  const run = async () => ({ data: [] });
+  const source: SourceImplementation = {
+    identify: async ({ fields }) => ({ id: fields.key!, name: "Me" }),
+    actions: { find: run },
+  };
+  assert.throws(() => api.sources.register("other", source), /source_not_declared/);
+  for (const actions of [{}, { find: run, more: run }, { other: run }])
+    assert.throws(
+      () => api.sources.register("tasks", { ...source, actions }),
+      /source_actions_mismatch/,
+    );
+  api.sources.register("tasks", source);
+  assert.equal(sources.get("tasks"), source);
+  assert.throws(() => api.sources.register("tasks", source), /source_already_registered/);
+  // One that Athena connects has no code to register.
+  const phi = createTestApi({
+    manifest: { ...manifest, contributes: { sources: [{ service: "mail", watches: true }] } },
+    fetch: async () => new Response(),
+  });
+  assert.throws(() => phi.api.sources.register("mail", source), /source_not_declared/);
 });

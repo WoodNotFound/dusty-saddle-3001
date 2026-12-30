@@ -134,7 +134,9 @@ give the `instanceId` too. This needs `engines.athenaPluginApi` `^1.1.0`.
 ## The code
 
 `src/index.ts` exports one object with the manifest and `activate`. `activate`
-registers the provider, asks nobody, and ends within ten seconds.
+registers the provider, asks nobody, and ends within ten seconds. The manifest is not
+parsed here, so that the package does not contain the parser: `pnpm check` and the
+tests of the repository say what is wrong in it.
 
 ```ts
 import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";

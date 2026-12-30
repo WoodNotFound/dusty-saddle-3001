@@ -19,7 +19,7 @@
 ├── shared/                   多个插件共用的代码
 ├── sdk/                      Athena 和插件之间的接口
 ├── tools/                    检查、打包、签名、发布
-├── test-support/、tests/     测试共用的代码，以及对每个插件都跑的测试
+├── test-support/、tests/     测试共用的代码和一个数据源样例，以及对每个插件都跑的测试
 ├── order.json                我们的插件的显示顺序
 ├── blocked.json              Athena 必须停用的版本
 └── keys.json                 我们签名用的公钥
@@ -41,6 +41,7 @@ pnpm package plugins/deepseek
 
 - [怎么写模型插件](docs/model-providers.zh_CN.md)
 - [怎么写工具插件](docs/tool-plugins.zh_CN.md)
+- [怎么写数据源插件](docs/source-plugins.zh_CN.md)
 - [怎么写 IM 机器人插件](docs/im-bot-plugins.zh_CN.md)
 - [安装包怎么生成、签名和发布](docs/publishing.md)（英文）
 - [参与贡献](CONTRIBUTING.md)（英文）

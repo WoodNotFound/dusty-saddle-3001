@@ -1,12 +1,10 @@
-import {
-  ManifestError,
-  parseManifest,
-  type PluginManifest,
-} from "@phi-ai/athena-plugin-sdk/athena-plugin";
+import type { PluginManifest } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 
-/** The manifest a plugin of this folder runs with, from its athena-plugin.json. */
+/**
+ * The manifest of a plugin, as its athena-plugin.json has it. It is not parsed
+ * here, or every package would contain the parser: Athena, the check, the packing
+ * and `tests/packages.test.ts` parse it.
+ */
 export function bundledManifest(json: unknown): PluginManifest {
-  const parsed = parseManifest(json, { mode: "install", trusted: true });
-  if (parsed instanceof ManifestError) throw parsed;
-  return parsed.manifest;
+  return json as PluginManifest;
 }
