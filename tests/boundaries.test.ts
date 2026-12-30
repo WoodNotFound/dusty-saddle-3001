@@ -8,7 +8,7 @@ import { PLUGIN_CODE, readCode, root, SAMPLES } from "../test-support/code";
 
 // What the code of a plugin may import, and what no file here names.
 // This is there for what somebody writes by habit: who wants to get around it
-// can, so a reviewer reads the code of the community besides.
+// can, so a reviewer reads the code besides.
 
 /** Every module a file names in an import or export, of types too. */
 function importsOf(source: ts.SourceFile): string[] {
@@ -47,10 +47,10 @@ function importsOf(source: ts.SourceFile): string[] {
   return found;
 }
 
-/** The plugin, template or sample a file is in, or `shared` or `sdk/src`. */
+/** The plugin or sample a file is in, or `shared` or `sdk/src`. */
 const folderOf = (file: string): string | undefined =>
   SAMPLES.find((sample) => file.startsWith(`${sample}/`)) ??
-  /^(?:(?:plugins|templates)\/[^/]+|community\/[^/]+\/[^/]+|shared|sdk\/src)(?=\/)/.exec(file)?.[0];
+  /^(?:plugins\/[^/]+|shared|sdk\/src)(?=\/)/.exec(file)?.[0];
 
 /** Whether a file has an extension; one without is JavaScript to the bundler. */
 const hasExtension = (file: string): boolean => path.posix.extname(file) !== "";
@@ -155,9 +155,9 @@ test("what a plugin, a bot, the SDK and their tests need is allowed", () => {
     export const socket = new WebSocket("wss://a.example");
     export const later = import("./get");
   `;
-  const bot = (shared: string) => `
+  const bot = `
     import WebSocket from "ws";
-    import { request } from "${shared}/im/http";
+    import { request } from "../../../shared/im/http";
     export const socket = new WebSocket("wss://a.example");
     export const asked = globalThis.fetch("https://a.example");
   `;
@@ -169,11 +169,10 @@ test("what a plugin, a bot, the SDK and their tests need is allowed", () => {
       export const named = (name: string) => import(name);
       import { readFileSync } from "node:fs";
       import { harness } from "../../../test-support/harness";`,
-    "plugins/one-bot/src/index.ts": bot("../../../shared"),
+    "plugins/one-bot/src/index.ts": bot,
     "plugins/one-bot/src/test-support.ts": 'import { createServer } from "node:http";',
     "plugins/one-bot/src/index.test.ts": 'import { fake } from "./test-support";',
-    "community/me/chat/src/index.ts": bot("../../../../shared"),
-    "templates/im-bot/src/index.ts": 'import WebSocket from "ws";',
+    "test-support/chat-bot/src/index.ts": 'import WebSocket from "ws";',
     "shared/im/http.ts": 'import { record } from "../record";',
     "sdk/src/version.ts": 'import { createHash } from "node:crypto";',
     "sdk/src/version.test.ts": 'import { a } from "@phi-ai/athena-plugin-sdk/version";',
@@ -199,20 +198,10 @@ const refused: Record<string, [file: string, code: string, what: string]> = {
     'import { b } from "../../two-bot/src/b";',
     "../../two-bot/src/b",
   ],
-  "a community plugin that imports one of ours": [
-    "community/me/one/src/a.ts",
-    'import { b } from "../../../../plugins/two/src/b";',
-    "../../../../plugins/two/src/b",
-  ],
-  "a community plugin that imports another of its author": [
-    "community/me/one/src/a.ts",
-    'import { b } from "../../two/src/b";',
-    "../../two/src/b",
-  ],
-  "a template that imports another template": [
-    "templates/tool/src/a.ts",
-    'import { b } from "../../im-bot/src/index";',
-    "../../im-bot/src/index",
+  "a sample that imports one of our plugins": [
+    "test-support/word-tool/src/a.ts",
+    'import { b } from "../../../plugins/two/src/b";',
+    "../../../plugins/two/src/b",
   ],
   "a test that imports another plugin": [
     "plugins/one/src/a.test.ts",

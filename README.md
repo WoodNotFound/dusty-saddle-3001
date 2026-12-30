@@ -35,13 +35,11 @@ you make from its file. Athena warns that nobody signed it.
 
 ```text
 ├── plugins/<name>/             our plugins
-├── community/<author>/<name>/  plugins by others
-├── templates/                  plugins to copy and rename
 ├── shared/                     code more than one plugin uses
 ├── sdk/                        the interface between Athena and a plugin
 ├── tools/                      checks, packs, signs and publishes
-├── test-support/, tests/       what the tests share, an example of a data source, and
-│                               tests of every plugin
+├── test-support/, tests/       what the tests share, samples of a tool, a bot and a data
+│                               source, and tests of every plugin
 ├── order.json                  the order in which our plugins are shown
 ├── blocked.json                versions Athena must stop running
 └── keys.json                   the public keys of our signature

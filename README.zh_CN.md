@@ -22,12 +22,10 @@
 
 ```text
 ├── plugins/<名字>/           我们的插件
-├── community/<作者>/<名字>/  其他人的插件
-├── templates/                可以复制来改的模板
 ├── shared/                   多个插件共用的代码
 ├── sdk/                      Athena 和插件之间的接口
 ├── tools/                    检查、打包、签名、发布
-├── test-support/、tests/     测试共用的代码和一个数据源样例，以及对每个插件都跑的测试
+├── test-support/、tests/     测试共用的代码，工具、机器人和数据源的样例，以及对每个插件都跑的测试
 ├── order.json                我们的插件的显示顺序
 ├── blocked.json              Athena 必须停用的版本
 └── keys.json                 我们签名用的公钥
