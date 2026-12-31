@@ -18,7 +18,7 @@ Use OpenAI's models in Athena with your own OpenAI API key.
 
 ### Live calls
 
-Use a GPT Realtime model from your OpenAI account. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
+Use a GPT Realtime model from your OpenAI account. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Choose the voice for calls under Settings → Voice. To let you listen to one, Athena holds a short call with the model, which the service bills too.
 
 ### Cost and data
 

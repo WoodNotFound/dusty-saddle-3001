@@ -19,7 +19,7 @@ import {
 import { describeModels } from "../../../shared/vendor-models";
 import { available, callSocket } from "../../../shared/speech/call-socket";
 import { realtime } from "../../../shared/speech/realtime";
-import { directions, voiceKind } from "../../../shared/speech/live-model";
+import { directions } from "../../../shared/speech/live-model";
 import { answered } from "../../../shared/speech/failures";
 import { imageModels, unsupportedModels, VOICE_AGENT } from "./data/models";
 import { SPEECH_MODELS } from "./data/speech";
@@ -163,14 +163,6 @@ export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
       }
       const url = "wss://api.grok.com/v1/realtime?model=" + encodeURIComponent(model);
       const Socket = await api.webSocket(url, { account, secret: bearer });
-      const voice = {
-        bright: "eve",
-        soft: "ara",
-        warm: "ara",
-        calm: "sal",
-        deep: "leo",
-        lively: "rex",
-      }[voiceKind(call.voice)];
       const terms = call.terms.filter((t) => t.length <= 50).slice(0, 100);
       signal.throwIfAborted();
       const events = callSocket(
@@ -196,7 +188,7 @@ export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
             { type: "response.create" },
           ],
           settings: {
-            voice,
+            voice: call.voice,
             instructions: directions(call),
             reasoning: { effort: "none" },
             turn_detection: { type: "server_vad" },

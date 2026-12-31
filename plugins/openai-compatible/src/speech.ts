@@ -8,6 +8,7 @@ import {
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { record } from "../../../shared/record";
 import { answered } from "../../../shared/speech/failures";
+import { CALL_VOICES } from "../../../shared/speech/openai-realtime";
 import { soundOfWav } from "../../../shared/speech/wav";
 import { baseOf, endpoint, jsonPost, type Connections } from "./connections";
 
@@ -91,7 +92,10 @@ export function createSpeech(
     },
 
     async voices(call) {
-      const { signal } = call;
+      const { job, signal } = call;
+      // What the server lists is for reading aloud. A call is only held with
+      // OpenAI's own models.
+      if (job === "liveCall") return CALL_VOICES;
       // Not in OpenAI's format, but several servers have it, each its own way.
       const response = await ask(call, "/audio/voices", { signal }).catch((error: unknown) =>
         answered(Promise.reject(error)),

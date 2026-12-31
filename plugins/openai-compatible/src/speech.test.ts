@@ -163,16 +163,17 @@ test("speech comes as Athena's sound, whatever the server's rate", async () => {
   });
 });
 
-test("the voices are the server's, in each of the forms servers use", async () => {
+test("the voices to read aloud are the server's, in each of the forms servers use", async () => {
   const names = async (voices: unknown) => {
     const h = setup(() => Response.json({ voices }));
-    const found = await h.provider.voices!({
-      model: "tts",
-      instanceId,
-      signal,
-      account: h.account,
-    });
-    assert.equal(h.requests[0]!.url, "https://speech.test/v1/audio/voices");
+    const asked = { model: "tts", instanceId, signal, account: h.account };
+    const found = await h.provider.voices!({ ...asked, job: "speak" });
+    // An older Athena does not say what they are for.
+    assert.deepEqual(await h.provider.voices!(asked as typeof asked & { job: "speak" }), found);
+    assert.deepEqual(
+      h.requests.map(({ url }) => url),
+      Array(2).fill("https://speech.test/v1/audio/voices"),
+    );
     return found;
   };
   assert.deepEqual(await names(["vivian", "ryan"]), [
@@ -194,7 +195,7 @@ test("a server that lists no voices speaks with its own", async () => {
     const h = setup(({ url }) =>
       url.endsWith("/audio/voices") ? answer() : new Response(wavFile([1, 2]) as BodyInit),
     );
-    const call = { model: "tts", instanceId, signal, account: h.account };
+    const call = { model: "tts", instanceId, signal, account: h.account, job: "speak" } as const;
     const [own, ...others] = await h.provider.voices!(call);
     assert.equal(own!.name, "Default");
     assert.deepEqual(others, []);
@@ -211,6 +212,7 @@ test("a voice list that cannot be read is not taken for none", async () => {
       instanceId,
       signal,
       account: h.account,
+      job: "speak",
     }),
     refusedWith("unreachable"),
   );

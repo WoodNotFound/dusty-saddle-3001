@@ -9,7 +9,7 @@ import { record } from "../../../shared/record";
 import { modelList } from "../../../shared/site-provider";
 import { answered } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
-import { SPOKEN_LANGUAGES } from "./data/speech";
+import { CALL_KINDS, SPOKEN_LANGUAGES } from "./data/speech";
 import { codeOf, heardIn, liveAddress, liveWire, recordingForm } from "./hear";
 
 const base = "https://api.grok.com/v1";
@@ -98,7 +98,7 @@ export function createXaiSpeech(api: AthenaPluginApi) {
       return response.body ?? new Blob([]).stream();
     },
 
-    async voices({ account, signal }) {
+    async voices({ job, account, signal }) {
       const own = voicesAt(account, "/custom-voices?limit=1000", signal).catch((error: unknown) => {
         // Not every account may have its own, and the others are still there.
         if (error instanceof SpeechError && error.code !== "unreachable" && error.code !== "quota")
@@ -106,7 +106,12 @@ export function createXaiSpeech(api: AthenaPluginApi) {
         throw error;
       });
       const [ready, made] = await Promise.all([voicesAt(account, "/tts/voices", signal), own]);
-      return [...ready, ...made];
+      if (job !== "liveCall") return [...ready, ...made];
+      const nearest = ready.map((voice) => {
+        const kinds = CALL_KINDS.get(voice.id);
+        return kinds ? { ...voice, kinds } : voice;
+      });
+      return [...nearest, ...made];
     },
   } satisfies Partial<PluginProvider>;
 }

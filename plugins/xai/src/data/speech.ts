@@ -1,6 +1,6 @@
 import { liveModel } from "../../../../shared/speech/live-model";
 import { VOICE_AGENT } from "./models";
-import type { ProviderModel } from "@phi-ai/athena-plugin-sdk/model-provider";
+import type { ProviderModel, VoiceKind } from "@phi-ai/athena-plugin-sdk/model-provider";
 
 // The vendor's list of models is not said to have those for speech, so they are
 // written down here, with what its documentation gives (2026-12-24):
@@ -18,6 +18,18 @@ export const HEARD_LANGUAGES: readonly string[] = (
 export const SPOKEN_LANGUAGES: readonly string[] = (
   "ar-AE ar-EG ar-SA bn de en es-ES es-MX fr " + "hi id it ja ko pt-BR pt-PT ru tr vi zh"
 ).split(" ");
+
+/** Its nearest voices for calls, by `voice_id`. A call takes those it reads aloud
+ * with, and custom ones:
+ * https://docs.grok.com/developers/model-capabilities/audio/speech-to-speech
+ * https://docs.grok.com/developers/rest-api-reference/inference/voice */
+export const CALL_KINDS: ReadonlyMap<string, readonly VoiceKind[]> = new Map([
+  ["eve", ["female-bright"]],
+  ["ara", ["female-soft", "female-warm"]],
+  ["sal", ["male-calm"]],
+  ["rex", ["male-bright"]],
+  ["leo", ["male-deep"]],
+]);
 
 const MOST_BYTES = 500_000_000;
 
