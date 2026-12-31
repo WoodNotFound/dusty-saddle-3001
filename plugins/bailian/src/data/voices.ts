@@ -1,4 +1,4 @@
-import type { Voice } from "@phi-ai/athena-plugin-sdk/model-provider";
+import type { Voice, VoiceKind } from "@phi-ai/athena-plugin-sdk/model-provider";
 import type { Region } from "../vendor";
 
 // No request lists the vendor's own voices, so they are written down here as its
@@ -223,3 +223,98 @@ export function voicesOf(model: string, region: Region): readonly Voice[] {
   if (model !== FLASH) return [];
   return region === "cn-beijing" ? [...everywhere, ...inBeijing] : everywhere;
 }
+
+// The voices of calls, for `OMNI` alone, as its documentation has them
+// (2027-01-01). It has no column for the gender: one is given here only where
+// the description says it in words.
+// https://help.aliyun.com/zh/model-studio/omni-voice-list
+const OMNI_VOICES: Row[] = [
+  ["Tina", "甜甜"],
+  ["Cindy", "林欣宜", "female"],
+  ["Liora Mira", "清欢"],
+  ["Raymond", "林川野", "male"],
+  ["Zane", "泽恩"],
+  ["Katerina", "卡捷琳娜", "female"],
+  ["Ryan", "甜茶"],
+  ["Mia", "温柔生活博主-舒然"],
+  ["Cici", "绵绵", "female"],
+  ["Theo Calm", "予安"],
+  ["Serena", "苏瑶", "female"],
+  ["Maia", "四月"],
+  ["Evan", "江晨", "male"],
+  ["Qiao", "小乔妹", "female"],
+  ["Momo", "茉兔"],
+  ["Wil", "伟伦", "male"],
+  ["Angel", "台普-安琪", "female"],
+  ["Li Cassian", "东厂-李公公"],
+  ["Joyner", "喜剧担当-阿逗"],
+  ["Gold", "金爷"],
+  ["Jennifer", "詹妮弗", "female"],
+  ["Aiden", "艾登", "male"],
+  ["Mione", "敏儿", "female"],
+  ["Sunny", "四川-晴儿", "female"],
+  ["Dylan", "北京-晓东", "male"],
+  ["Eric", "四川-程川", "male"],
+  ["Peter", "天津-李彼得"],
+  ["Joseph Chen", "阿樸伯", "male"],
+  ["Marcus", "陕西-秦川"],
+  ["Li", "南京-老李", "male"],
+  ["Rocky", "粤语-阿强"],
+  ["Kiki", "粤语-阿清", "female"],
+  ["Sohee", "素熙", "female"],
+  ["Eliška", "艾莉卡"],
+  ["Alek", "阿列克"],
+  ["Arda", "阿尔达"],
+  ["Dolce", "多尔切", "male"],
+  ["Lenn", "莱恩"],
+  ["Ono Anna", "小野杏"],
+  ["Sonrisa", "索尼莎", "female"],
+  ["Bodega", "博德加", "male"],
+  ["Andre", "安德雷", "male"],
+  ["Radio Gol", "拉迪奥·戈尔"],
+  ["Rizky", "阿力", "male"],
+  ["Roya", "萝雅", "female"],
+  ["Hana", "阿幸", "female"],
+  ["Jakub", "雅克"],
+  ["Griet", "海娜", "female"],
+  ["Marina", "玛丽娜", "female"],
+  ["Siiri", "西芮"],
+  ["Ingrid", "林恩", "female"],
+  ["Sigga", "海娜", "female"],
+  ["Bea", "雅娜", "female"],
+  ["Chloe", "思怡", "female"],
+  ["Emilien", "埃米尔安", "male"],
+  ["longanlingxin", "龙安灵心"],
+];
+/** All of them speak these 28, with a Chinese of their own. */
+const OMNI_FOREIGN =
+  "en fr de ru it es pt ja ko th id ar vi tr fi pl hi nl cs ur fil sv da he is ms no nb nn fa".split(
+    " ",
+  );
+/** The others speak Mandarin, some as it is spoken in one place. */
+const OMNI_CHINESE: Record<string, { language: string; accent?: string }> = {
+  Cindy: { language: "zh", accent: "zh-TW" },
+  Qiao: { language: "zh", accent: "zh-TW" },
+  "Joseph Chen": { language: "nan" },
+  Rocky: { language: "yue" },
+  Kiki: { language: "yue" },
+};
+/** The nearest to Athena's kinds. */
+const OMNI_KINDS: Record<string, readonly VoiceKind[]> = {
+  Tina: ["female-bright"],
+  Mia: ["female-soft"],
+  longanlingxin: ["female-warm"],
+  Raymond: ["male-calm"],
+  Ryan: ["male-bright"],
+  Zane: ["male-deep"],
+};
+
+export const CALL_VOICES: readonly Voice[] = OMNI_VOICES.map((row) => {
+  const [id] = row;
+  const { language, accent } = OMNI_CHINESE[id] ?? { language: "zh" };
+  const kinds = OMNI_KINDS[id];
+  return {
+    ...voice(row, { languages: [language, ...OMNI_FOREIGN], ...(accent && { accent }) }),
+    ...(kinds && { kinds }),
+  };
+});

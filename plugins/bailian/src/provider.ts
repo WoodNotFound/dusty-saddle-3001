@@ -16,12 +16,12 @@ import { answered } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { available, callSocket } from "../../../shared/speech/call-socket";
 import { realtime } from "../../../shared/speech/realtime";
-import { directions, voiceKind } from "../../../shared/speech/live-model";
-import { modelsIn, OMNI, TRANSCRIPT } from "./data/models";
-import { voicesOf } from "./data/voices";
+import { directions } from "../../../shared/speech/live-model";
+import { modelsIn, OMNI, OMNI_CLONING, TRANSCRIPT } from "./data/models";
+import { CALL_VOICES, voicesOf } from "./data/voices";
 import { heardIn, liveTask, recordingRequest } from "./hear";
 import { soundIn, speakingRequest, SPEAKING_FAILURES } from "./speak";
-import { CALL_FAILURES, closedCall, FAILURES, workspaceOf } from "./vendor";
+import { CALL_FAILURES, closedCall, FAILURES, workspaceOf, type Region } from "./vendor";
 
 const secret = bearer;
 /** A list that never ends is not read forever. */
@@ -37,6 +37,8 @@ const target = (account: PluginAccount, path: string) => ({
   field: "host",
   path,
 });
+
+const takesCalls = (model: string, region: Region) => region === "cn-beijing" && model === OMNI;
 
 async function workspace(account: PluginAccount) {
   const found = workspaceOf((await account.settings.get()).host);
@@ -84,11 +86,15 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
     return ids;
   }
 
-  /** The voices a person had made, which work with one model each. */
+  /**
+   * The voices a person had made, which work with one model each. Those for
+   * calls are kept apart from those for reading aloud, and listed otherwise.
+   */
   async function ownVoices(
     account: PluginAccount,
     model: string,
     signal: AbortSignal,
+    forCalls: boolean,
   ): Promise<Voice[]> {
     const voices: Voice[] = [];
     for (let page = 0; page < MOST_PAGES; page++) {
@@ -97,9 +103,9 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
           account,
           "/api/v1/services/audio/tts/customization",
           {
-            model: "voice-enrollment",
+            model: forCalls ? OMNI_CLONING : "voice-enrollment",
             input: {
-              action: "list_voice",
+              action: forCalls ? "list" : "list_voice",
               page_size: VOICES_A_PAGE,
               page_index: page,
             },
@@ -110,9 +116,17 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
       );
       const { voice_list } = record(record(await response.json()).output);
       const list = Array.isArray(voice_list) ? voice_list.map(record) : [];
-      for (const { voice_id: id, target_model, status } of list)
-        if (typeof id === "string" && target_model === model && status === "OK")
-          voices.push({ id, name: id.replace(`${model}-`, "") });
+      for (const { voice, voice_id, target_model, status } of list) {
+        if (target_model !== model) continue;
+        // The name the person gave is within the id.
+        if (forCalls && typeof voice === "string" && voice)
+          voices.push({
+            id: voice,
+            name: /^qwen-omni-vc-(.+)-voice-\d+-\w+$/.exec(voice)?.[1] ?? voice,
+          });
+        if (!forCalls && typeof voice_id === "string" && status === "OK")
+          voices.push({ id: voice_id, name: voice_id.replace(`${model}-`, "") });
+      }
       if (list.length < VOICES_A_PAGE) break;
     }
     return voices;
@@ -139,21 +153,13 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
     async liveCall(call) {
       const { account, signal, model } = call;
       const { host, region } = await workspace(account);
-      if (region !== "cn-beijing" || model !== OMNI) throw new SpeechError("unsupported");
+      if (!takesCalls(model, region)) throw new SpeechError("unsupported");
       if (call.probe) {
         if (!(await offered(account, signal)).has(model)) throw new SpeechError("unsupported");
         return available();
       }
       const path = "/api-ws/v1/realtime?model=" + encodeURIComponent(model);
       const Socket = await api.webSocket(target(account, path), { account, secret });
-      const voice = {
-        bright: "Tina",
-        soft: "Mia",
-        warm: "longanlingxin",
-        lively: "Ryan",
-        calm: "Raymond",
-        deep: "Zane",
-      }[voiceKind(call.voice)];
       const instructions = directions(call, false);
       signal.throwIfAborted();
       return callSocket(
@@ -191,7 +197,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
                   channel_layout: "mono",
                 },
               },
-              output: { voice, format: { type: "pcm", sample_rate: 24000 } },
+              output: { voice: call.voice, format: { type: "pcm", sample_rate: 24000 } },
             },
             tools: call.tools.map((tool) => ({ type: "function", function: tool })),
           },
@@ -243,14 +249,17 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
       return soundIn(response.body ?? new Blob([]).stream());
     },
 
-    async voices({ account, model, signal }) {
+    async voices({ account, job, model, signal }) {
       const { region } = await workspace(account);
-      const own = await ownVoices(account, model, signal).catch((error: unknown) => {
+      const forCalls = job === "liveCall";
+      if (forCalls && !takesCalls(model, region)) return [];
+      const known = forCalls ? CALL_VOICES : voicesOf(model, region);
+      const own = await ownVoices(account, model, signal, forCalls).catch((error: unknown) => {
         // A key may be limited to some models, and this list counts as one.
         if (error instanceof SpeechError && error.code === "refused") return [];
         throw error;
       });
-      return [...voicesOf(model, region), ...own];
+      return [...known, ...own];
     },
 
     async validateSettings({ settings, fetch }, account) {

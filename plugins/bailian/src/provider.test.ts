@@ -4,6 +4,7 @@ import { PluginSettingsError } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import {
   PartialModelCatalogError,
   speechMatches,
+  VOICE_KINDS,
   type RecordedFile,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { harness, KEY, sse, streamed, type VendorRequest } from "../../../test-support/harness";
@@ -752,6 +753,127 @@ async function calling() {
   ws.open();
   return { ws, abort, reader: stream.getReader() };
 }
+
+/** The voices of a call; `list` answers for those the person made. */
+const callVoices = (list: (request: VendorRequest) => Response = noOwn, host = BEIJING) => {
+  const h = setup({ host, answer: list });
+  const asked = { account: h.account, model: CALLS, signal, job: "liveCall" as const };
+  return h.provider.voices!(asked).then((voices) => ({ voices, requests: h.requests }));
+};
+
+test("the voices of a call are those documented for its model, with one of each kind", async () => {
+  const { voices } = await callVoices();
+  assert.equal(voices.length, 56);
+  assert.equal(new Set(voices.map(({ id }) => id)).size, voices.length);
+  // Each kind is the voice it has been so far.
+  assert.deepEqual(
+    VOICE_KINDS.map((kind) => voices.filter(({ kinds }) => kinds?.includes(kind)).map((v) => v.id)),
+    [["Tina"], ["Mia"], ["longanlingxin"], ["Raymond"], ["Ryan"], ["Zane"]],
+  );
+  const voice = (id: string) => voices.find((one) => one.id === id)!;
+  const { languages, ...tina } = voice("Tina");
+  // The page does not say whose voice it is.
+  assert.deepEqual(tina, { id: "Tina", name: "甜甜", kinds: ["female-bright"] });
+  assert.equal(languages![0], "zh");
+  for (const language of ["en", "fil", "fa"]) assert.ok(languages!.includes(language), language);
+  assert.equal(voice("Raymond").gender, "male");
+  assert.equal(voice("Kiki").languages![0], "yue");
+  assert.equal(voice("Cindy").accent, "zh-TW");
+
+  // No calls in the other region, and so no voices for them.
+  assert.deepEqual((await callVoices(noOwn, SINGAPORE)).voices, []);
+});
+
+test("the voices a person made for the call's model are listed after them", async () => {
+  const made = "qwen-omni-vc-guanyu-voice-20260911161744020-3f9d";
+  const full = Array.from({ length: 10 }, (_, at) => ({
+    voice: `other-${at}`,
+    target_model: "qwen3.5-omni-plus-realtime",
+  }));
+  const { voices, requests } = await callVoices((request) =>
+    Response.json({
+      output: {
+        voice_list: request.json().input.page_index
+          ? [
+              { voice: made, gmt_create: "2026-09-11 16:17:44", target_model: CALLS },
+              { voice: "mine", target_model: CALLS },
+            ]
+          : full,
+      },
+    }),
+  );
+  assert.deepEqual(voices.slice(56), [
+    { id: made, name: "guanyu" },
+    { id: "mine", name: "mine" },
+  ]);
+  assert.deepEqual(
+    requests.map((request) => request.json()),
+    [0, 1].map((page_index) => ({
+      model: "qwen-voice-enrollment",
+      input: { action: "list", page_size: 10, page_index },
+    })),
+  );
+
+  const refused = (status: number, code: string) => () => Response.json({ code }, { status });
+  const without = await callVoices(refused(403, "Model.AccessDenied"));
+  assert.equal(without.voices.length, 56);
+  await assert.rejects(
+    callVoices(refused(401, "InvalidApiKey")),
+    failsWith("key_rejected", "401 InvalidApiKey"),
+  );
+});
+
+/** A vendor that takes the session and gives a reply when it is asked for one. */
+function greets(ws: VendorSocket) {
+  const send = ws.send.bind(ws);
+  const says = (...messages: object[]) =>
+    queueMicrotask(() => messages.forEach((message) => ws.says(message)));
+  ws.send = (data) => {
+    send(data);
+    const { type, response } = JSON.parse(String(data));
+    if (type === "session.update") says({ type: "session.updated" });
+    // Before anything is said it takes none without instructions.
+    if (type === "response.create" && response?.instructions)
+      says(
+        { type: "response.created", response: { id: "hello" } },
+        { type: "response.audio.delta", item_id: "r", delta: "AAA=" },
+        { type: "response.audio_transcript.done", item_id: "r", transcript: "Hello." },
+        { type: "response.done", response: { id: "hello", status: "completed" } },
+      );
+  };
+  ws.open();
+}
+
+test("a call greets in the voice asked for, with a silent microphone", async () => {
+  // One it does not know is the vendor's to refuse: it is not replaced.
+  for (const [voice, end] of [
+    ["Eliška", "stop"],
+    ["not-a-voice", "abort"],
+  ] as const) {
+    const h = setup({ met: greets });
+    const { session, send, abort } = caller(CALLS, voice);
+    const reader = (await h.provider.liveCall!({ ...session, account: h.account })).getReader();
+    for (const event of [
+      { type: "ready" },
+      { type: "agent_output_start", output_index: 0 },
+      { type: "agent_output_audio", output_index: 0, audio: "AAA=" },
+      { type: "agent_output_text_end", output_index: 0, text: "Hello." },
+      { type: "agent_output_end", output_index: 0 },
+    ])
+      assert.deepEqual((await reader.read()).value, event);
+    const ws = h.sockets[0]!;
+    assert.deepEqual(
+      ws.said.map(({ type }) => type),
+      ["session.update", "response.create"],
+    );
+    assert.equal(ws.said[0].session.audio.output.voice, voice);
+    assert.equal(ws.readyState, 1);
+    if (end === "stop") send({ type: "stop" });
+    else abort.abort();
+    assert.equal((await reader.read()).done, true);
+    assert.equal(ws.readyState, 3);
+  }
+});
 
 test("the greeting is asked for with instructions, which the vendor needs before anything is said", async () => {
   const { ws, abort, reader } = await calling();
