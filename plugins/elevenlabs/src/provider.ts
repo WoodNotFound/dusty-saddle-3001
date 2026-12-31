@@ -5,6 +5,7 @@ import type {
 } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import {
   PartialModelCatalogError,
+  SpeechError,
   type ProviderModel,
   type Voice,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
@@ -14,7 +15,10 @@ import { modelList } from "../../../shared/site-provider";
 import { createAtOnce } from "../../../shared/speech/at-once";
 import { answered, type SpeechFailure } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
-import { HEARING_MODELS, speedOf, takesDirection } from "./data/models";
+import { available, callSocket } from "../../../shared/speech/call-socket";
+import { directions, liveModel, voiceKind } from "../../../shared/speech/live-model";
+import { realtime } from "../../../shared/speech/realtime";
+import { CALL_MODELS, CALL_VOICES, HEARING_MODELS, speedOf, takesDirection } from "./data/models";
 import { tagOf } from "./direction";
 import { heardIn, liveAddress, liveWire, recordingForm } from "./hear";
 
@@ -58,7 +62,12 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
     if (!Array.isArray(list)) throw new Error("invalid_model_list");
     return list.map(record).flatMap((item): ProviderModel[] => {
       const { model_id: id, name, can_do_text_to_speech } = item;
-      if (typeof id !== "string" || can_do_text_to_speech !== true) return [];
+      if (
+        typeof id !== "string" ||
+        can_do_text_to_speech !== true ||
+        CALL_MODELS.some((m) => m.id === id)
+      )
+        return [];
       const languages = (Array.isArray(item.languages) ? item.languages : [])
         .map((one) => record(one).language_id)
         .filter((one) => typeof one === "string");
@@ -85,7 +94,7 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
 
   return {
     id: "elevenlabs",
-    supports: ["hearLive", "hearFile", "speak"],
+    supports: ["hearLive", "hearFile", "speak", "liveCall"],
 
     async listModels(account) {
       const hearing = HEARING_MODELS.map(({ id, label, speech }): ProviderModel => ({
@@ -94,11 +103,71 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
         kinds: [speech.hearLive ? "hearLive" : "hearFile"],
         capabilities: { speech },
       }));
+      const known = [...hearing, ...CALL_MODELS.map(({ id, label }) => liveModel(id, label))];
       try {
-        return [...hearing, ...(await speakingModels(account))];
+        return [...known, ...(await speakingModels(account))];
       } catch {
-        throw new PartialModelCatalogError(hearing);
+        throw new PartialModelCatalogError(known);
       }
+    },
+
+    // https://elevenlabs.io/docs/eleven-agents/guides/openai-realtime-compatibility
+    async liveCall(call) {
+      const { model, account, signal } = call;
+      if (!CALL_MODELS.some((m) => m.id === model)) throw new SpeechError("unsupported");
+      if (call.probe) {
+        // Verify access with no context and no media connection. The credential
+        // is never retained, exposed to the page, or reused on a later call.
+        const response = await answered(
+          ask(account, "/v1/convai/realtime/client_secrets", {
+            method: "POST",
+            signal,
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ session: { type: "realtime", model } }),
+          }),
+        );
+        const { value, session } = record(await response.json());
+        if (typeof value !== "string" || !value || record(session).model !== model)
+          throw new SpeechError("refused");
+        return available();
+      }
+      // The host injects xi-api-key on the same origin as Scribe. The model
+      // goes in session.update, not the URL. Input transcription is automatic.
+      const Socket = await api.webSocket(base, { account, secret });
+      signal.throwIfAborted();
+      return callSocket(
+        new Socket("wss://api.elevenlabs.io/v1/convai/realtime"),
+        call,
+        realtime(call, {
+          rate: 24000,
+          truncate: false,
+          opening: "response",
+          transcript: (value) =>
+            value.replace(
+              /\[(?:cheerful|cheerfully|curious|excited|serious|laughs?|chuckles?|sighs?|whispers?|sad|thoughtful|warmly|slowly|quickly|pause|short pause|long pause)\](?!\() */gi,
+              "",
+            ),
+          settings: {
+            type: "realtime",
+            model,
+            instructions: directions(call, false),
+            output_modalities: ["audio"],
+            audio: {
+              input: {
+                format: { type: "audio/pcm", rate: 24000 },
+                turn_detection: {
+                  type: "semantic_vad",
+                  eagerness: "medium",
+                  create_response: true,
+                  interrupt_response: true,
+                },
+              },
+              output: { format: { type: "audio/pcm" }, voice: CALL_VOICES[voiceKind(call.voice)] },
+            },
+            tools: call.tools.map((t) => ({ type: "function", ...t })),
+          },
+        }),
+      );
     },
 
     async hearLive(call) {

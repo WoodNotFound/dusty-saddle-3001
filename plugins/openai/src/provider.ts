@@ -1,5 +1,10 @@
 import type { AthenaPluginApi, PluginProvider } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { PartialModelCatalogError } from "@phi-ai/athena-plugin-sdk/model-provider";
+import { openAIRealtime } from "../../../shared/src/data/realtime";
+import { openAICall } from "../../../shared/speech/openai-realtime";
+import { available } from "../../../shared/speech/call-socket";
+import { liveModel } from "../../../shared/speech/live-model";
+import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { bearer } from "../../../shared/bearer";
 import { checkModelsKey, nativeCall, nativeKinds } from "../../../shared/openai-native";
 import { publicCatalogs } from "../../../shared/public-catalogs";
@@ -19,7 +24,7 @@ export function createOpenAIProvider(api: AthenaPluginApi): PluginProvider {
   const catalogs = publicCatalogs(api);
   return {
     id: "openai",
-    supports: [...nativeKinds, "hearLive", "hearFile"],
+    supports: [...nativeKinds, "hearLive", "hearFile", "liveCall"],
     validateSettings: ({ fetch }, account) =>
       checkModelsKey(() => fetch(base + "/models", { account, secret: bearer })),
     async listModels(account, options) {
@@ -43,7 +48,10 @@ export function createOpenAIProvider(api: AthenaPluginApi): PluginProvider {
           }),
         ),
       ];
-      const speech = SPEECH_MODELS.filter(({ id }) => ids.includes(id));
+      const speech = [
+        ...SPEECH_MODELS.filter(({ id }) => ids.includes(id)),
+        ...ids.filter(openAIRealtime).map((id) => liveModel(id)),
+      ];
       const others = ids.filter((id) => !speech.some((one) => one.id === id));
       try {
         const described = await describeModels(others.map(openAIModelFacts), {
@@ -57,6 +65,24 @@ export function createOpenAIProvider(api: AthenaPluginApi): PluginProvider {
         if (!(error instanceof PartialModelCatalogError)) throw error;
         throw new PartialModelCatalogError([...error.models, ...speech], error.stale, error.lacks);
       }
+    },
+
+    async liveCall(call) {
+      const { account, signal, model } = call;
+      if (!openAIRealtime(model)) throw new SpeechError("unsupported");
+      if (call.probe) {
+        const response = await answered(
+          api.fetch(base + "/models", { account, secret: bearer, signal }),
+        );
+        const { data } = record(await response.json());
+        if (!Array.isArray(data) || !data.some((m) => record(m).id === model))
+          throw new SpeechError("unsupported");
+        return available();
+      }
+      const url = "wss://api.openai.com/v1/realtime?model=" + encodeURIComponent(model);
+      const Socket = await api.webSocket(url, { account, secret: bearer });
+      signal.throwIfAborted();
+      return openAICall(new Socket(url), call);
     },
 
     async hearLive(call) {

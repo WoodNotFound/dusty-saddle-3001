@@ -12,6 +12,7 @@ import {
   vendorSockets,
   type VendorSocket,
 } from "../../../test-support/vendor-socket";
+import { caller, settled } from "../../../test-support/live-call";
 import { recordingForm } from "./hear";
 import { createElevenLabsProvider } from "./provider";
 
@@ -457,6 +458,92 @@ test("every page of the person's voices is read", async () => {
   assert.equal(h.requests[0]!.url, `${base}/v2/voices?page_size=100`);
 });
 
+test("both Eleven Realtime models use one authenticated socket and the selected session model", async () => {
+  for (const model of ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"]) {
+    const { provider, account, sockets } = setup();
+    const { session, send, abort } = caller(model);
+    try {
+      assert.ok(provider.supports.includes("liveCall"));
+      await assert.rejects(provider.liveCall!({ ...session, account, model: "eleven_v3" }), {
+        code: "unsupported",
+      });
+      const reader = (await provider.liveCall!({ ...session, account })).getReader();
+      assert.equal(sockets.length, 1);
+      const ws = sockets[0]!;
+      assert.equal(ws.headers.get("xi-api-key"), KEY);
+      assert.equal(ws.headers.has("authorization"), false);
+      assert.equal(ws.url, "wss://api.elevenlabs.io/v1/convai/realtime");
+      ws.open();
+      const config = ws.said[0]?.session;
+      assert.equal(config.model, model);
+      assert.equal(config.audio.input.turn_detection.type, "semantic_vad");
+      assert.deepEqual(config.audio.output.format, { type: "audio/pcm" });
+      assert.equal(config.audio.output.speed, undefined);
+      assert.equal(config.audio.input.transcription, undefined);
+      assert.equal(config.tools[0].name, "ask_athena");
+      assert.match(config.instructions, /River/);
+      ws.says({ type: "session.created", session: { model: "eleven_realtime_v1_mini" } });
+      ws.says({ type: "session.updated", session: { model } });
+      assert.deepEqual((await reader.read()).value, { type: "ready" });
+      assert.equal(ws.said[1].type, "response.create");
+      send({ type: "audio", pcm: new Uint8Array(1280) });
+      await settled();
+      const audio = ws.said.at(-1);
+      assert.equal(audio.type, "input_audio_buffer.append");
+      // The streaming filter keeps 16 input samples (1 ms) across chunks.
+      assert.equal(Buffer.from(audio.audio, "base64").length, 1920 - 48);
+      send({ type: "audio", pcm: new Uint8Array(1280) });
+      await settled();
+      assert.equal(Buffer.from(ws.said.at(-1).audio, "base64").length, 1920);
+      ws.says({ type: "response.created", response: { id: "warm" } });
+      ws.says({ type: "response.output_audio.delta", delta: "AQI=", item_id: "a" });
+      ws.says({
+        type: "response.output_audio_transcript.done",
+        transcript: "[cheerful] Hi.",
+        item_id: "a",
+      });
+      ws.says({ type: "response.done", response: { id: "warm", status: "completed" } });
+      assert.equal((await reader.read()).value?.type, "agent_output_start");
+      assert.deepEqual((await reader.read()).value, {
+        type: "agent_output_audio",
+        output_index: 0,
+        audio: "AQI=",
+      });
+      assert.deepEqual((await reader.read()).value, {
+        type: "agent_output_text_end",
+        output_index: 0,
+        text: "Hi.",
+      });
+      assert.equal((await reader.read()).value?.type, "agent_output_end");
+      abort.abort();
+      assert.equal(ws.readyState, 3);
+    } finally {
+      abort.abort();
+    }
+  }
+});
+
+test("the realtime model probe sends no chat or audio and opens no paid socket", async () => {
+  const model = "eleven_realtime_v1_max";
+  const h = setup({
+    answer(request) {
+      assert.equal(request.url, base + "/v1/convai/realtime/client_secrets");
+      assert.equal(request.method, "POST");
+      assert.deepEqual(JSON.parse(request.body), { session: { type: "realtime", model } });
+      return Response.json({ value: "unused", session: { model } });
+    },
+  });
+  const stream = await h.provider.liveCall!({ model, account: h.account, probe: true, signal });
+  assert.deepEqual((await stream.getReader().read()).value, { type: "ready" });
+  assert.equal(h.sockets.length, 0);
+  const denied = setup({ answer: () => new Response("", { status: 401 }) });
+  await assert.rejects(
+    denied.provider.liveCall!({ model, account: denied.account, probe: true, signal }),
+    { code: "key_rejected" },
+  );
+  assert.equal(denied.sockets.length, 0);
+});
+
 test("models are listed with what each can do", async () => {
   const h = setup({
     answer: () =>
@@ -479,6 +566,10 @@ test("models are listed with what each can do", async () => {
   // Nothing is known of how fast a model speaks that is not written down.
   assert.deepEqual(speech("eleven_other"), { speak: { streams: true } });
   assert.equal(speech("eleven_sts"), undefined);
+  for (const id of ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"]) {
+    assert.deepEqual(models.find((model) => model.id === id)?.kinds, ["liveCall"]);
+    assert.equal(speech(id)?.liveCall?.duplex, true);
+  }
   assert.equal(speech(LIVE)?.hearLive?.partials, true);
   assert.equal(speech(LIVE)?.hearLive?.mixedLanguages, true);
   assert.equal(speech(FILES)?.hearFile?.speakersUpToSeconds, 15 * 60 * 60);

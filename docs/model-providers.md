@@ -361,6 +361,9 @@ in `listModels` can look like this:
 - Set `tools: true` only if the model can use the tools in the request. Match tool
   results and cancellations by `call_id`. Keep credentials and vendor session
   identifiers out of events. Stop the socket and release the session on abort.
+- See [Soniox](../plugins/soniox/src/provider.ts) for a complete provider and
+  [the shared tests](../tests/live-call.test.ts) for examples with a simulated
+  WebSocket. The tests run without a vendor key.
 
 #### Model capabilities
 

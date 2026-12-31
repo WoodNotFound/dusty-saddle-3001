@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 1,
+  "id": "ai.phi.soniox",
+  "version": "1.0.0",
+  "engines": {
+    "athenaPluginApi": "^1.3.0"
+  },
+  "meta": {
+    "name": {
+      "en": "Soniox",
+      "zh_CN": "Soniox"
+    },
+    "summary": {
+      "en": "Make live calls with Soniox Omnio using your own API key.",
+      "zh_CN": "用自己的 API 密钥，通过 Soniox Omnio 实时通话。"
+    },
+    "category": "vendor"
+  },
+  "main": "provider.js",
+  "settings": {
+    "apiKey": {
+      "type": "secret",
+      "required": true,
+      "sendTo": "https://api.soniox.com",
+      "label": {
+        "en": "API key",
+        "zh_CN": "API 密钥"
+      }
+    }
+  },
+  "contributes": {
+    "providers": [
+      {
+        "id": "soniox",
+        "name": {
+          "en": "Soniox",
+          "zh_CN": "Soniox"
+        },
+        "supports": ["liveCall"],
+        "offers": ["liveCall"]
+      }
+    ]
+  }
+}

@@ -14,7 +14,10 @@ import { checkKey } from "../../../shared/check-key";
 import { record } from "../../../shared/record";
 import { answered } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
-import { modelsIn } from "./data/models";
+import { available, callSocket } from "../../../shared/speech/call-socket";
+import { realtime } from "../../../shared/speech/realtime";
+import { directions, voiceKind } from "../../../shared/speech/live-model";
+import { modelsIn, OMNI, TRANSCRIPT } from "./data/models";
 import { voicesOf } from "./data/voices";
 import { heardIn, liveTask, recordingRequest } from "./hear";
 import { soundIn, speakingRequest, SPEAKING_FAILURES } from "./speak";
@@ -26,7 +29,7 @@ const MOST_PAGES = 50;
 /** The size its documentation shows; it names no largest one. */
 const VOICES_A_PAGE = 10;
 const MODELS =
-  "/api/v1/models?capabilities=ASR&capabilities=Realtime-ASR&capabilities=TTS&capabilities=Realtime-Text-to-Speech&page_size=100";
+  "/api/v1/models?capabilities=ASR&capabilities=Realtime-ASR&capabilities=TTS&capabilities=Realtime-Text-to-Speech&capabilities=Realtime-Omni&page_size=100";
 
 /** An absolute path, so what follows the host in the setting does not matter. */
 const target = (account: PluginAccount, path: string) => ({
@@ -62,12 +65,13 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
       secret,
     });
 
-  async function offered(account: PluginAccount): Promise<Set<unknown>> {
+  async function offered(account: PluginAccount, signal?: AbortSignal): Promise<Set<unknown>> {
     const ids = new Set<unknown>();
     for (let page = 1; page <= MOST_PAGES; page++) {
       const response = await api.fetch(target(account, `${MODELS}&page_no=${page}`), {
         account,
         secret,
+        ...(signal && { signal }),
       });
       if (!response.ok) throw new Error(`models_http_${response.status}`);
       const { models, total } = record(record(await response.json()).output);
@@ -114,7 +118,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
 
   return {
     id: "bailian",
-    supports: ["hearLive", "hearFile", "speak"],
+    supports: ["hearLive", "hearFile", "speak", "liveCall"],
 
     async listModels(account) {
       const models = modelsIn((await workspace(account)).region);
@@ -129,6 +133,56 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
       throw new PartialModelCatalogError(models);
     },
 
+    // https://help.aliyun.com/zh/model-studio/client-events
+    async liveCall(call) {
+      const { account, signal, model } = call;
+      const { host, region } = await workspace(account);
+      if (region !== "cn-beijing" || model !== OMNI) throw new SpeechError("unsupported");
+      if (call.probe) {
+        if (!(await offered(account, signal)).has(model)) throw new SpeechError("unsupported");
+        return available();
+      }
+      const path = "/api-ws/v1/realtime?model=" + encodeURIComponent(model);
+      const Socket = await api.webSocket(target(account, path), { account, secret });
+      const voice = {
+        bright: "Tina",
+        soft: "Mia",
+        warm: "longanlingxin",
+        lively: "Ryan",
+        calm: "Raymond",
+        deep: "Zane",
+      }[voiceKind(call.voice)];
+      signal.throwIfAborted();
+      return callSocket(
+        new Socket("wss://" + host + path),
+        call,
+        realtime(call, {
+          rate: 16000,
+          truncate: false,
+          opening: "item",
+          settings: {
+            modalities: ["text", "audio"],
+            instructions: directions(call, false),
+            turn_detection: { type: "server_vad" },
+            input_audio_transcription: { model: TRANSCRIPT },
+            audio: {
+              input: {
+                format: {
+                  type: "pcm",
+                  sample_rate: 16000,
+                  sample_format: "s16le",
+                  channels: 1,
+                  packing: "interleaved",
+                  channel_layout: "mono",
+                },
+              },
+              output: { voice, format: { type: "pcm", sample_rate: 24000 } },
+            },
+            tools: call.tools.map((tool) => ({ type: "function", function: tool })),
+          },
+        }),
+      );
+    },
     async hearLive(call) {
       const { account, audio, signal } = call;
       const { host } = await workspace(account);

@@ -680,6 +680,7 @@ test("models are listed with what each can do, if the vendor has them", async ()
     "Realtime-ASR",
     "TTS",
     "Realtime-Text-to-Speech",
+    "Realtime-Omni",
   ]);
 });
 
@@ -690,7 +691,7 @@ test("without the vendor's list the known models can still be chosen", async () 
     (error: unknown) =>
       error instanceof PartialModelCatalogError &&
       error.models.map(({ id }) => id).join() ===
-        [LIVE, MESSAGE, FILES, SPEAKS, SPEAKS_WELL].join(),
+        [LIVE, MESSAGE, FILES, SPEAKS, SPEAKS_WELL, "qwen3.8-omni-flash-realtime"].join(),
   );
 });
 
@@ -700,7 +701,7 @@ test("a list with none of the known names does not leave the person with nothing
   });
   await assert.rejects(
     h.provider.listModels!(h.account),
-    (error: unknown) => error instanceof PartialModelCatalogError && error.models.length === 5,
+    (error: unknown) => error instanceof PartialModelCatalogError && error.models.length === 6,
   );
 });
 

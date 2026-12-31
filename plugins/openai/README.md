@@ -1,6 +1,6 @@
 Use OpenAI's models in Athena with your own OpenAI API key.
 
-**Version 2.0.0** no longer reads replies aloud: OpenAI is ending the models that did. For that, choose a model of another plugin. New is that OpenAI can put what you say into words, for dictation, walkie-talkie and calls.
+**Version 2.0.0** no longer reads replies aloud: OpenAI is ending the models that did. For that, choose a model of another plugin. New is that OpenAI can put what you say into words, for dictation and walkie-talkie.
 
 ### Getting started
 
@@ -14,7 +14,11 @@ Use OpenAI's models in Athena with your own OpenAI API key.
 - Looking at pictures
 - Making pictures
 - Memory and search (embeddings)
-- Dictation, walkie-talkie and calls: putting what you say into words
+- Dictation and walkie-talkie: putting what you say into words
+
+### Live calls
+
+Use a GPT Realtime model from your OpenAI account. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
 
 ### Cost and data
 

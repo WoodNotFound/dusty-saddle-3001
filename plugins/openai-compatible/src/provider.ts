@@ -5,6 +5,11 @@ import type {
 } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { imageEditForm } from "@phi-ai/athena-plugin-sdk/image-generation";
 import type { RequestKind } from "@phi-ai/athena-plugin-sdk/model-provider";
+import { openAIRealtime } from "../../../shared/src/data/realtime";
+import { openAICall } from "../../../shared/speech/openai-realtime";
+import { available } from "../../../shared/speech/call-socket";
+import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
+import { answered } from "../../../shared/speech/failures";
 import { optionalBearer } from "../../../shared/bearer";
 import { publicCatalogs } from "../../../shared/public-catalogs";
 import { record } from "../../../shared/record";
@@ -41,7 +46,7 @@ const requests = [
   "images",
   "images.edit",
 ] as const satisfies readonly RequestKind[];
-const supports = [...requests, "hearFile", "speak"] as const;
+const supports = [...requests, "hearFile", "speak", "liveCall"] as const;
 
 export function createOpenAICompatibleProvider(api: AthenaPluginApi): PluginProvider {
   const catalogs = publicCatalogs(api);
@@ -161,6 +166,30 @@ export function createOpenAICompatibleProvider(api: AthenaPluginApi): PluginProv
     listModels: modelCatalog.list,
     call: async (call) => handedOn(await answer(call)),
     ...createSpeech(connections),
+    async liveCall(call) {
+      const { account, instanceId, model, signal } = call;
+      if (!openAIRealtime(model)) throw new SpeechError("unsupported");
+      const instance = await connections.find(account, instanceId);
+      const base = baseOf(instance.settings);
+      if (call.probe) {
+        const response = await answered(
+          connections.sendFor(account, instance)(endpoint(base, "/models"), { signal }),
+        );
+        const { data } = record(await response.json());
+        if (!Array.isArray(data) || !data.some((m) => record(m).id === model))
+          throw new SpeechError("unsupported");
+        return available();
+      }
+      const path = endpoint(base, "/realtime?model=" + encodeURIComponent(model));
+      const Socket = await api.webSocket(
+        { account, instanceId: instance.id, field: "baseUrl", path },
+        { secret: optionalBearer },
+      );
+      const url = new URL(path, base);
+      url.protocol = base.protocol === "https:" ? "wss:" : "ws:";
+      signal.throwIfAborted();
+      return openAICall(new Socket(url), call);
+    },
     test: createModelTest(api, connections),
   };
 }

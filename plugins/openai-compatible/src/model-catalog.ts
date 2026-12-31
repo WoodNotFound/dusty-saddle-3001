@@ -1,3 +1,5 @@
+import { openAIRealtime } from "../../../shared/src/data/realtime";
+import { liveModel } from "../../../shared/speech/live-model";
 import { isDeepStrictEqual } from "node:util";
 import type { PluginAccount, PluginInstance } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import type { ImageApi } from "@phi-ai/athena-plugin-sdk/image-generation";
@@ -97,6 +99,12 @@ function listedModel(
   instance: PluginInstance,
   cached?: Verdict,
 ): ProviderModel {
+  if (openAIRealtime(model.id))
+    return {
+      ...liveModel(model.id),
+      instanceId: instance.id,
+      ...(model.manual === true && { manual: true }),
+    };
   const { embeddingDimensions, contextWindow, ...capabilities } = model.capabilities;
   const catalog = model.catalog;
   const window = positiveWindow(contextWindow) ?? positiveWindow(catalog?.contextWindow);

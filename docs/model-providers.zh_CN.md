@@ -226,6 +226,7 @@ validateSettings: ({ fetch }, account) =>
 - `call.probe` 为真时，检查账号和模型，返回一次 `ready` 并结束。检查期间不打开麦克风，不发送对话信息，也不发起计费通话。
 - 正式通话使用所选模型建立一个双向会话，返回 `ReadableStream<LiveEvent>`。服务接受会话后发送 `ready`，同时读取 `call.input`。麦克风输入为 16 kHz 单声道 PCM16，返回音频为 Base64 编码的 24 kHz 单声道 PCM16。每条回复用递增的 `output_index`，打断时以 `position` 为准，保留已播放的部分。
 - 只有模型能调用请求中的工具时才声明 `tools: true`，用 `call_id` 匹配工具结果和取消事件。凭据和供应商会话标识留在插件内。收到中止信号时关闭连接，释放会话。
+- [Soniox 插件](../plugins/soniox/src/provider.ts)提供完整示例。[共享测试](../tests/live-call.test.ts)用模拟的 WebSocket 验证协议，开发时无需供应商密钥。
 
 #### 模型能力
 

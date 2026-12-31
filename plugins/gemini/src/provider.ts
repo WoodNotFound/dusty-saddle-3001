@@ -178,6 +178,6 @@ export function createGeminiProvider(api: AthenaPluginApi): PluginProvider {
   return {
     ...provider,
     ...createGeminiSpeech(api),
-    supports: [...provider.supports, "hearLive", "hearFile", "speak"],
+    supports: [...provider.supports, "hearLive", "hearFile", "speak", "liveCall"],
   };
 }

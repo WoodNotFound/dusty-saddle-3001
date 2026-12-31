@@ -13,6 +13,10 @@ Use the models you have deployed in your own Microsoft Azure resource, in Athena
 - Making pictures
 - Memory and search (embeddings)
 
+### Live calls
+
+In Deployments, pair the deployment name with its model, for example `my-call=gpt-realtime`. You choose the deployment name in Models. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
+
 ### Cost and data
 
 Azure bills the use to your Azure subscription; free and trial subscriptions may not be able to deploy these models. When you use a deployment, what that job needs, such as your conversation, is sent to your Azure resource. Microsoft says this data is not available to OpenAI and is not used to train models without your permission. It monitors for abuse, and flagged content may be stored and reviewed, including by people. **With a Global or Data Zone deployment, data may be processed outside your resource's region.** See [Microsoft's data and privacy notes](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy) and [privacy statement](https://privacy.microsoft.com/en-us/privacystatement).
