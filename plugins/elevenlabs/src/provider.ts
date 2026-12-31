@@ -34,10 +34,14 @@ const secret = { key: "apiKey", in: "header", name: "xi-api-key" } as const;
 /** 2000 voices: a list that never ends is not read forever. */
 const MOST_PAGES = 20;
 
+/** The key is right, but the person did not allow it what it was used for. */
+const UNPERMITTED = "missing_permissions";
+
 /** What the statuses of the vendor leave open. */
 const FAILURES: Readonly<Record<string, SpeechFailure>> = {
   // It comes with the status of a wrong key.
   quota_exceeded: "quota",
+  [UNPERMITTED]: "key_rejected",
   voice_not_found: "unsupported",
   text_too_long: "unsupported",
   // They come with the status of a key that may do too little.
@@ -258,7 +262,15 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
         const response = await answered(
           ask(account, `/v2/voices?page_size=100${next}`, { signal }),
           FAILURES,
-        );
+        ).catch((error: unknown) => {
+          // Such a key is taken when it is saved, and a call needs no list: the
+          // names every account has are enough for it.
+          const unlisted =
+            error instanceof SpeechError && error.detail?.endsWith(" " + UNPERMITTED);
+          if (job === "liveCall" && unlisted) return undefined;
+          throw error;
+        });
+        if (!response) break;
         const { entries, body } = await modelList(Promise.resolve(response), "voices");
         items.push(...entries);
         const token = body.next_page_token;
@@ -271,7 +283,7 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
     validateSettings: ({ fetch }, account) =>
       checkKey(() => fetch(`${base}/v1/user`, { account, secret }), {
         // A person may allow a key less than this question asks for.
-        accepts: (_status, body) => body.includes('"missing_permissions"'),
+        accepts: (_status, body) => body.includes(`"${UNPERMITTED}"`),
       }),
 
     call: () => Promise.reject(new Error("unsupported_request_kind")),

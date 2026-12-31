@@ -637,6 +637,24 @@ test("a list of voices that cannot be read is an error, for a call too", async (
     }
 });
 
+test("a key that may not list voices can still make a call, in the names every account has", async () => {
+  const voicesFor = (job: "speak" | "liveCall", status: number, detail: object) => {
+    const h = setup({ answer: () => Response.json({ detail }, { status }) });
+    return h.provider.voices!({ account: h.account, model: "any", signal, job });
+  };
+  const refusal = { status: "missing_permissions", message: "It lacks voices_read." };
+  const six = await voicesWith([], "liveCall");
+  assert.deepEqual(await voicesFor("liveCall", 401, refusal), six);
+  // Wherever among its codes the vendor says it.
+  const typed = { type: "authentication_error", code: "missing_permissions" };
+  assert.deepEqual(await voicesFor("liveCall", 403, typed), six);
+  // These names do not read aloud, and another refusal is not about the list.
+  await assert.rejects(voicesFor("speak", 401, refusal), { code: "key_rejected" });
+  await assert.rejects(voicesFor("liveCall", 401, { status: "invalid_api_key" }), {
+    code: "key_rejected",
+  });
+});
+
 /** A vendor that takes the session and gives a reply when it is asked for one. */
 function greets(ws: VendorSocket) {
   const send = ws.send.bind(ws);
