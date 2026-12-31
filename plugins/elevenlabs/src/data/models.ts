@@ -47,3 +47,21 @@ export const takesDirection = (model: string) => /^eleven_v[34](_|$)/.test(model
 /** The documented range is of the setting that came before those models. */
 export const speedOf = (model: string) =>
   /^eleven_(flash|turbo|multilingual)_/.test(model) ? { min: 0.7, max: 1.2 } : undefined;
+
+// These sessions use the Realtime WebSocket, independently of the synthesis
+// catalog. https://elevenlabs.io/docs/overview/capabilities/eleven-realtime
+export const CALL_MODELS = [
+  { id: "eleven_realtime_v1_mini", label: "Eleven Realtime v1 Mini" },
+  { id: "eleven_realtime_v1_max", label: "Eleven Realtime v1 Max" },
+] as const;
+
+// Infinity voices. Old default voices can be unavailable to newer accounts.
+// https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
+export const CALL_VOICES = {
+  bright: "g7LVvkPWALzPxOQbF6OE", // Jade
+  soft: "OZ0L6eISlOejga3XjDFt", // Talia
+  warm: "QtY3JBOUKEB5xzrRfOKc", // Maisie
+  calm: "gOupLcAkjEnguROwi4oS", // Darian
+  lively: "ktkP7Nsj67dw2zcplQYt", // Lawrence
+  deep: "8dEUmyPMdDdK91vboYih", // Sawyer
+} as const;

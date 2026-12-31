@@ -16,6 +16,7 @@
   "ai.phi.bedrock",
   "ai.phi.groq",
   "ai.phi.elevenlabs",
+  "ai.phi.soniox",
   "ai.phi.huggingface",
   "ai.phi.baseten",
   "ai.phi.nvidia",

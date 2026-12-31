@@ -12,13 +12,17 @@ Use Google's models in Athena with your own Gemini API key.
 - Looking at pictures
 - Making pictures
 - Memory and search (embeddings)
-- Dictation, walkie-talkie and calls
+- Dictation and walkie-talkie
 - Reading replies aloud
 - Making podcasts
 
 The voices are those Google offers, and the ones made with your key's project. Gemini makes podcasts, but Athena does not offer it for putting them into words: Google tells speakers apart only in recordings of up to 15 minutes.
 
 Some jobs, such as making pictures, may need the paid tier.
+
+### Live calls
+
+Choose a Gemini Live model available to this key. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
 
 ### Cost and data
 

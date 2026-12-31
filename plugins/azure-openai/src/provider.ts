@@ -8,6 +8,12 @@ import {
   PartialModelCatalogError,
   type ProviderModel,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
+import { openAIRealtime, AZURE_TRANSCRIPT } from "../../../shared/src/data/realtime";
+import { openAICall } from "../../../shared/speech/openai-realtime";
+import { available } from "../../../shared/speech/call-socket";
+import { liveModel } from "../../../shared/speech/live-model";
+import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
+import { answered } from "../../../shared/speech/failures";
 import { azureKey, checkModelsKey, nativeCall, nativeKinds } from "../../../shared/openai-native";
 import { publicCatalogs } from "../../../shared/public-catalogs";
 import { openAIModelFacts } from "../../../shared/src/data/openai-models";
@@ -51,7 +57,7 @@ export function createAzureOpenAIProvider(api: AthenaPluginApi): PluginProvider 
   const call = nativeCall(api, target, azureKey, nativeKinds);
   return {
     id: "azure-openai",
-    supports: nativeKinds,
+    supports: [...nativeKinds, "liveCall"],
     async validateSettings({ fetch, settings }, account) {
       requireHttps(settings.endpoint);
       await checkModelsKey(() => fetch(target(account, "/models"), { secret: azureKey }));
@@ -66,6 +72,7 @@ export function createAzureOpenAIProvider(api: AthenaPluginApi): PluginProvider 
       function mapDeployments(models: ProviderModel[]): ProviderModel[] {
         const byId = new Map(models.map((model) => [model.id, model]));
         return [...entries].map(([id, modelName]) => {
+          if (modelName && openAIRealtime(modelName)) return liveModel(id);
           const model = modelName && byId.get(modelName);
           return model
             ? { ...model, id }
@@ -94,6 +101,29 @@ export function createAzureOpenAIProvider(api: AthenaPluginApi): PluginProvider 
           );
         throw error;
       }
+    },
+    // https://learn.microsoft.com/azure/foundry/openai/how-to/realtime-audio-websockets
+    async liveCall(call) {
+      const { model, account, signal } = call;
+      const settings = await account.settings.get();
+      requireHttps(settings.endpoint);
+      if (!openAIRealtime(deployments(settings.deployments).get(model) ?? ""))
+        throw new SpeechError("unsupported");
+      if (call.probe) {
+        const response = await answered(
+          api.fetch(target(account, "/models"), { secret: azureKey, signal }),
+        );
+        await response.body?.cancel();
+        return available();
+      }
+      const path = "/realtime?model=" + encodeURIComponent(model);
+      const Socket = await api.webSocket(target(account, path), { secret: azureKey });
+      signal.throwIfAborted();
+      return openAICall(
+        new Socket("wss://" + new URL(String(settings.endpoint)).host + "/openai/v1" + path),
+        call,
+        AZURE_TRANSCRIPT,
+      );
     },
     async call(request) {
       requireHttps((await request.account.settings.get()).endpoint);

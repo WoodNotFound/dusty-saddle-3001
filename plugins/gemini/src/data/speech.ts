@@ -1,3 +1,4 @@
+import { liveModel } from "../../../../shared/speech/live-model";
 import type { ProviderModel } from "@phi-ai/athena-plugin-sdk/model-provider";
 
 // The vendor's list says of no model that it hears or speaks, so those that do
@@ -38,7 +39,17 @@ const SPOKEN_BY_THE_LARGER = (
 
 export const MOST_WORDS = 1000;
 
+// BidiGenerateContent, audio output, input transcription and function calling.
+// Live Interactions-only and speech translation models use different protocols.
+// https://aistudio.google.com/docs/live-api/capabilities
+export const LIVE_MODELS = [
+  "gemini-live-1",
+  "gemini-4-live",
+  "gemini-3.8-live",
+  "gemini-3.1-flash-live-preview",
+];
 export const SPEECH_MODELS: readonly ProviderModel[] = [
+  ...LIVE_MODELS.map((id) => liveModel(id)),
   {
     id: "gemini-transcribe-live-1",
     kinds: ["hearLive"],

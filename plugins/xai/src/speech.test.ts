@@ -521,11 +521,13 @@ test("models are listed with what each can do, and once", async () => {
     listed.map(({ id, kinds }) => [id, kinds]),
     [
       ["grok-fixture", ["responses", "chat"]],
+      ["grok-voice-3.0", ["liveCall"]],
       [HEARS, ["hearLive", "hearFile"]],
       [SPEAKS, ["speak"]],
     ],
   );
-  const [, hears, speaks] = listed.map((one) => one.capabilities.speech);
+  const [, call, hears, speaks] = listed.map((one) => one.capabilities.speech);
+  assert.equal(call?.liveCall?.duplex, true);
   assert.equal(hears?.hearLive?.partials, true);
   assert.equal(hears?.hearLive?.mixedLanguages, true);
   assert.equal(hears?.hearFile?.maxBytes, 500_000_000);
@@ -541,6 +543,6 @@ test("without the vendor's list, hearing and speaking can still be chosen", asyn
     (error: unknown) =>
       error instanceof PartialModelCatalogError &&
       error.lacks === "models" &&
-      error.models.map(({ id }) => id).join() === `${HEARS},${SPEAKS}`,
+      error.models.map(({ id }) => id).join() === `grok-voice-3.0,${HEARS},${SPEAKS}`,
   );
 });

@@ -50,6 +50,9 @@ export const partialsOnRequest = (model: string) => model === MESSAGE;
 
 const speaks = { streams: true, speed: { min: 0.5, max: 2 }, direction: true };
 
+// https://help.aliyun.com/zh/model-studio/realtime
+export const OMNI = "qwen3.8-omni-flash-realtime";
+export const TRANSCRIPT = "qwen3-asr-flash-realtime";
 const MODELS: ReadonlyArray<{
   id: string;
   label: string;
@@ -105,7 +108,18 @@ const MODELS: ReadonlyArray<{
 ];
 
 export const modelsIn = (region: Region): ProviderModel[] =>
-  MODELS.map(({ id, label, speech }) => {
+  [
+    ...MODELS,
+    ...(region === "cn-beijing"
+      ? [
+          {
+            id: OMNI,
+            label: "Qwen3.8 Omni Flash Realtime",
+            speech: { liveCall: { duplex: true, tools: true } } as SpeechAbilities,
+          },
+        ]
+      : []),
+  ].map(({ id, label, speech }) => {
     const { speak } = speech;
     const languages = [...new Set(voicesOf(id, region).flatMap((voice) => voice.languages ?? []))];
     return {

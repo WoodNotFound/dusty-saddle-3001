@@ -1,10 +1,15 @@
 {
   "manifestVersion": 1,
   "id": "ai.phi.gemini",
-  "version": "1.1.1",
-  "engines": { "athenaPluginApi": "^1.1.0" },
+  "version": "1.2.0",
+  "engines": {
+    "athenaPluginApi": "^1.3.0"
+  },
   "meta": {
-    "name": { "en": "Gemini", "zh_CN": "Gemini" },
+    "name": {
+      "en": "Gemini",
+      "zh_CN": "Gemini"
+    },
     "summary": {
       "en": "Use Google's Gemini models with your own API key.",
       "zh_CN": "用自己的 API Key 使用 Google Gemini 模型。"
@@ -15,7 +20,10 @@
   "settings": {
     "apiKey": {
       "type": "secret",
-      "label": { "en": "API key", "zh_CN": "API 密钥" },
+      "label": {
+        "en": "API key",
+        "zh_CN": "API 密钥"
+      },
       "required": true,
       "sendTo": "https://generativelanguage.googleapis.com"
     }
@@ -24,9 +32,21 @@
     "providers": [
       {
         "id": "gemini",
-        "name": { "en": "Gemini", "zh_CN": "Gemini" },
-        "supports": ["responses", "chat", "embeddings", "image", "hearLive", "hearFile", "speak"],
-        "offers": ["chat", "vision", "embedding", "image", "listen", "speech"]
+        "name": {
+          "en": "Gemini",
+          "zh_CN": "Gemini"
+        },
+        "supports": [
+          "responses",
+          "chat",
+          "embeddings",
+          "image",
+          "hearLive",
+          "hearFile",
+          "speak",
+          "liveCall"
+        ],
+        "offers": ["chat", "vision", "embedding", "image", "listen", "speech", "liveCall"]
       }
     ]
   }

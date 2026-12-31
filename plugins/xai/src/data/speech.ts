@@ -1,3 +1,5 @@
+import { liveModel } from "../../../../shared/speech/live-model";
+import { VOICE_AGENT } from "./models";
 import type { ProviderModel } from "@phi-ai/athena-plugin-sdk/model-provider";
 
 // The vendor's list of models is not said to have those for speech, so they are
@@ -20,6 +22,7 @@ export const SPOKEN_LANGUAGES: readonly string[] = (
 const MOST_BYTES = 500_000_000;
 
 export const SPEECH_MODELS: readonly ProviderModel[] = [
+  liveModel(VOICE_AGENT, "Grok Voice 3.0"),
   {
     id: "grok-voice-transcribe-2.0",
     kinds: ["hearLive", "hearFile"],

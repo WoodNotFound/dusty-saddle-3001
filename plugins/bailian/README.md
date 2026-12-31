@@ -8,11 +8,15 @@ Let Alibaba Cloud Model Studio put your speech into words and read to you, with 
 
 ### Where you can use it
 
-- Dictation, walkie-talkie and calls
+- Dictation and walkie-talkie
 - Reading replies aloud
 - The voices of podcasts
 
 It hears recordings of up to five minutes. Beijing has more Mandarin voices than Singapore. Voices you had made in Model Studio can be chosen too, each with the model it was made for.
+
+### Live calls
+
+Use a Beijing workspace with access to Qwen-Omni Realtime. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
 
 ### Cost and data
 
