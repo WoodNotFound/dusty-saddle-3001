@@ -279,7 +279,9 @@ test("a call waits three seconds for the accent of its voice, then does without"
   abort.abort();
 });
 
-test("a call that is given up while the accent is asked for opens no socket", async () => {
+test("a call that is given up while the accent is asked for opens no socket", async (t) => {
+  // So that it is not the limit that ends the request.
+  t.mock.method(AbortSignal, "timeout", () => new AbortController().signal);
   const { provider, account, sockets } = plugged(silent);
   const { session, abort } = caller("gemini-4-live", "Elinor");
   const call = provider.liveCall!({ ...session, account });
