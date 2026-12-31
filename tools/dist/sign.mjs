@@ -1429,7 +1429,7 @@ function compatibleApi(range, apiVersion = PLUGIN_API_VERSION) {
 }
 
 // sdk/src/athena-plugin.ts
-var PLUGIN_API_VERSION = "1.2.0";
+var PLUGIN_API_VERSION = "1.3.0";
 var PLUGIN_CATEGORIES = {
   model: ["vendor", "cloud", "local", "decision"],
   source: ["mail", "files", "communication", "development", "other"],
@@ -1442,6 +1442,7 @@ var PROVIDER_OFFERS = [
   "embedding",
   "image",
   "speech",
+  "liveCall",
   "listen",
   "decision"
 ];
@@ -1525,6 +1526,7 @@ var PROVIDER_ABILITIES = {
   hearLive: true,
   hearFile: true,
   speak: true,
+  liveCall: true,
   "videos.submit": true,
   "videos.status": true,
   "videos.content": true
@@ -1675,7 +1677,15 @@ function parseManifest(json, options = {}) {
         "invalid_main",
         hasNoCode ? "a source of a service Athena connects to has no main" : "main is required"
       );
-    if (hasOwnSource && compatibleApi(engines.athenaPluginApi, "1.1.0"))
+    const { athenaPluginApi } = engines;
+    if (providers.some(
+      (p) => p.supports.includes("liveCall") || p.offers?.includes("liveCall")
+    ) && ["1.0.0", "1.1.0", "1.2.0"].some((version) => compatibleApi(athenaPluginApi, version)))
+      throw new ManifestError(
+        "invalid_engine",
+        "live calls require athenaPluginApi ^1.3.0 or later"
+      );
+    if (hasOwnSource && compatibleApi(athenaPluginApi, "1.1.0"))
       throw new ManifestError(
         "invalid_engine",
         "a source with its own code needs an engines.athenaPluginApi that begins with 1.2.0"
@@ -1699,7 +1709,7 @@ function parseManifest(json, options = {}) {
       manifestVersion: 1,
       id: root.id,
       version: root.version,
-      engines: { athenaPluginApi: engines.athenaPluginApi },
+      engines: { athenaPluginApi },
       meta: {
         name: meta.name,
         ...icon === void 0 ? {} : { icon },
@@ -1983,7 +1993,7 @@ function readManifest(text) {
 }
 
 // tools/index.mts
-var API_VERSIONS = ["1.1.0", PLUGIN_API_VERSION];
+var API_VERSIONS = ["1.1.0", "1.2.0", PLUGIN_API_VERSION];
 var NEWEST = 3;
 function buildIndex(input) {
   const { repository, released = [] } = input;

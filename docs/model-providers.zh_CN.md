@@ -150,20 +150,20 @@ api.fetch("https://api.example.com/v1/models", {
 
 `listModels` 限 10 秒。模型出现在哪里由 `kinds` 和 `capabilities` 决定：
 
-| 位置                 | 需要                                                                                          |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| 对话、记忆           | `responses`，且 `tools` 不是 `false`                                                          |
-| 视觉                 | `responses`，且 `vision` 不是 `false`                                                         |
-| 安全检查             | `chat`                                                                                        |
-| 向量                 | `embeddings`，且 `embeddingDimensions` 是 `1024` 或不知道                                     |
-| 图片                 | `image` 或 `images`                                                                           |
-| 语音输入、通话里的听 | `hearLive`，且写了 `partials: true`                                                           |
-| 对讲、语音消息       | `hearFile` 或 `transcribe`                                                                    |
-| 把播客转成文字       | `hearFile`，且 `speakersUpToSeconds` 至少是 `7200`；写了 `maxSeconds` 时，它也不能小于 `7200` |
-| 朗读                 | `speak` 或 `speech`                                                                           |
-| 通话的声音           | `speak`，且写了 `streams: true`                                                               |
-| 播客的声音           | `speak`，且写了 `direction: true`                                                             |
-| 决策                 | `decisions`                                                                                   |
+| 位置           | 需要                                                                                          |
+| -------------- | --------------------------------------------------------------------------------------------- |
+| 对话、记忆     | `responses`，且 `tools` 不是 `false`                                                          |
+| 视觉           | `responses`，且 `vision` 不是 `false`                                                         |
+| 安全检查       | `chat`                                                                                        |
+| 向量           | `embeddings`，且 `embeddingDimensions` 是 `1024` 或不知道                                     |
+| 图片           | `image` 或 `images`                                                                           |
+| 语音输入       | `hearLive`，且写了 `partials: true`                                                           |
+| 对讲、语音消息 | `hearFile` 或 `transcribe`                                                                    |
+| 把播客转成文字 | `hearFile`，且 `speakersUpToSeconds` 至少是 `7200`；写了 `maxSeconds` 时，它也不能小于 `7200` |
+| 朗读           | `speak` 或 `speech`                                                                           |
+| 实时通话       | `liveCall`，且写了 `duplex: true`                                                             |
+| 播客的声音     | `speak`，且写了 `direction: true`                                                             |
+| 决策           | `decisions`                                                                                   |
 
 - **不知道就不写。** 写 `false` 会让模型从那个位置消失。
 - **语音是例外。** 表里语音的要求写在 `capabilities.speech` 里，其中 `partials`、`speakersUpToSeconds`、`streams` 和 `direction` 必须写明，不写，模型就不会出现在那个位置。见[听和说](#听和说)。
@@ -198,17 +198,36 @@ validateSettings: ({ fetch }, account) =>
 
 ### 听和说
 
-`supports` 里有三项语音能力，每一项都要在 provider 上写一个同名的方法。`engines.athenaPluginApi` 要写 `^1.1.0`。
+`supports` 里有四项语音能力，每一项都要在 provider 上写一个同名的方法。实时通话的 `engines.athenaPluginApi` 写 `^1.3.0`，其他语音能力需要 `^1.1.0` 或更高版本。
 
 | 能力       | 做什么                        | Athena 用在哪        |
 | ---------- | ----------------------------- | -------------------- |
-| `hearLive` | 边说边转成文字                | 语音输入和通话       |
+| `hearLive` | 边说边转成文字                | 语音输入             |
 | `hearFile` | 把整段录音转成文字            | 对讲、语音消息、播客 |
-| `speak`    | 逐字读出文字，还需要 `voices` | 朗读、通话、播客     |
+| `speak`    | 逐字读出文字，还需要 `voices` | 朗读、播客           |
+| `liveCall` | 在同一个会话中双向收发音频    | 实时通话             |
 
-写了能力却没有对应的方法，或者有方法却没写能力，插件都启动不了。类型和每个调用的含义见 `sdk/src/speech.ts`。断句、打断、切分文字、重试和播放都由 Athena 负责，插件一次只做一件事。
+写了能力却没有对应的方法，或者有方法却没写能力，插件都启动不了。类型和每个调用的含义见 `sdk/src/speech.ts`。朗读时，Athena 负责断句、重试和播放。
 
 有两种请求能代替其中一部分：没有 `hearFile` 时，对讲和语音消息会用 `transcribe`；没有 `speak` 时，朗读会用 `speech`。它们不能用在别处。
+
+#### 实时通话
+
+复用插件的账号和模型列表，在 provider 的 `supports` 和 `offers` 中加入 `liveCall`，实现同名的 `liveCall(call)` 方法。`listModels` 中的通话模型可以这样写：
+
+```ts
+{
+  id: "example-realtime",
+  kinds: ["liveCall"],
+  capabilities: { speech: { liveCall: { duplex: true, tools: true } } },
+}
+```
+
+- `call.probe` 为真时，检查账号和模型，返回一次 `ready` 并结束。检查期间不打开麦克风，不发送对话信息，也不发起计费通话。
+- 正式通话使用所选模型建立一个双向会话，返回 `ReadableStream<LiveEvent>`。服务接受会话后发送 `ready`，同时读取 `call.input`。麦克风输入为 16 kHz 单声道 PCM16，返回音频为 Base64 编码的 24 kHz 单声道 PCM16。每条回复用递增的 `output_index`，打断时以 `position` 为准，保留已播放的部分。
+- 只有模型能调用请求中的工具时才声明 `tools: true`，用 `call_id` 匹配工具结果和取消事件。凭据和供应商会话标识留在插件内。收到中止信号时关闭连接，释放会话。
+
+#### 模型能力
 
 模型能做什么写在 `capabilities.speech` 里，`kinds` 里写能力的名字。每种用途要求什么，见[模型列表](#模型列表)里的表：
 
@@ -259,7 +278,7 @@ async hearLive(call) {
 
 - `live-socket.ts`：`hearOverSocket` 通过长连接听完一段话。插件给它一个 `LiveWire`，说明厂商会发来什么、要收到什么。
 - `failures.ts`：`answered` 把被拒绝的请求变成 `SpeechError`，只带厂商的错误代码，不带原话。
-- `at-once.ts`：`createAtOnce` 让同时进行的请求不超过厂商对一个账户的限制，遇到 429 会再试。播客、朗读和通话可能同时发请求，彼此并不知道。
+- `at-once.ts`：`createAtOnce` 让同时进行的请求不超过厂商对一个账户的限制，遇到 429 会再试。播客和朗读可能同时发请求，彼此并不知道。
 - `wav.ts`：`soundOfWav` 把任何采样率的 WAV 文件转成 `speak` 要返回的声音。
 
 `plugins/elevenlabs/` 只做听和说，用到了前三个。
