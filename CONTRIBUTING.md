@@ -5,7 +5,7 @@ Thank you for helping. Repairs of our plugins and new vendors are welcome.
 - **A mistake in a plugin**: open an issue with the plugin's version and what the
   vendor said, or a pull request. Leave out keys and conversations.
 - **Your own plugin**: not here, please. Community plugins have a repository of their
-  own, which is not open yet: see [Community plugins](README.md#community-plugins).
+  own, which is open for submissions: see [Community plugins](README.md#community-plugins).
 - **`shared/`, `sdk/` and `tools/`**: open an issue first. A change here can
   concern every plugin and Athena itself.
 
