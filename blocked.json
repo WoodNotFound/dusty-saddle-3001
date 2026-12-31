@@ -1,1 +1,11 @@
-[]
+[
+  {
+    "id": "community.woo0ood.small-talk",
+    "versions": ["1.0.0", "1.0.1"],
+    "reason": {
+      "en": "A trial of blocking a community plugin. It comes back.",
+      "zh_CN": "这是停用社区插件的试验，之后会恢复。"
+    },
+    "unpublished": true
+  }
+]
