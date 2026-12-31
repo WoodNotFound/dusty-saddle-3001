@@ -12,6 +12,9 @@ type Reply = {
   cut: boolean;
   ended: boolean;
   bytes: number;
+  /** Its transcript so far, and how much of it was passed on. */
+  words: string;
+  said: number;
 };
 /** What the person said in one go. */
 type Turn = {
@@ -66,6 +69,9 @@ const UNCONFIRMED = "No confirmed user request. Do not act.";
 const MOST_ERRORS = 8;
 /** In one turn. */
 const MOST_PROMPTS = 3;
+/** An expression tag at the end that may not be complete, or be a link's text. */
+const UNFINISHED = /\[[^[\]\n]{0,80}\]? *$/;
+
 /** What the host takes: bytes in the arguments, and requests at a time. */
 const MOST_ARGUMENTS = 4000;
 const MOST_REQUESTS = 16;
@@ -490,6 +496,8 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
           cut: false,
           ended: false,
           bytes: 0,
+          words: "",
+          said: 0,
         };
         replies.set(key, out);
         emit({ type: "agent_output_start", output_index: out.index });
@@ -503,11 +511,11 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
         out.bytes += Buffer.byteLength(audio, "base64");
         emit({ type: "agent_output_audio", output_index, audio });
       } else if (type.endsWith("transcript.delta")) {
-        emit({
-          type: "agent_output_text",
-          output_index,
-          text: config.transcript?.(text(e.delta)) ?? text(e.delta),
-        });
+        out.words += text(e.delta);
+        const said = config.transcript?.(out.words.replace(UNFINISHED, "")) ?? out.words;
+        const more = said.slice(out.said);
+        out.said = said.length;
+        if (more) emit({ type: "agent_output_text", output_index, text: more });
       } else if (type.endsWith("transcript.done") && text(e.transcript)) {
         emit({
           type: "agent_output_text_end",

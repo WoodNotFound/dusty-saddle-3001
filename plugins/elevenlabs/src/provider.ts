@@ -164,11 +164,9 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
         truncate: false,
         opening: greeting(call),
         failures: CALL_FAILURES,
-        transcript: (value) =>
-          value.replace(
-            /\[(?:cheerful|cheerfully|curious|excited|serious|laughs?|chuckles?|sighs?|whispers?|sad|thoughtful|warmly|slowly|quickly|pause|short pause|long pause)\](?!\() */gi,
-            "",
-          ),
+        // Its models mark how a sentence is said, with any words they like:
+        // [calm], [quietly curious]. A link keeps its text.
+        transcript: (value) => value.replace(/\[[^[\]\n]{1,80}\](?!\() */g, ""),
         settings: {
           type: "realtime",
           model,

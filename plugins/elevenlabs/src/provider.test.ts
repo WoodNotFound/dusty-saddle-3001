@@ -498,9 +498,11 @@ test("both Eleven Realtime models use one authenticated socket and the selected 
       assert.equal(Buffer.from(ws.said.at(-1).audio, "base64").length, 1920);
       ws.says({ type: "response.created", response: { id: "warm" } });
       ws.says({ type: "response.output_audio.delta", delta: "AQI=", item_id: "a" });
+      for (const delta of ["[ca", "lm] ", "Hi, ", "[quietly curious]", " see [this](x).", "[so"])
+        ws.says({ type: "response.output_audio_transcript.delta", delta, item_id: "a" });
       ws.says({
         type: "response.output_audio_transcript.done",
-        transcript: "[cheerful] Hi.",
+        transcript: "[calm] Hi, [quietly curious] see [this](x). [soft] 好的。[友好]",
         item_id: "a",
       });
       ws.says({ type: "response.done", response: { id: "warm", status: "completed" } });
@@ -510,10 +512,16 @@ test("both Eleven Realtime models use one authenticated socket and the selected 
         output_index: 0,
         audio: "AQI=",
       });
+      for (const text of ["Hi, ", "see [this](x)."])
+        assert.deepEqual((await reader.read()).value, {
+          type: "agent_output_text",
+          output_index: 0,
+          text,
+        });
       assert.deepEqual((await reader.read()).value, {
         type: "agent_output_text_end",
         output_index: 0,
-        text: "Hi.",
+        text: "Hi, see [this](x). 好的。",
       });
       assert.equal((await reader.read()).value?.type, "agent_output_end");
       abort.abort();
