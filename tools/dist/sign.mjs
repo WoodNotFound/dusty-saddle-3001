@@ -1429,7 +1429,7 @@ function compatibleApi(range, apiVersion = PLUGIN_API_VERSION) {
 }
 
 // sdk/src/athena-plugin.ts
-var PLUGIN_API_VERSION = "1.3.0";
+var PLUGIN_API_VERSION = "1.4.0";
 var PLUGIN_CATEGORIES = {
   model: ["vendor", "cloud", "local", "decision"],
   source: ["mail", "files", "communication", "development", "other"],
@@ -1680,10 +1680,12 @@ function parseManifest(json, options = {}) {
     const { athenaPluginApi } = engines;
     if (providers.some(
       (p) => p.supports.includes("liveCall") || p.offers?.includes("liveCall")
-    ) && ["1.0.0", "1.1.0", "1.2.0"].some((version) => compatibleApi(athenaPluginApi, version)))
+    ) && ["1.0.0", "1.1.0", "1.2.0", "1.3.0"].some(
+      (version) => compatibleApi(athenaPluginApi, version)
+    ))
       throw new ManifestError(
         "invalid_engine",
-        "live calls require athenaPluginApi ^1.3.0 or later"
+        "live calls require athenaPluginApi ^1.4.0 or later"
       );
     if (hasOwnSource && compatibleApi(athenaPluginApi, "1.1.0"))
       throw new ManifestError(
@@ -1993,7 +1995,7 @@ function readManifest(text) {
 }
 
 // tools/index.mts
-var API_VERSIONS = ["1.1.0", "1.2.0", PLUGIN_API_VERSION];
+var API_VERSIONS = ["1.1.0", "1.2.0", "1.3.0", PLUGIN_API_VERSION];
 var NEWEST = 3;
 function buildIndex(input) {
   const { repository, released = [] } = input;

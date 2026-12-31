@@ -2,7 +2,7 @@
 
 [English](model-providers.md) | 简体中文
 
-模型插件把 Athena 接到一家厂商：用户安装插件、填 Key，然后在「模型」页选这家的模型。本文对应接口 1.1。类型说明见 [`sdk/`](../sdk/README.md)。
+模型插件把 Athena 接到一家厂商：用户安装插件、填 Key，然后在「模型」页选这家的模型。本文对应接口 1.4。类型说明见 [`sdk/`](../sdk/README.md)。
 
 ## 从模板开始
 
@@ -34,7 +34,7 @@
 | `manifestVersion`         | `1`                                                                                |
 | `id`                      | `community.<作者>.<名字>`。发布后不能改，用户的设置存在它名下                      |
 | `version`                 | 三段，如 `1.0.0`。每次发布都要升                                                   |
-| `engines.athenaPluginApi` | `^1.0.0`；语音写 `^1.1.0`，实时通话写 `^1.3.0`                                     |
+| `engines.athenaPluginApi` | `^1.0.0`；语音写 `^1.1.0`，实时通话写 `^1.4.0`                                     |
 | `meta.name`               | 至少写 `en`                                                                        |
 | `meta.summary`            | 一句话，最多 80 个字符，至少写 `en`                                                |
 | `meta.category`           | `vendor`（厂商）、`cloud`（聚合平台）、`local`（自己的服务器）、`decision`（决策） |
@@ -198,7 +198,7 @@ validateSettings: ({ fetch }, account) =>
 
 ### 听和说
 
-`supports` 里有四项语音能力，每一项都要在 provider 上写一个同名的方法。实时通话的 `engines.athenaPluginApi` 写 `^1.3.0`，其他语音能力需要 `^1.1.0` 或更高版本。
+`supports` 里有四项语音能力，每一项都要在 provider 上写一个同名的方法。实时通话的 `engines.athenaPluginApi` 写 `^1.4.0`，其他语音能力需要 `^1.1.0` 或更高版本。
 
 | 能力       | 做什么                                      | Athena 用在哪        |
 | ---------- | ------------------------------------------- | -------------------- |
@@ -271,7 +271,7 @@ async voices({ job, model, account, signal }) {
 用户选声音之前可以逐个试听。有 `sample` 时，Athena 播放它；没有时，Athena 用用户的 Key 自己做一段，厂商可能会收费：
 
 - 朗读的声音，用 `speak` 读一句话。
-- 实时通话的声音，用 `liveCall` 开一个很短的会话。这是计费的会话，不是 `probe`。`input` 一直开着，但不会传来声音。Athena 收下第一条回复就结束会话，所以用户听到的就是那句问候。如果插件要等麦克风有声音才问候，就没有试听。
+- 实时通话的声音，用 `liveCall` 开一个很短的会话。这是计费的会话，不是 `probe`。`input` 一直开着，但不会传来声音。Athena 收下第一条回复就结束会话，所以用户听到的就是那句问候。如果插件要等麦克风有声音才问候，就没有试听。`tools` 是空的：发给厂商时不要带这个字段，有的厂商会拒绝空列表。
 
 #### 模型能力
 

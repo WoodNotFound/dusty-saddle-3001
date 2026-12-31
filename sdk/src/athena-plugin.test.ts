@@ -45,7 +45,7 @@ test("a live call needs its own method and a host with a duplex speech route", (
         providers: [{ ...manifest.contributes.providers[0], supports: jobs, offers }],
       },
     });
-  for (const api of ["~1.0.0", "~1.1.0", "^1.2.0", "*", "^1.3.0 || ~1.2.0"]) {
+  for (const api of ["~1.0.0", "~1.1.0", "^1.2.0", "^1.3.0", "*", "^1.4.0 || ~1.3.0"]) {
     for (const old of [parse(api), parse(api, supports, []), parse(api, ["chat"])]) {
       assert.ok(old instanceof ManifestError);
       assert.equal(old.code, "invalid_engine");
@@ -53,7 +53,7 @@ test("a live call needs its own method and a host with a duplex speech route", (
   }
   const dictation = parse("^1.1.0", ["hearLive"], ["listen"]);
   assert.ok(!(dictation instanceof ManifestError));
-  const current = parse("^1.3.0");
+  const current = parse("^1.4.0");
   assert.ok(!(current instanceof ManifestError));
   assert.deepEqual(current.manifest.contributes.providers[0]?.offers, supports);
   const liveCall = async () => new ReadableStream<never>();

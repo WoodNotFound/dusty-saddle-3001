@@ -32,7 +32,7 @@ import {
 import { readManifest } from "./plugins.mts";
 
 /** Every minor version of the interface there has been, one of each. */
-export const API_VERSIONS = ["1.1.0", "1.2.0", PLUGIN_API_VERSION] as const;
+export const API_VERSIONS = ["1.1.0", "1.2.0", "1.3.0", PLUGIN_API_VERSION] as const;
 /** So many of the newest versions stay in the list whatever they need. */
 const NEWEST = 3;
 

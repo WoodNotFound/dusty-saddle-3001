@@ -4,7 +4,7 @@ English | [简体中文](model-providers.zh_CN.md)
 
 A model provider connects Athena to one vendor: a person installs it, enters a
 key, and chooses the vendor's models on the Models page. This is for interface
-version 1.1. What the types say is in [`sdk/`](../sdk/README.md).
+version 1.4. What the types say is in [`sdk/`](../sdk/README.md).
 
 ## Start from the template
 
@@ -48,7 +48,7 @@ package again.
 | `manifestVersion`         | `1`                                                                                   |
 | `id`                      | `community.<author>.<name>`. It never changes: a person's settings are saved under it |
 | `version`                 | Three numbers, `1.0.0`. Every published change needs a higher one                     |
-| `engines.athenaPluginApi` | `^1.0.0`, `^1.1.0` for speech, `^1.3.0` for live calls                                |
+| `engines.athenaPluginApi` | `^1.0.0`, `^1.1.0` for speech, `^1.4.0` for live calls                                |
 | `meta.name`               | At least `en`                                                                         |
 | `meta.summary`            | One sentence, at most 80 characters, at least `en`                                    |
 | `meta.category`           | `vendor`, `cloud` (many vendors), `local` (your own server) or `decision`             |
@@ -321,7 +321,7 @@ validateSettings: ({ fetch }, account) =>
 ### Hearing and speaking
 
 `supports` has four abilities for speech, each with a method of its name on the
-provider. Use `engines.athenaPluginApi` `^1.3.0` for live calls. The other speech methods need at least `^1.1.0`.
+provider. Use `engines.athenaPluginApi` `^1.4.0` for live calls. The other speech methods need at least `^1.1.0`.
 
 | Ability    | What it does                                          | What Athena uses it for                 |
 | ---------- | ----------------------------------------------------- | --------------------------------------- |
@@ -436,7 +436,8 @@ for it:
 - For a live call, it opens a short session with `liveCall`. This is a paid session and
   not a `probe`. `input` stays open, but no sound comes from it. Athena takes the first
   reply and ends the session, so what the person hears is the greeting. A plugin that
-  waits for the microphone before it greets has no sample.
+  waits for the microphone before it greets has no sample. `tools` is empty: leave it out
+  of what you send, as a vendor may refuse an empty list.
 
 #### Model capabilities
 

@@ -3,7 +3,7 @@
   "id": "ai.phi.gemini",
   "version": "1.2.0",
   "engines": {
-    "athenaPluginApi": "^1.3.0"
+    "athenaPluginApi": "^1.4.0"
   },
   "meta": {
     "name": {
