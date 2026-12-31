@@ -292,12 +292,53 @@ test("a tool call after an answered question waits for its own words", async (t)
         { type: "user_input", text: "Mail Anna the report." },
         { type: "tool_call", call_id: "mail", name: "ask_athena", arguments: "{}" },
       ]);
-      model(socket, { turnComplete: true, interactionStatus });
+      model(socket, { turnComplete: true, interactionStatus: "IDLE" });
       asks(socket, "unheard");
       await waits(HOLD);
       assert.deepEqual(await heard(), []);
       assert.ok(answers(socket).at(-1).response.error);
     });
+});
+
+test("a tool call after a few words of the model is for the request still in progress", async (t) => {
+  const paused = { turnComplete: true, interactionStatus: "IN_PROGRESS" };
+  for (const [name, before] of [
+    ["words confirmed before the turn's end", SETTLE],
+    ["words confirmed after it", 0],
+  ] as const)
+    await t.test(name, async (t) => {
+      const { sockets, heard, waits } = await called(t);
+      const socket = sockets[0]!;
+      setUp(socket);
+      person(socket, "Mail Anna the report.");
+      model(socket, sound);
+      await waits(before);
+      model(socket, paused);
+      await waits(SETTLE);
+      await heard();
+      asks(socket, "mail");
+      await waits(HOLD);
+      assert.deepEqual(await heard(), [
+        { type: "tool_call", call_id: "mail", name: "ask_athena", arguments: "{}" },
+      ]);
+      assert.deepEqual(answers(socket), []);
+    });
+  await t.test("not once the model has said it is done", async (t) => {
+    const { sockets, heard, waits } = await called(t);
+    const socket = sockets[0]!;
+    setUp(socket);
+    person(socket, "What is a good name for a cat?");
+    model(socket, sound);
+    await waits(SETTLE);
+    model(socket, paused);
+    model(socket, sound);
+    model(socket, { turnComplete: true, interactionStatus: "IDLE" });
+    await heard();
+    asks(socket, "unheard");
+    await waits(HOLD);
+    assert.deepEqual(await heard(), []);
+    assert.equal(answers(socket).length, 1);
+  });
 });
 
 test("a tool call for words that never arrive is not taken for the request before", async (t) => {

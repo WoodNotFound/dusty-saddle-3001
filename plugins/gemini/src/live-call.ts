@@ -24,6 +24,8 @@ const HOLD_MS = 1000;
 /** Kept of the time the vendor leaves before it ends a connection. */
 const LEAVE_MS = 5000;
 
+type Request = "open" | "paused" | "held" | "done";
+
 /**
  * https://aistudio.google.com/api-reference/live
  * `check` asks the vendor something that needs only the key and the model.
@@ -64,12 +66,14 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
   let guess = "";
   /** Nothing was added to `words` for `SETTLE_MS`. */
   let whole = false;
-  /** What the model has made of `words`: it begins when the person has ended. */
-  let reaction: "none" | "going" | "over" = "none";
   /** Whether a tool call without words of its own is for the latest confirmed
-   * ones. Open: yes, in the turn that answers them. Held: if no other words
-   * come in time, after a result for them or while nothing has answered them. */
-  let latest: "open" | "held" | "done" = "done";
+   * ones. Open: yes, in the turn that answers them. Paused: that turn is over,
+   * but the vendor says more is to come. Held: a result was given for them, or
+   * nothing has answered them. In both, if no other words come in time. */
+  let latest: Request = "done";
+  /** What becomes of `latest` with `words`, once the model answers them: then
+   * the person has ended. */
+  let reaction: Request | undefined;
   /** Goes up whenever the person speaks. */
   let said = 0;
   let quiet: ReturnType<typeof setTimeout> | undefined;
@@ -105,12 +109,12 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
     words = guess = "";
     whole = false;
     said++;
-    latest = ({ none: "held", going: "open", over: "done" } as const)[reaction];
-    reaction = "none";
+    latest = reaction ?? "held";
+    reaction = undefined;
     release();
   }
   function confirmWhole() {
-    if (whole && reaction !== "none" && words) confirm();
+    if (whole && reaction && words) confirm();
   }
   function hear(text: string, preview: string) {
     // A full stop may come alone, after its sentence was confirmed.
@@ -151,7 +155,7 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
   }
   function expire() {
     if (words) confirm();
-    else if (latest === "held") release();
+    else if (latest !== "done") release();
     else refuse("The request was not heard. Ask the caller to repeat it.");
   }
   function interrupted() {
@@ -161,7 +165,7 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
     }
     playing.clear();
     output = undefined;
-    reaction = "none";
+    reaction = undefined;
     spoke();
     refuse("Not done: the caller spoke again.");
   }
@@ -218,7 +222,7 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
     } catch {
       return false;
     }
-    reaction = "none";
+    reaction = undefined;
     latest = "done";
     guess = "";
     return true;
@@ -305,7 +309,7 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
       if (Array.isArray(requests)) requests.forEach(ask);
       if (parts || transcript || requests) covered = false;
       // What more it says in a turn that has its words is no answer to others.
-      if (waiting.size || ((parts || transcript) && latest !== "open")) reaction = "going";
+      if (waiting.size || ((parts || transcript) && latest !== "open")) reaction = "open";
       confirmWhole();
       if (waiting.size) {
         if (latest === "open" && !words) release();
@@ -322,12 +326,13 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
       // Neither is an answer to words by itself: it may close a reply that the
       // person cut, or one from before they spoke.
       if (content.turnComplete || content.generationComplete) {
-        if (!words && !waiting.size) reaction = "none";
+        if (!words && !waiting.size) reaction = undefined;
       }
       if (content.turnComplete) {
         end();
-        if (reaction === "going") reaction = "over";
-        if (latest === "open") latest = "done";
+        const next = content.interactionStatus === "IN_PROGRESS" ? "paused" : "done";
+        if (reaction === "open" || reaction === "paused") reaction = next;
+        if (latest === "open" || latest === "paused") latest = next;
       }
     },
     write(frame, { send }) {
