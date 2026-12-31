@@ -8,8 +8,8 @@ import { record } from "../../../shared/record";
 import { modelList } from "../../../shared/site-provider";
 import { answered, type SpeechFailure } from "../../../shared/speech/failures";
 import { available } from "../../../shared/speech/call-socket";
-import { geminiCall } from "./live-call";
-import { LIVE_MODELS } from "./data/speech";
+import { geminiCall, isReplicated } from "./live-call";
+import { isPreset, LIBRARY_MODELS, LIVE_MODELS, PRESET_VOICES } from "./data/speech";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { heardIn, liveSetup, liveWire, recordingBody } from "./hear";
 import { FAILURES, soundIn, speechBody } from "./speak";
@@ -24,6 +24,9 @@ export const secret = {
 } as const;
 /** 20,000 voices: a list that never ends is not read forever. */
 const MOST_PAGES = 20;
+
+/** How long a call waits to learn the accent of its voice. */
+const ACCENT_MS = 3000;
 
 /** The vendor answers a wrong key with the status of a wrong request. */
 export function hasInvalidKeyReason(body: string): boolean {
@@ -64,6 +67,32 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
     signal,
   });
 
+  /**
+   * The accent of a voice, which a call has to name to the vendor. The preset
+   * voices have none of their own. For another one the vendor is asked about it
+   * alone, as its whole list would keep a call waiting; without an answer the
+   * voice speaks the person's language.
+   * https://aistudio.google.com/api-reference/voices
+   */
+  async function accentOf(account: PluginAccount, model: string, id: string, signal: AbortSignal) {
+    if (!LIBRARY_MODELS.includes(model) || isPreset(id)) return undefined;
+    const name = encodeURIComponent(id);
+    const own = isReplicated(id);
+    try {
+      const response = await ask(
+        account,
+        own ? `/voices/${name}` : `/voices?page_size=1000&search=${name}`,
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(ACCENT_MS)]) },
+      );
+      const body = record(await response.json());
+      const found = own ? [body] : Array.isArray(body.voices) ? body.voices.map(record) : [];
+      const [voice] = found.filter((one) => one.id === id).flatMap(voiceOf);
+      return voice?.accent ?? voice?.languages?.[0];
+    } catch {
+      return undefined;
+    }
+  }
+
   return {
     async liveCall(call) {
       const { account, signal, model } = call;
@@ -76,12 +105,15 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
         await check();
         return available();
       }
-      const Socket = await api.webSocket(live, {
-        account,
-        secret: { key: "apiKey", in: "query", name: "key" },
-      });
+      const [Socket, accent] = await Promise.all([
+        api.webSocket(live, {
+          account,
+          secret: { key: "apiKey", in: "query", name: "key" },
+        }),
+        accentOf(account, model, call.voice, signal),
+      ]);
       signal.throwIfAborted();
-      return geminiCall(() => new Socket(live), call, check);
+      return geminiCall(() => new Socket(live), call, check, accent);
     },
     async hearLive(call) {
       const { account, audio, signal } = call;
@@ -129,20 +161,24 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
       return soundIn(response.body ?? new Blob([]).stream());
     },
 
-    async voices({ account, signal }) {
-      const voices: Voice[] = [];
+    async voices({ account, job, model, signal }) {
+      const forCalls = job === "liveCall";
+      if (forCalls && !LIBRARY_MODELS.includes(model)) return PRESET_VOICES;
+      const items: Record<string, unknown>[] = [];
       let next = "";
       for (let page = 0; page < MOST_PAGES; page++) {
         const { entries, body } = await modelList(
           ask(account, `/voices?page_size=1000${next}`, { signal }),
           "voices",
         );
-        voices.push(...entries.flatMap(voiceOf));
+        items.push(...entries);
         const token = body.next_page_token;
         if (typeof token !== "string" || !token) break;
         next = `&page_token=${encodeURIComponent(token)}`;
       }
-      return voices;
+      if (!forCalls) return items.flatMap(voiceOf);
+      const others = items.filter(({ id, type }) => type !== "prompted" && !isPreset(id));
+      return [...PRESET_VOICES, ...others.flatMap(voiceOf)];
     },
   } satisfies Partial<PluginProvider>;
 }

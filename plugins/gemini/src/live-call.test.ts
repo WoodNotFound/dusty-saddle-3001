@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import type { LiveEvent } from "@phi-ai/athena-plugin-sdk/model-provider";
-import { harness, KEY } from "../../../test-support/harness";
+import { harness, KEY, type VendorRequest } from "../../../test-support/harness";
 import { caller, settled } from "../../../test-support/live-call";
 import { vendorSockets, type VendorSocket } from "../../../test-support/vendor-socket";
 import { createGeminiProvider } from "./provider";
@@ -18,7 +18,12 @@ const played = (output_index: number) =>
 /** A call with the clock in the test's hands, and all it has emitted. */
 async function called(
   t: TestContext,
-  options: { model?: string; voice?: string; answer?: () => Response } = {},
+  options: {
+    model?: string;
+    voice?: string;
+    languages?: string[];
+    answer?: (request: VendorRequest) => Response | Promise<Response>;
+  } = {},
 ) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { sockets, webSocket } = vendorSockets();
@@ -28,10 +33,13 @@ async function called(
     webSocket,
     answer: options.answer ?? (() => assert.fail("nothing is to be asked")),
   });
-  const { session, abort, send } = caller(options.model ?? "gemini-4-live");
+  const { session, abort, send } = caller(
+    options.model ?? "gemini-4-live",
+    options.voice ?? "Kore",
+  );
   const stream = await createGeminiProvider(api).liveCall!({
     ...session,
-    voice: options.voice ?? session.voice,
+    languages: options.languages ?? session.languages,
     account,
   });
   const events: LiveEvent[] = [];
@@ -101,19 +109,123 @@ test("a session is set up to outlast 15 minutes and its connection", async (t) =
   assert.deepEqual(setup.sessionResumption, {});
 });
 
-test("the voice gets the language code of its accent where the model takes one", async (t) => {
-  for (const [voice, code, name] of [
-    ["female-british", "en-GB", "gemini-4-live"],
-    ["male-calm-american", "en-US", "gemini-live-1"],
-    ["male-calm-zh", "zh-Hans", "gemini-3.8-live"],
-    ["male-calm", undefined, "gemini-4-live"],
-    ["female-british", undefined, "gemini-3.1-flash-live-preview"],
+/** What the vendor is told of the voice at the start of a call. */
+async function speech(t: TestContext, options: NonNullable<Parameters<typeof called>[1]>) {
+  let config: any;
+  await t.test(`${options.voice} ${options.languages} ${options.model}`, async (t) => {
+    const { sockets } = await called(t, options);
+    sockets[0]!.open();
+    config = sockets[0]!.said[0].setup.generationConfig.speechConfig;
+  });
+  return config;
+}
+
+test("a preset voice speaks the person's first language, and nothing is asked for it", async (t) => {
+  for (const [languages, code, model] of [
+    [["zh-CN", "en-US"], "zh-Hans", "gemini-4-live"],
+    [["zh-TW"], "zh-Hant", "gemini-live-1"],
+    [["en-GB"], "en-GB", "gemini-3.8-live"],
+    [["en-CA"], "en", "gemini-3.8-live"],
+    [["fr-FR"], "fr", "gemini-3.8-live"],
+    [["pt"], "pt-BR", "gemini-3.8-live"],
+    [["pt-AO"], "pt-BR", "gemini-3.8-live"],
+    // Without a code it is American English, so the next one is nearer.
+    [["eo", "de-AT"], "de", "gemini-4-live"],
+    [["eo"], undefined, "gemini-4-live"],
+    [[], undefined, "gemini-4-live"],
+    [["zh-CN"], undefined, "gemini-3.1-flash-live-preview"],
+  ] as const) {
+    let asked = 0;
+    const answer = () => (asked++, new Response("", { status: 404 }));
+    const config = await speech(t, { languages: [...languages], model, answer });
+    assert.deepEqual(config, {
+      voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } },
+      ...(code && { languageCode: code }),
+    });
+    assert.equal(asked, 0);
+  }
+});
+
+test("another voice speaks with its own accent, which is asked for by its name", async (t) => {
+  const asked: string[] = [];
+  const answer = ({ url }: VendorRequest) => {
+    const { pathname, searchParams } = new URL(url);
+    asked.push(pathname + (searchParams.get("search") ?? ""));
+    if (pathname.endsWith("/voices/voice_abc"))
+      return Response.json({ id: "voice_abc", type: "replicated", language_code: "ja-JP" });
+    return Response.json({
+      voices: [
+        { id: "Elinor Ash", language_code: "en-US" },
+        { id: "Elinor", language_code: "en-GB", accent: "British" },
+        { id: "Lin", language_code: "cmn-CN" },
+        { id: "Odd", language_code: "not a language" },
+      ],
+    });
+  };
+  for (const [voice, code] of [
+    ["Elinor", "en-GB"],
+    ["Lin", "zh-Hans"],
+    // Of these nothing is known, so they speak the person's language.
+    ["Odd", "fr"],
+    ["Gone", "fr"],
+  ] as const) {
+    const config = await speech(t, { voice, languages: ["fr-FR"], answer });
+    assert.deepEqual(config, {
+      voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+      languageCode: code,
+    });
+    assert.equal(asked.pop(), "/v1beta/voices" + voice);
+  }
+  // One the person made has another field.
+  assert.deepEqual(await speech(t, { voice: "voice_abc", answer }), {
+    voiceConfig: { voice: "voice_abc" },
+    languageCode: "ja",
+  });
+  assert.equal(asked.pop(), "/v1beta/voices/voice_abc");
+  assert.deepEqual(asked, []);
+
+  // The call does not hang on it.
+  const refused = () => new Response("", { status: 503 });
+  assert.equal(
+    (await speech(t, { voice: "Elinor", languages: ["fr-FR"], answer: refused })).languageCode,
+    "fr",
+  );
+});
+
+test("a call greets in the voice asked for, with a silent microphone", async (t) => {
+  // One it does not know is the vendor's to refuse: it is not replaced.
+  for (const [voice, end] of [
+    ["Fenrir", "stop"],
+    ["not-a-voice", "abort"],
   ] as const)
-    await t.test(`${voice} on ${name}`, async (t) => {
-      const { sockets } = await called(t, { voice, model: name });
-      sockets[0]!.open();
-      const { speechConfig } = sockets[0]!.said[0].setup.generationConfig;
-      assert.equal(speechConfig.languageCode, code);
+    await t.test(voice, async (t) => {
+      const { sockets, heard, sends, abort } = await called(t, { voice, model: "gemini-3.8-live" });
+      const socket = sockets[0]!;
+      const send = socket.send.bind(socket);
+      socket.send = (data) => {
+        send(data);
+        // It greets when it is asked to, and not before.
+        if (!JSON.parse(String(data)).realtimeInput?.text) return;
+        model(socket, { ...sound, outputTranscription: { text: "Hello." } });
+        model(socket, { turnComplete: true });
+      };
+      setUp(socket);
+      assert.deepEqual(await heard(), [
+        { type: "ready" },
+        { type: "agent_output_start", output_index: 0 },
+        { type: "agent_output_audio", output_index: 0, audio: "AAE=" },
+        { type: "agent_output_text", output_index: 0, text: "Hello." },
+        { type: "agent_output_end", output_index: 0 },
+      ]);
+      const { voiceConfig } = socket.said[0].setup.generationConfig.speechConfig;
+      assert.deepEqual(voiceConfig, { prebuiltVoiceConfig: { voiceName: voice } });
+      assert.equal(socket.said.length, 2);
+      assert.equal(socket.readyState, 1);
+      if (end === "stop") await sends({ type: "stop" });
+      else abort.abort();
+      await settled();
+      assert.equal(socket.readyState, 3);
+      assert.equal(sockets.length, 1);
     });
 });
 

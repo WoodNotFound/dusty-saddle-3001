@@ -7,9 +7,9 @@ import {
   type Wire,
 } from "../../../shared/speech/call-socket";
 import type { SpeechFailure } from "../../../shared/speech/failures";
-import { directions, voiceKind } from "../../../shared/speech/live-model";
+import { directions } from "../../../shared/speech/live-model";
 import { Connections } from "./connections";
-import { ACCENTS, NO_ACCENT_MODELS } from "./data/speech";
+import { callLanguage, NO_ACCENT_MODELS } from "./data/speech";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -24,25 +24,30 @@ const HOLD_MS = 1000;
 /** Kept of the time the vendor leaves before it ends a connection. */
 const LEAVE_MS = 5000;
 
+/** The vendor's ids of the voices a person made begin so. */
+export const isReplicated = (voice: string) => voice.startsWith("voice_");
+
 type Request = "open" | "paused" | "held" | "done";
 
 /**
  * https://aistudio.google.com/api-reference/live
  * `check` asks the vendor something that needs only the key and the model.
+ * `accent` is that of the voice, if it has one of its own.
  */
-export function geminiCall(connect: () => WebSocket, session: Session, check: () => Promise<void>) {
-  const voiceName = {
-    bright: "Zephyr",
-    soft: "Aoede",
-    warm: "Kore",
-    calm: "Charon",
-    lively: "Puck",
-    deep: "Fenrir",
-  }[voiceKind(session.voice)];
+export function geminiCall(
+  connect: () => WebSocket,
+  session: Session,
+  check: () => Promise<void>,
+  accent?: string,
+) {
+  const { voice } = session;
+  const voiceConfig = isReplicated(voice)
+    ? { voice }
+    : { prebuiltVoiceConfig: { voiceName: voice } };
   // Without it the voice speaks American English, whatever is asked in words.
   const languageCode = NO_ACCENT_MODELS.includes(session.model)
     ? undefined
-    : ACCENTS[session.voice.split("-").at(-1)!];
+    : callLanguage([...(accent ? [accent] : []), ...session.languages]);
   const playing = new Set<number>();
   /** With the host, by id, and what `said` was then. */
   const pending = new Map<string, { name: string; said: number }>();
@@ -237,7 +242,7 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
           generationConfig: {
             responseModalities: ["AUDIO"],
             speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName } },
+              voiceConfig,
               ...(languageCode && { languageCode }),
             },
           },

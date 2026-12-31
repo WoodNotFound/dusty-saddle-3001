@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   PartialModelCatalogError,
+  VOICE_KINDS,
   type HearFileCall,
   type HearLiveCall,
   type SpeakCall,
+  type Voice,
+  type VoicesCall,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { harness, KEY, sse, streamed, type VendorRequest } from "../../../test-support/harness";
 import {
@@ -77,7 +80,11 @@ function setup(
         account,
         ...call,
       }),
-    voices: () => provider.voices!({ model: SPEAKS, signal, account }),
+    // An older Athena does not say what they are for.
+    voices: (asked: { model?: string; job?: "speak" | "liveCall" } = {}) =>
+      provider.voices!({ model: SPEAKS, signal, account, ...asked } as VoicesCall & {
+        account: typeof account;
+      }),
   };
 }
 
@@ -511,6 +518,63 @@ test("every page of the voices is read, the person's own included", async () => 
     { id: "Puck", name: "Puck" },
   ]);
   assert.equal(h.requests[0]!.url, `${base}/voices?page_size=1000`);
+});
+
+test("the voices of a call are the preset ones, and the vendor's library where the model has it", async () => {
+  const library = () =>
+    Response.json({
+      voices: [
+        { id: "voice_1", type: "prompted", display_name: "Ogre" },
+        { id: "voice_2", type: "replicated", display_name: "Mine" },
+        { id: "Kore", type: "prebuilt", gender: "female", language_code: "en-US" },
+        { id: "Elinor", type: "prebuilt", gender: "female", language_code: "en-GB" },
+      ],
+    });
+  const kindsOf = (voices: readonly Voice[]) =>
+    VOICE_KINDS.map((kind) => voices.filter(({ kinds }) => kinds?.includes(kind)).map((v) => v.id));
+  // Each kind is the voice it has been so far.
+  const usual = [["Zephyr"], ["Aoede"], ["Kore"], ["Charon"], ["Puck"], ["Fenrir"]];
+
+  for (const model of ["gemini-3.8-live", "gemini-3.1-flash-live-preview"]) {
+    // It fails on any request.
+    const voices = await setup().voices({ model, job: "liveCall" });
+    assert.equal(voices.length, 30);
+    assert.equal(new Set(voices.map(({ id }) => id)).size, 30);
+    assert.deepEqual(kindsOf(voices), usual);
+    assert.deepEqual(voices[0], {
+      id: "Zephyr",
+      name: "Zephyr",
+      gender: "female",
+      kinds: ["female-bright"],
+    });
+  }
+  for (const model of ["gemini-4-live", "gemini-live-1"]) {
+    const h = setup({ answer: library });
+    const voices = await h.voices({ model, job: "liveCall" });
+    assert.deepEqual(kindsOf(voices), usual);
+    // A designed voice is not for calls, and none is there twice.
+    assert.deepEqual(voices.slice(30), [
+      { id: "voice_2", name: "Mine" },
+      {
+        id: "Elinor",
+        name: "Elinor",
+        gender: "female",
+        languages: ["en-GB"],
+        accent: "en-GB",
+      },
+    ]);
+    assert.equal(h.requests[0]!.url, `${base}/voices?page_size=1000`);
+    const down = setup({ answer: () => new Response("", { status: 503 }) });
+    await assert.rejects(down.voices({ model, job: "liveCall" }), { code: "unreachable" });
+  }
+
+  const aloud = await setup({ answer: library }).voices();
+  assert.deepEqual(await setup({ answer: library }).voices({ job: "speak" }), aloud);
+  assert.deepEqual(
+    aloud.map(({ id }) => id),
+    ["voice_1", "voice_2", "Kore", "Elinor"],
+  );
+  assert.ok(aloud.every(({ kinds }) => !kinds));
 });
 
 test("speech models are listed with what each can do, once", async () => {
