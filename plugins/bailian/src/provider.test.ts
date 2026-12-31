@@ -14,7 +14,7 @@ import {
   vendorSockets,
   type VendorSocket,
 } from "../../../test-support/vendor-socket";
-import { caller } from "../../../test-support/live-call";
+import { caller, settled } from "../../../test-support/live-call";
 import manifest from "../athena-plugin.json";
 import { createBailianProvider } from "./provider";
 
@@ -747,11 +747,11 @@ const CALLS = "qwen3.8-omni-flash-realtime";
 
 async function calling() {
   const h = setup();
-  const { session, abort } = caller(CALLS);
+  const { session, send, abort } = caller(CALLS);
   const stream = await h.provider.liveCall!({ ...session, account: h.account });
   const ws = h.sockets[0]!;
   ws.open();
-  return { ws, abort, reader: stream.getReader() };
+  return { ws, send, abort, reader: stream.getReader() };
 }
 
 /** The voices of a call; `list` answers for those the person made. */
@@ -888,6 +888,44 @@ test("the greeting is asked for with instructions, which the vendor needs before
   // They stand in for those of the session, so they hold all of them.
   assert.ok(opening[0].response.instructions.startsWith(session.instructions));
   assert.match(opening[0].response.instructions, /greeting/);
+  abort.abort();
+});
+
+test("a result that comes after the person spoke again is told with the request to answer", async () => {
+  const { ws, reader, send, abort } = await calling();
+  ws.says({ type: "session.updated" });
+  assert.deepEqual((await reader.read()).value, { type: "ready" });
+  const { instructions } = ws.said[0].session;
+  const turn = (id: string) => {
+    ws.says({ type: "input_audio_buffer.committed", item_id: id });
+    ws.says({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: id,
+      transcript: id,
+    });
+    ws.says({ type: "response.created", response: { id: "r-" + id } });
+  };
+  turn("weather");
+  ws.says({
+    type: "response.function_call_arguments.done",
+    response_id: "r-weather",
+    call_id: "a",
+    name: "ask_athena",
+    arguments: "{}",
+  });
+  ws.says({ type: "response.done", response: { id: "r-weather", status: "completed" } });
+  turn("chat");
+  ws.says({ type: "response.done", response: { id: "r-chat", status: "completed" } });
+  for (const type of ["user_input", "tool_call", "user_input"])
+    assert.equal((await reader.read()).value?.type, type);
+  send({ type: "tool_result", call_id: "a", result: "Cloudy, 6 degrees." });
+  await settled();
+  const [output, create] = ws.said.slice(-2);
+  assert.equal(output.item.type, "function_call_output");
+  assert.equal(create.type, "response.create");
+  // It keeps to what it was told for the whole call.
+  assert.ok(create.response.instructions.startsWith(instructions + "\n"));
+  assert.match(create.response.instructions, /not said by the person.*Cloudy, 6 degrees\.$/);
   abort.abort();
 });
 

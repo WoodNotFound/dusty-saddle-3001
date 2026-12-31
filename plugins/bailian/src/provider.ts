@@ -15,7 +15,7 @@ import { record } from "../../../shared/record";
 import { answered } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { available, callSocket } from "../../../shared/speech/call-socket";
-import { realtime } from "../../../shared/speech/realtime";
+import { arrived, realtime } from "../../../shared/speech/realtime";
 import { directions } from "../../../shared/speech/live-model";
 import { modelsIn, OMNI, OMNI_CLONING, TRANSCRIPT } from "./data/models";
 import { CALL_VOICES, voicesOf } from "./data/voices";
@@ -184,6 +184,11 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
               },
             },
           ],
+          // Seen on 2027-01-01: the model goes on as if there were no such
+          // output. What a response is told takes the place of the session's.
+          remind: (outputs) => ({
+            instructions: [instructions, ...outputs.map(arrived)].join("\n"),
+          }),
           failures: CALL_FAILURES,
           settings: {
             modalities: ["text", "audio"],

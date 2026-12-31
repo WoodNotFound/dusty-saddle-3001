@@ -801,3 +801,33 @@ test("a result the model would not see is brought as well, and lets nothing be d
   other.result("a");
   assert.equal(other.sent.filter(({ item }) => item?.type === "message").length, 1);
 });
+
+test("a result the model would not see is told with our request for an answer", () => {
+  const h = call({ remind: (outputs) => ({ instructions: outputs.join("|") }) });
+  h.turn("weather", ["a"], ["b"]);
+  h.turn("mail", ["c"]);
+  // In time: nothing needs to be told.
+  h.result("c", "none");
+  assert.equal(h.answers().at(-1).response, undefined);
+  h.takes("c");
+  h.created("told");
+  h.result("a", "dry");
+  h.result("b", "cold");
+  h.takes("a");
+  h.takes("b");
+  h.done("told");
+  assert.equal(h.answers().at(-1).response.instructions, "dry|cold");
+
+  // The vendor's own response to newer words knows nothing of them, though it
+  // has them, so they are still told after it.
+  h.starts("chat");
+  h.stops("chat");
+  h.heard("chat", "chat");
+  h.created("r-chat");
+  h.done("r-chat");
+  assert.equal(h.answers().length, 3);
+  assert.equal(h.answers().at(-1).response.instructions, "dry|cold");
+  h.created("again");
+  h.done("again");
+  assert.equal(h.answers().length, 3);
+});
