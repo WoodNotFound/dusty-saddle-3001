@@ -59,7 +59,9 @@ test("a live call needs its own method and a host with a duplex speech route", (
   const liveCall = async () => new ReadableStream<never>();
   assert.equal(speechMatches({ supports }), false);
   assert.equal(speechMatches({ supports: [], liveCall }), false);
-  assert.equal(speechMatches({ supports, liveCall }), true);
+  // Nobody could choose a voice.
+  assert.equal(speechMatches({ supports, liveCall }), false);
+  assert.equal(speechMatches({ supports, liveCall, voices: async () => [] }), true);
 });
 
 test("parseManifest accepts provider fields and records optional warnings", () => {

@@ -89,6 +89,22 @@ export interface SpeakCall extends SpeechCall {
   languages: readonly string[];
 }
 
+/** Athena's six kinds of voice in a call. */
+export const VOICE_KINDS = [
+  "female-bright",
+  "female-soft",
+  "female-warm",
+  "male-calm",
+  "male-bright",
+  "male-deep",
+] as const;
+export type VoiceKind = (typeof VOICE_KINDS)[number];
+
+export interface VoicesCall extends SpeechCall {
+  /** What the voice is for: the answer has only voices that `model` takes for it. */
+  job: "speak" | "liveCall";
+}
+
 export interface Voice {
   id: string;
   name: string;
@@ -98,6 +114,12 @@ export interface Voice {
   accent?: string;
   /** The https address of a recording. */
   sample?: string;
+  /**
+   * The kinds it is the vendor's nearest voice for. Athena starts with such a
+   * one until the person has picked. More than one voice may have a kind: the
+   * first that speaks the person's language is taken.
+   */
+  kinds?: readonly VoiceKind[];
 }
 
 /**
@@ -137,15 +159,15 @@ export interface SpeechAbilities {
 
 /**
  * The methods, for whoever is said to ask: a plugin gets the `account`. A
- * provider has those of its `supports`, and `voices` when it speaks. What goes
- * wrong is a `SpeechError`.
+ * provider has those of its `supports`, and `voices` with `speak` or `liveCall`.
+ * What goes wrong is a `SpeechError`.
  */
 export interface SpeechMethods<Caller> {
   liveCall?(call: LiveCall & Caller): Promise<ReadableStream<LiveEvent>>;
   hearLive?(call: HearLiveCall & Caller): Promise<ReadableStream<Heard>>;
   hearFile?(call: HearFileCall & Caller): Promise<HeardFile>;
   speak?(call: SpeakCall & Caller): Promise<Sound>;
-  voices?(call: SpeechCall & Caller): Promise<readonly Voice[]>;
+  voices?(call: VoicesCall & Caller): Promise<readonly Voice[]>;
 }
 
 /** The host owns tool definitions and execution. The provider can only
@@ -168,6 +190,7 @@ export type LiveCall = SpeechCall &
         tools: readonly LiveTool[];
         languages: readonly string[];
         terms: readonly string[];
+        /** The id of one of `voices` for `liveCall`. Another is an error, never replaced. */
         voice: string;
         speed: number;
         maxDurationMs: number;
@@ -242,6 +265,7 @@ export function speechMatches(
     SPEECH_JOBS.every(
       (job) => provider.supports.includes(job) === (typeof provider[job] === "function"),
     ) &&
-    (!provider.supports.includes("speak") || typeof provider.voices === "function")
+    (typeof provider.voices === "function" ||
+      !(provider.supports.includes("speak") || provider.supports.includes("liveCall")))
   );
 }
