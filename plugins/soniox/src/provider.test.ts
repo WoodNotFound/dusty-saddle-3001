@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { VOICE_KINDS } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { harness, KEY, type VendorRequest } from "../../../test-support/harness";
 import { allOf, vendorSockets } from "../../../test-support/vendor-socket";
 import { caller, settled } from "../../../test-support/live-call";
 import { createSonioxProvider } from "./provider";
-import { voiceFor } from "./data/models";
 
 const model = "omnio-v1",
   base = "https://api.soniox.com";
 const link = "wss://interactions-rt.soniox.com/v1/interactions-websocket?interaction_id=abc";
 
-function setup(url = link, status = 200) {
+function setup(url = link, status = 200, voice = "Poppy") {
   const requests: VendorRequest[] = [];
   const { webSocket, sockets } = vendorSockets();
   const { api, account } = harness({
@@ -29,7 +29,7 @@ function setup(url = link, status = 200) {
     },
   });
   const provider = createSonioxProvider(api);
-  const { session, ...controls } = caller(model);
+  const { session, ...controls } = caller(model, voice);
   return {
     provider,
     account,
@@ -179,10 +179,90 @@ test("a ticket cannot be sent to a substituted origin or another interaction", a
   await assert.rejects(call(), { code: "key_rejected" });
 });
 
-test("the speaker belongs to the chosen accent", () => {
-  assert.equal(voiceFor("female-soft"), "Juliet");
-  assert.equal(voiceFor("male-bright-ja"), "Haruto");
-  assert.equal(voiceFor("male-deep-british"), "Oliver");
-  assert.equal(voiceFor("female-warm-ko"), undefined);
-  assert.equal(voiceFor("invalid"), undefined);
+const signal = new AbortController().signal;
+
+test("each speaker is listed with the accent, and one of each kind for a language", async () => {
+  const { provider, account, requests } = setup();
+  const voices = await provider.voices!({ account, model, signal, job: "liveCall" });
+  assert.equal(voices.length, 51);
+  assert.equal(new Set(voices.map(({ id }) => id)).size, voices.length);
+  assert.deepEqual(voices[0], {
+    id: "Brooke",
+    name: "Brooke",
+    gender: "female",
+    languages: ["en"],
+    accent: "en-US",
+    kinds: ["female-bright"],
+  });
+  assert.deepEqual(
+    voices.find(({ id }) => id === "Mina"),
+    {
+      id: "Mina",
+      name: "Mina",
+      gender: "female",
+      languages: ["ko"],
+      kinds: ["female-soft", "female-warm"],
+    },
+  );
+  // As Athena takes them: the first of a kind that speaks the language, else
+  // the first of the kind.
+  const heard = (language: string) =>
+    VOICE_KINDS.map((kind) => {
+      const those = voices.filter(({ kinds }) => kinds?.includes(kind));
+      return (those.find(({ languages }) => languages?.includes(language)) ?? those[0])?.id;
+    });
+  for (const [language, speakers] of [
+    ["en", "Brooke Juliet Hazel Reid Shane Logan"],
+    // Two of the kinds have no Chinese speaker.
+    ["zh", "Meilin Juliet Hazel Haoran Zihan Wei"],
+    ["ja", "Aoi Sakura Rina Kenji Haruto Sota"],
+    ["ko", "Jiwoo Mina Mina Minjun Hyunwoo Seojun"],
+    ["de", "Lena Annika Marlene Tobias Stefan Jonas"],
+    ["fr", "Elodie Camille Celine Baptiste Julien Mathieu"],
+    ["es", "Camila Lucia Paulina Rafael Alonso Damian"],
+    ["pt", "Larissa Juliana Bianca Vinicius Thiago Leandro"],
+    ["it", "Brooke Juliet Hazel Reid Shane Logan"],
+  ] as const)
+    assert.equal(heard(language).join(" "), speakers, language);
+
+  // It does not read aloud, and a missing `job` means that.
+  assert.deepEqual(await provider.voices!({ account, model, signal, job: "speak" }), []);
+  const unsaid = { account, model, signal } as Parameters<NonNullable<typeof provider.voices>>[0];
+  assert.deepEqual(await provider.voices!(unsaid), []);
+  assert.equal(requests.length, 0);
+});
+
+test("a call greets in the voice asked for, with a silent microphone", async () => {
+  // One it does not know is the vendor's to refuse: it is not replaced.
+  for (const [voice, end] of [
+    ["Seojun", "stop"],
+    ["not-a-voice", "abort"],
+  ] as const) {
+    const { call, sockets, requests, send, abort } = setup(link, 200, voice);
+    const out = (await call()).getReader();
+    const body = requests[0]!.json();
+    assert.equal(body.voice, voice);
+    // The vendor speaks by itself when it is told to open the conversation.
+    assert.deepEqual(body.opening, { mode: "agent" });
+    const socket = sockets[0]!;
+    socket.open();
+    socket.says({ type: "interaction_ready", interaction_id: "abc" });
+    const reply = [
+      { type: "agent_output_start", output_index: 0 },
+      { type: "agent_output_audio", output_index: 0, audio: "AAA=" },
+      { type: "agent_output_text_end", output_index: 0, text: "Hello." },
+      { type: "agent_output_end", output_index: 0 },
+    ];
+    for (const event of reply) socket.says(event);
+    for (const event of [{ type: "ready" }, ...reply])
+      assert.deepEqual((await out.read()).value, event);
+    await settled();
+    assert.deepEqual(socket.sent, []);
+    assert.equal(socket.readyState, 1);
+    if (end === "stop") send({ type: "stop" });
+    else abort.abort();
+    assert.equal((await out.read()).done, true);
+    assert.deepEqual(socket.said, [{ type: "stop" }]);
+    assert.equal(socket.readyState, 3);
+  }
 });
