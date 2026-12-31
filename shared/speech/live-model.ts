@@ -10,17 +10,6 @@ export function liveModel(id: string, label?: string): ProviderModel {
   };
 }
 
-export function voiceKind(id: string) {
-  if (id.startsWith("female-")) {
-    if (/soft|refined/.test(id)) return "soft";
-    if (id.includes("warm")) return "warm";
-    return "bright";
-  }
-  if (/deep/.test(id)) return "deep";
-  if (/bright|soft|^male-british$/.test(id)) return "lively";
-  return "calm";
-}
-
 /** Some APIs accept only one string. Delimit background data and keep it
  * separate from the host's instructions and the current spoken turn. */
 export function directions(
