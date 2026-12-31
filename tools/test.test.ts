@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import * as runner from "node:test";
 import { test, type TestContext } from "node:test";
 import { manifestOf, workspace, writePlugin, type Files } from "./fixtures";
 import { NO_DEPENDENCIES } from "./registry-fixtures";
@@ -138,6 +139,47 @@ test("three", async () => { await new Promise((done) => setTimeout(done, 100)); 
   assert.deepEqual(await run(t, { "src/index.test.ts": `${HEAD}${PASSES}${code}` }), [
     "src/index.test.ts: 2 passed",
   ]);
+});
+
+test("what a file has replaced and left so changes nothing", async (t) => {
+  const mocking = 'import { mock } from "node:test";\n';
+  // Taken before it is replaced, so that it still comes.
+  const late =
+    'const { setTimeout: later } = globalThis;\nlater(() => { throw new Error("late"); }, 50);\n';
+  for (const code of [
+    'test("two", () => { mock.timers.enable(); });',
+    "mock.timers.enable();",
+    'mock.timers.enable({ apis: ["setImmediate"] });',
+    "globalThis.setImmediate = () => {};",
+    'mock.method(process, "once", () => process);\nmock.method(process, "on", () => process);',
+    'mock.method(process, "exit", () => {});',
+    'mock.method(console, "error", () => { throw new Error("nobody writes"); });',
+    'test("two", () => { mock.method(process.stdout, "write", () => { throw new Error("no"); }); });',
+  ]) {
+    const file = (more: string) => ({ "src/index.test.ts": HEAD + mocking + more + PASSES + code });
+    const passed = code.startsWith("test") ? 2 : 1;
+    assert.deepEqual(await run(t, file("")), [`src/index.test.ts: ${passed} passed`], code);
+    await assert.rejects(run(t, file(late)), /an error came outside of a test.*late/s, code);
+  }
+});
+
+// Node 24.14 does not say which test an error came in; 24.22 does.
+const saysWhere = "getTestContext" in runner;
+
+test("a test that is expected to fail may do so late", { skip: !saysWhere }, async (t) => {
+  const wait = "await new Promise((done) => setTimeout(done, 100));";
+  const wanted = (code: string) =>
+    `test("two", { expectFailure: true }, async () => { ${code} });\n`;
+  const inTimer = 'setTimeout(() => { throw new Error("in a timer"); }, 5);';
+  for (const code of [inTimer, 'Promise.reject(new Error("in a promise"));'])
+    assert.deepEqual(await run(t, { "src/index.test.ts": HEAD + PASSES + wanted(code + wait) }), [
+      "src/index.test.ts: 2 passed",
+    ]);
+  // One of the file is none of that test, though it comes while it runs.
+  await assert.rejects(
+    run(t, { "src/index.test.ts": HEAD + PASSES + inTimer + wanted(`${wait} throw new Error();`) }),
+    /an error came outside of a test.*in a timer/s,
+  );
 });
 
 test("the package has to start too, whatever its tests say", async (t) => {
