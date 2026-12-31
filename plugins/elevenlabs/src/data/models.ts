@@ -65,3 +65,23 @@ export const CALL_VOICES = {
   lively: "ktkP7Nsj67dw2zcplQYt", // Lawrence
   deep: "8dEUmyPMdDdK91vboYih", // Sawyer
 } as const;
+
+// https://elevenlabs.io/docs/overview/capabilities/eleven-realtime (2026-12-31)
+const CALL_LANGUAGES: readonly string[] = (
+  "ace af am gcf ar hy as ast az ban bci ba eu be bn bew bhb bik bs bg my yue ca ceb hr " +
+  "cs da doi nl en et ee fan fil fi fr ff gl ka de el gu ha he hi hu is ilo id ga it " +
+  "jam ja jv kab kam kn ks kk km rw kok ko ky lo lv lt lg luy lb mk mak mg ms ml mt zh " +
+  "mi mr mn mfe ne no oc or ryu pap ps fa pl pt pa ro ru sas sr sn sd si sk sl so ckb " +
+  "es suk su sw sv tg ta tt te th bo ti tn tr uk ur ug uz vi cy wo yo zza zu"
+).split(" ");
+
+/**
+ * The vendor's code for the language of a call. It has none for a region, but
+ * for the one its reference gives as an example.
+ */
+export function callLanguage(tag: string): string | undefined {
+  const { language, region } = new Intl.Locale(tag);
+  if (language === "pt" && region === "BR") return "pt-br";
+  if (language === "nb" || language === "nn") return "no";
+  return CALL_LANGUAGES.includes(language) ? language : undefined;
+}

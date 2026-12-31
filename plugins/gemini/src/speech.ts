@@ -7,7 +7,7 @@ import { SpeechError, type Voice } from "@phi-ai/athena-plugin-sdk/model-provide
 import { record } from "../../../shared/record";
 import { modelList } from "../../../shared/site-provider";
 import { answered, type SpeechFailure } from "../../../shared/speech/failures";
-import { available, callSocket } from "../../../shared/speech/call-socket";
+import { available } from "../../../shared/speech/call-socket";
 import { geminiCall } from "./live-call";
 import { LIVE_MODELS } from "./data/speech";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
@@ -68,9 +68,12 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
     async liveCall(call) {
       const { account, signal, model } = call;
       if (!LIVE_MODELS.includes(model)) throw new SpeechError("unsupported");
-      if (call.probe) {
+      const check = async () => {
         const response = await ask(account, "/models/" + encodeURIComponent(model), { signal });
         await response.body?.cancel();
+      };
+      if (call.probe) {
+        await check();
         return available();
       }
       const Socket = await api.webSocket(live, {
@@ -78,7 +81,7 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
         secret: { key: "apiKey", in: "query", name: "key" },
       });
       signal.throwIfAborted();
-      return callSocket(new Socket(live), call, geminiCall(call));
+      return geminiCall(() => new Socket(live), call, check);
     },
     async hearLive(call) {
       const { account, audio, signal } = call;

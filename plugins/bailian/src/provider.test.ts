@@ -13,6 +13,7 @@ import {
   vendorSockets,
   type VendorSocket,
 } from "../../../test-support/vendor-socket";
+import { caller } from "../../../test-support/live-call";
 import manifest from "../athena-plugin.json";
 import { createBailianProvider } from "./provider";
 
@@ -739,4 +740,79 @@ test("a key is checked at the address it was made for", async () => {
         /API Host/.test(error.detail!),
       other,
     );
+});
+
+const CALLS = "qwen3.8-omni-flash-realtime";
+
+async function calling() {
+  const h = setup();
+  const { session, abort } = caller(CALLS);
+  const stream = await h.provider.liveCall!({ ...session, account: h.account });
+  const ws = h.sockets[0]!;
+  ws.open();
+  return { ws, abort, reader: stream.getReader() };
+}
+
+test("the greeting is asked for with a message the vendor documents", async () => {
+  const { ws, abort, reader } = await calling();
+  ws.says({ type: "session.updated" });
+  assert.deepEqual((await reader.read()).value, { type: "ready" });
+  const [{ session }, ...opening] = ws.said;
+  assert.match(session.instructions, /^Speak naturally\./);
+  assert.deepEqual(
+    opening.map(({ type, item, response }) => ({ type, item, response })),
+    [{ type: "response.create", item: undefined, response: undefined }],
+  );
+  abort.abort();
+});
+
+test("a call the vendor closes says what is documented of the reason, and no more", async () => {
+  for (const [closeCode, reason, code] of [
+    [1007, "Model not found", "unsupported"],
+    [1007, "Requests rate limit exceeded, please try again later.", "quota"],
+    [1007, "secret words", "unreachable"],
+    [1000, "Model not found", "unreachable"],
+    [1006, "", "unreachable"],
+  ] as const) {
+    const { ws, reader } = await calling();
+    ws.dispatchEvent(Object.assign(new Event("close"), { code: closeCode, reason }));
+    await assert.rejects(reader.read(), failsWith(code));
+  }
+});
+
+test("an error of a call is sorted by the vendor's own codes", async () => {
+  for (const [error, code] of [
+    ["InvalidApiKey", "key_rejected"],
+    ["invalid_api_key", "key_rejected"],
+    ["Arrearage", "quota"],
+    ["ModelNotFound", "unsupported"],
+    ["model_not_found", "unsupported"],
+    ["invalid_value", "refused"],
+  ] as const) {
+    const { ws, reader } = await calling();
+    ws.says({ type: "error", error: { code: error, message: "secret words" } });
+    await assert.rejects(reader.read(), { name: "SpeechError", code });
+  }
+});
+
+test("trying a model for calls says what is wrong with the key or the account", async () => {
+  const tried = (answer: () => Response) => {
+    const h = setup({ answer });
+    return h.provider.liveCall!({ model: CALLS, account: h.account, probe: true, signal });
+  };
+  const listed = (...models: string[]) =>
+    Response.json({ output: { models: models.map((model) => ({ model })), total: 1 } });
+  assert.deepEqual(await allOf(await tried(() => listed(CALLS))), [{ type: "ready" }]);
+  await assert.rejects(
+    tried(() => listed("another")),
+    failsWith("unsupported"),
+  );
+  await assert.rejects(
+    tried(() => Response.json({ code: "InvalidApiKey" }, { status: 401 })),
+    failsWith("key_rejected", "401 InvalidApiKey"),
+  );
+  await assert.rejects(
+    tried(() => Response.json({ code: "Arrearage" }, { status: 400 })),
+    failsWith("quota", "400 Arrearage"),
+  );
 });

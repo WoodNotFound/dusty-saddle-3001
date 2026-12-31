@@ -1,10 +1,63 @@
 import { type Session, callSocket } from "./call-socket";
 import { directions, voiceKind } from "./live-model";
 import { realtime } from "./realtime";
+import type { SpeechFailure } from "./failures";
 import { INPUT_TRANSCRIPT } from "../src/data/realtime";
 
+/** The codes the vendor takes: for one it does not know it refuses it all. */
+export const languageCodes = (languages: readonly string[]) => [
+  ...new Set(
+    languages.flatMap((tag) => {
+      const { language, region = "" } = new Intl.Locale(tag).maximize();
+      if (language === "zh" && /^(CN|TW|HK)$/.test(region)) return [`zh-${region.toLowerCase()}`];
+      return language.length === 2 || language === "yue" ? [language] : [];
+    }),
+  ),
+];
+
+/** It refuses them all, too, for one with any of these signs. */
+export const keywords = (words: readonly string[]) =>
+  words.filter((word) => word.trim() && !/[<>\r\n]/.test(word));
+
+/** The settings of a transcription over a socket. */
+export function transcription(
+  model: string,
+  languages: readonly string[],
+  words: readonly string[],
+) {
+  const codes = languageCodes(languages);
+  const names = keywords(words);
+  return {
+    model,
+    ...(codes.length > 0 && { languages: codes }),
+    ...(names.length > 0 && { keywords: names }),
+  };
+}
+
+/** What a status leaves open, and what is said over a socket. */
+export const FAILURES: Readonly<Record<string, SpeechFailure>> = {
+  invalid_api_key: "key_rejected",
+  authentication_error: "key_rejected",
+  insufficient_quota: "quota",
+  credit_balance_exhausted: "quota",
+  organization_spend_limit_exceeded: "quota",
+  organization_usage_limit_exceeded: "quota",
+  project_spend_limit_exceeded: "quota",
+  api_key_spend_limit_exceeded: "quota",
+  rate_limit_error: "quota",
+  rate_limit_exceeded: "quota",
+  server_error: "unreachable",
+  service_unavailable_error: "unreachable",
+  // It comes with the status of a wrong key.
+  unsupported_country_region_territory: "refused",
+};
+
 // https://developers.openai.com/api/docs/guides/realtime-conversations/
-export function openAICall(socket: WebSocket, session: Session, transcript = INPUT_TRANSCRIPT) {
+export function openAICall(
+  socket: WebSocket,
+  session: Session,
+  heard: object = transcription(INPUT_TRANSCRIPT, session.languages, session.terms),
+) {
   const format = { type: "audio/pcm", rate: 24000 };
   const voice = {
     bright: "coral",
@@ -20,7 +73,8 @@ export function openAICall(socket: WebSocket, session: Session, transcript = INP
     realtime(session, {
       rate: 24000,
       truncate: true,
-      opening: "response",
+      failures: FAILURES,
+      opening: [{ type: "response.create", response: { tool_choice: "none" } }],
       settings: {
         type: "realtime",
         output_modalities: ["audio"],
@@ -28,7 +82,7 @@ export function openAICall(socket: WebSocket, session: Session, transcript = INP
         audio: {
           input: {
             format,
-            transcription: { model: transcript },
+            transcription: heard,
             turn_detection: {
               type: "server_vad",
               silence_duration_ms: 430,

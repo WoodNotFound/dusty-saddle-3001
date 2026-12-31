@@ -18,7 +18,14 @@ import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { available, callSocket } from "../../../shared/speech/call-socket";
 import { directions, liveModel, voiceKind } from "../../../shared/speech/live-model";
 import { realtime } from "../../../shared/speech/realtime";
-import { CALL_MODELS, CALL_VOICES, HEARING_MODELS, speedOf, takesDirection } from "./data/models";
+import {
+  callLanguage,
+  CALL_MODELS,
+  CALL_VOICES,
+  HEARING_MODELS,
+  speedOf,
+  takesDirection,
+} from "./data/models";
 import { tagOf } from "./direction";
 import { heardIn, liveAddress, liveWire, recordingForm } from "./hear";
 
@@ -38,6 +45,15 @@ const FAILURES: Readonly<Record<string, SpeechFailure>> = {
   model_access_denied: "unsupported",
   subscription_required: "refused",
   feature_not_available: "refused",
+};
+
+/** Of a call. https://elevenlabs.io/docs/eleven-api/resources/errors */
+const CALL_FAILURES: Readonly<Record<string, SpeechFailure>> = {
+  ...FAILURES,
+  // A socket gives no status with it.
+  insufficient_credits: "quota",
+  model_not_found: "unsupported",
+  unsupported_model: "unsupported",
 };
 
 /** What a free account may have made at once, by most models. */
@@ -125,6 +141,7 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ session: { type: "realtime", model } }),
           }),
+          CALL_FAILURES,
         );
         const { value, session } = record(await response.json());
         if (typeof value !== "string" || !value || record(session).model !== model)
@@ -135,39 +152,57 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
       // goes in session.update, not the URL. Input transcription is automatic.
       const Socket = await api.webSocket(base, { account, secret });
       signal.throwIfAborted();
-      return callSocket(
-        new Socket("wss://api.elevenlabs.io/v1/convai/realtime"),
-        call,
-        realtime(call, {
-          rate: 24000,
-          truncate: false,
-          opening: "response",
-          transcript: (value) =>
-            value.replace(
-              /\[(?:cheerful|cheerfully|curious|excited|serious|laughs?|chuckles?|sighs?|whispers?|sad|thoughtful|warmly|slowly|quickly|pause|short pause|long pause)\](?!\() */gi,
-              "",
-            ),
-          settings: {
-            type: "realtime",
-            model,
-            instructions: directions(call, false),
-            output_modalities: ["audio"],
-            audio: {
-              input: {
-                format: { type: "audio/pcm", rate: 24000 },
-                turn_detection: {
-                  type: "semantic_vad",
-                  eagerness: "medium",
-                  create_response: true,
-                  interrupt_response: true,
-                },
+      // It takes one language, for what it hears and what it says, and English
+      // if it is told none.
+      const [language] = call.languages.flatMap((tag) => callLanguage(tag) ?? []);
+      const wire = realtime(call, {
+        rate: 24000,
+        truncate: false,
+        opening: [{ type: "response.create", response: { tool_choice: "none" } }],
+        failures: CALL_FAILURES,
+        transcript: (value) =>
+          value.replace(
+            /\[(?:cheerful|cheerfully|curious|excited|serious|laughs?|chuckles?|sighs?|whispers?|sad|thoughtful|warmly|slowly|quickly|pause|short pause|long pause)\](?!\() */gi,
+            "",
+          ),
+        settings: {
+          type: "realtime",
+          model,
+          instructions: directions(call, false),
+          output_modalities: ["audio"],
+          // Athena ends the call, and its clock starts a little later than
+          // the vendor's, which takes from 1 to 120 minutes.
+          max_duration_seconds: Math.min(Math.ceil(call.maxDurationMs / 1000) + 60, 7200),
+          audio: {
+            input: {
+              format: { type: "audio/pcm", rate: 24000 },
+              ...(language && { transcription: { language } }),
+              turn_detection: {
+                type: "semantic_vad",
+                eagerness: "medium",
+                create_response: true,
+                interrupt_response: true,
               },
-              output: { format: { type: "audio/pcm" }, voice: CALL_VOICES[voiceKind(call.voice)] },
             },
-            tools: call.tools.map((t) => ({ type: "function", ...t })),
+            output: { format: { type: "audio/pcm" }, voice: CALL_VOICES[voiceKind(call.voice)] },
           },
-        }),
-      );
+          // Without a limit: Athena answers every tool, and may take minutes.
+          tools: call.tools.map((t) => ({ type: "function", ...t, response_timeout_secs: -1 })),
+        },
+      });
+      return callSocket(new Socket("wss://api.elevenlabs.io/v1/convai/realtime"), call, {
+        ...wire,
+        read(message, channel) {
+          // Only a client secret is said to set the model. A session that
+          // starts with another one is not what the person chose and pays for.
+          if (message.type === "session.updated") {
+            const { model: running } = record(message.session);
+            if (typeof running === "string" && running !== model)
+              throw new SpeechError("unsupported");
+          }
+          wire.read(message, channel);
+        },
+      });
     },
 
     async hearLive(call) {

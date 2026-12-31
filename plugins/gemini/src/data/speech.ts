@@ -48,6 +48,21 @@ export const LIVE_MODELS = [
   "gemini-3.8-live",
   "gemini-3.1-flash-live-preview",
 ];
+/** What the accent at the end of a voice's name is called by the vendor.
+ * https://aistudio.google.com/docs/live-api/capabilities#supported-languages */
+export const ACCENTS: Readonly<Record<string, string | undefined>> = {
+  british: "en-GB",
+  american: "en-US",
+  zh: "zh-Hans",
+  ja: "ja",
+  ko: "ko",
+  de: "de",
+  fr: "fr",
+  es: "es",
+  pt: "pt-BR",
+};
+/** Not among those the vendor says take a language code. */
+export const NO_ACCENT_MODELS = ["gemini-3.1-flash-live-preview"];
 export const SPEECH_MODELS: readonly ProviderModel[] = [
   ...LIVE_MODELS.map((id) => liveModel(id)),
   {

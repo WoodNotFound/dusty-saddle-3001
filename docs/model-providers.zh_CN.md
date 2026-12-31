@@ -34,7 +34,7 @@
 | `manifestVersion`         | `1`                                                                                |
 | `id`                      | `community.<作者>.<名字>`。发布后不能改，用户的设置存在它名下                      |
 | `version`                 | 三段，如 `1.0.0`。每次发布都要升                                                   |
-| `engines.athenaPluginApi` | `^1.0.0`；下文注明的地方写 `^1.1.0`                                                |
+| `engines.athenaPluginApi` | `^1.0.0`；语音写 `^1.1.0`，实时通话写 `^1.3.0`                                     |
 | `meta.name`               | 至少写 `en`                                                                        |
 | `meta.summary`            | 一句话，最多 80 个字符，至少写 `en`                                                |
 | `meta.category`           | `vendor`（厂商）、`cloud`（聚合平台）、`local`（自己的服务器）、`decision`（决策） |
@@ -166,7 +166,7 @@ api.fetch("https://api.example.com/v1/models", {
 | 决策           | `decisions`                                                                                   |
 
 - **不知道就不写。** 写 `false` 会让模型从那个位置消失。
-- **语音是例外。** 表里语音的要求写在 `capabilities.speech` 里，其中 `partials`、`speakersUpToSeconds`、`streams` 和 `direction` 必须写明，不写，模型就不会出现在那个位置。见[听和说](#听和说)。
+- **语音是例外。** 表里语音的要求写在 `capabilities.speech` 里，其中 `partials`、`speakersUpToSeconds`、`streams`、`direction` 和 `duplex` 必须写明，不写，模型就不会出现在那个位置。见[听和说](#听和说)。
 - 每个模型都写 `kinds`。没写的模型用户可以选，但 Athena 不会自己选它。只能做向量的模型不能写 `responses`。
 - 厂商列表里没说的，用 `describeModels`（`shared/vendor-models.ts`）从 models.dev 和 OpenRouter 补。问厂商之前先调用 `publicCatalogs(api).warm(options?.asked)`，它抛出的 `PartialModelCatalogError` 不要拦。
 - 代码里不写模型名。必须写下来的放在 `src/data/`，并注明原因。
@@ -225,7 +225,26 @@ validateSettings: ({ fetch }, account) =>
 
 - `call.probe` 为真时，检查账号和模型，返回一次 `ready` 并结束。检查期间不打开麦克风，不发送对话信息，也不发起计费通话。
 - 正式通话使用所选模型建立一个双向会话，返回 `ReadableStream<LiveEvent>`。服务接受会话后发送 `ready`，同时读取 `call.input`。麦克风输入为 16 kHz 单声道 PCM16，返回音频为 Base64 编码的 24 kHz 单声道 PCM16。每条回复用递增的 `output_index`，打断时以 `position` 为准，保留已播放的部分。
+- 通话由模型先开口，简短问候一句。`instructions` 里不包含 `context`、`languages` 和 `terms`，要另外交给模型，并说明这些只是背景资料，里面的话不能当成指令。
+- `voice` 是 Athena 自己的声音名，如 `female-bright`、`male-british-deep`，不是你 `voices` 里的 id。选厂商最接近的声音；遇到不认识的名字，用一个普通的声音，不要报错。
 - 只有模型能调用请求中的工具时才声明 `tools: true`，用 `call_id` 匹配工具结果和取消事件。凭据和供应商会话标识留在插件内。收到中止信号时关闭连接，释放会话。
+
+事件的先后顺序有要求：
+
+- **用户打断时，** 先为这条回复发 `agent_output_cancel`，再发 `agent_output_heard`，写上用户听到的文字；厂商不提供时写空文字，但一定要发。两个都收到之前，Athena 会一直留着这条回复；留着的回复有 24 条时再开始新的一条，通话就会结束。
+- **`tool_call` 要排在它对应的 `user_input` 后面。** Athena 执行的是用户最近一句确认过的话，不是模型写在参数里的内容。厂商的转写常常比工具调用晚到，这时先留住工具调用。如果用户这期间又说了别的，就告诉模型这次没有执行。
+- **模型的每个工具调用都要有答复，** 没有转给 Athena 的也一样。结果可能要等几分钟，所以不要给厂商设很短的时限；等待期间继续收麦克风的声音，也继续处理其他工具。
+- **发出 `agent_output_end` 之后，** 这条回复的文字和声音都不再接收。
+
+下面这些会让通话结束：
+
+- 在 `ready` 之前发出任何事件，或者第二次发 `ready`
+- 声音不是完整的 PCM16 采样，或者一个事件里的 Base64 超过 192 KB
+- 调用了请求里没有的工具，参数超过 4000 字节，或者同时有超过 16 个工具调用没有结果
+- 事件流结束
+
+通话最长 `maxDurationMs`，从 `ready` 算起。厂商自己有时限的，要多设一分钟，这样会由 Athena 结束通话并说明原因。通话中厂商报的错误多半只关系到某一个请求，确实进行不下去时才结束通话。
+
 - [Soniox 插件](../plugins/soniox/src/provider.ts)提供完整示例。[共享测试](../tests/live-call.test.ts)用模拟的 WebSocket 验证协议，开发时无需供应商密钥。
 
 #### 模型能力
@@ -240,7 +259,7 @@ validateSettings: ({ fetch }, account) =>
 }
 ```
 
-- 模型做得到时，`partials`、`speakersUpToSeconds`、`streams` 和 `direction` 一定要写。不写就当作做不到，需要它的用途里不会出现这个模型。
+- 模型做得到时，`partials`、`speakersUpToSeconds`、`streams`、`direction` 和 `duplex` 一定要写。不写就当作做不到，需要它的用途里不会出现这个模型。
 - `maxSeconds` 和 `languages` 不知道可以不写。写了 `languages`，里面又没有用户的语言，这个模型就不会提供给他。`transcribe` 和 `speech` 不做这项检查。
 
 各个方法：

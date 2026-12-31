@@ -3,6 +3,7 @@ import type { AthenaPluginApi, PluginProvider } from "@phi-ai/athena-plugin-sdk/
 import {
   PartialModelCatalogError,
   SpeechError,
+  type LiveEvent,
   type ProviderModel,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 
@@ -22,9 +23,40 @@ import { directions, voiceKind } from "../../../shared/speech/live-model";
 import { answered } from "../../../shared/speech/failures";
 import { imageModels, unsupportedModels, VOICE_AGENT } from "./data/models";
 import { SPEECH_MODELS } from "./data/speech";
-import { createXaiSpeech, isWrongKey } from "./speech";
+import { createXaiSpeech, isWrongKey, sorted } from "./speech";
 
 const supports = ["responses", "chat", "image"] as const;
+
+/**
+ * The same events. The vendor refuses the socket of a wrong key as it does a
+ * wrong request, so `ask` finds out which it was: a question that needs nothing
+ * but the key fails if it was the key.
+ */
+function explained(
+  events: ReadableStream<LiveEvent>,
+  ask: () => Promise<unknown>,
+): ReadableStream<LiveEvent> {
+  const reader = events.getReader();
+  let begun = false;
+  return new ReadableStream<LiveEvent>(
+    {
+      async pull(controller) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) return controller.close();
+          begun = true;
+          controller.enqueue(value);
+        } catch (error) {
+          if (!begun && error instanceof SpeechError && error.code === "refused") await ask();
+          throw error;
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    // Whatever waits does so in `events`, which knows how much is too much.
+    { highWaterMark: 0 },
+  );
+}
 
 export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
   const catalogs = publicCatalogs(api);
@@ -119,11 +151,14 @@ export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
     async liveCall(call) {
       const { account, model, signal } = call;
       if (model !== VOICE_AGENT) throw new SpeechError("unsupported");
-      if (call.probe) {
+      const askModels = async () => {
         const response = await answered(
-          api.fetch("https://api.grok.com/v1/models", { account, secret: bearer, signal }),
+          sorted(api.fetch("https://api.grok.com/v1/models", { account, secret: bearer, signal })),
         );
         await response.body?.cancel();
+      };
+      if (call.probe) {
+        await askModels();
         return available();
       }
       const url = "wss://api.grok.com/v1/realtime?model=" + encodeURIComponent(model);
@@ -138,13 +173,28 @@ export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
       }[voiceKind(call.voice)];
       const terms = call.terms.filter((t) => t.length <= 50).slice(0, 100);
       signal.throwIfAborted();
-      return callSocket(
+      const events = callSocket(
         new Socket(url),
         call,
         realtime(call, {
           rate: 16000,
           truncate: true,
-          opening: "item",
+          opening: [
+            {
+              type: "conversation.item.create",
+              item: {
+                type: "message",
+                role: "user",
+                content: [
+                  {
+                    type: "input_text",
+                    text: "The call just connected. Give only a brief greeting in my likely language.",
+                  },
+                ],
+              },
+            },
+            { type: "response.create" },
+          ],
           settings: {
             voice,
             instructions: directions(call),
@@ -161,6 +211,7 @@ export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
           },
         }),
       );
+      return explained(events, askModels);
     },
   };
 }

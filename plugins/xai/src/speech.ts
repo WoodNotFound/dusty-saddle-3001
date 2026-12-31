@@ -29,7 +29,7 @@ export function isWrongKey(status: number, body: string): boolean {
   }
 }
 
-async function sorted(request: Promise<Response>): Promise<Response> {
+export async function sorted(request: Promise<Response>): Promise<Response> {
   const response = await request;
   const { status } = response;
   // A voice or a model it does not have.

@@ -1,5 +1,6 @@
 import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
 import type { Session, Wire } from "../../../shared/speech/call-socket";
+import { failureOf } from "../../../shared/speech/failures";
 import { voiceFor } from "./data/models";
 
 // https://docs.soniox.com/api-reference/interactions/create_interaction
@@ -43,6 +44,16 @@ export function request(session: Session) {
   };
 }
 
+/** Every `error_type` comes with its HTTP status, which sorts them all. The
+ * vendor's `error_message` is left out, as it may repeat what was said. */
+function refusal({ error_code, error_type }: Record<string, unknown>) {
+  const type = string(error_type);
+  return new SpeechError(
+    failureOf(Number(error_code)),
+    /^[a-z_]{1,64}$/.test(type) ? type : undefined,
+  );
+}
+
 const string = (value: unknown) => (typeof value === "string" ? value : "");
 
 // https://docs.soniox.com/api-reference/interactions/websocket-api
@@ -64,19 +75,11 @@ export function interaction(session: Session, id: string, cleanup: () => void): 
           ready = true;
           return emit({ type: "ready" });
         case "error":
-          throw new SpeechError(
-            frame.error_type === "unauthorized"
-              ? "key_rejected"
-              : frame.error_type === "quota_exceeded"
-                ? "quota"
-                : "refused",
-          );
+          throw refusal(frame);
         case "interaction_ended":
           throw new SpeechError("unreachable");
-        case "message_rejected":
-        case "state_rejected":
-        case "event_rejected":
-          throw new SpeechError("refused");
+        // `message_rejected`, `state_rejected` and `event_rejected` are about
+        // one message that was dropped. The interaction goes on.
       }
       if (!ready) return;
       if (!sent && (type === "user_hearing" || type === "user_input")) {

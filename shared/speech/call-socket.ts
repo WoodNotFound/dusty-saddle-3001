@@ -5,7 +5,7 @@ import {
   type LiveEvent,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { record } from "../record";
-import { failureOf } from "./failures";
+import { failureOf, type SpeechFailure } from "./failures";
 
 export type Session = Extract<LiveCall, { probe: false }>;
 export interface Channel {
@@ -31,8 +31,15 @@ export function available() {
 }
 
 /** One socket and one reader per call. Never replay old microphone frames
- * after congestion, since that can repeat a request the user cancelled. */
-export function callSocket(socket: WebSocket, session: Session, wire: Wire) {
+ * after congestion, since that can repeat a request the user cancelled.
+ * `closed` says what a close by the vendor means, where its code or reason
+ * tells. The reason may repeat what was said, so it goes no further. */
+export function callSocket(
+  socket: WebSocket,
+  session: Session,
+  wire: Wire,
+  closed?: (code: number, reason: string) => SpeechFailure | undefined,
+) {
   const { signal, input } = session;
   const microphone = input.getReader();
   socket.binaryType = "arraybuffer";
@@ -127,7 +134,9 @@ export function callSocket(socket: WebSocket, session: Session, wire: Wire) {
           );
           fail(new SpeechError(status ? failureOf(status) : "unreachable"));
         });
-        socket.addEventListener("close", () => fail(new SpeechError("unreachable")));
+        socket.addEventListener("close", ({ code, reason }) =>
+          fail(new SpeechError(closed?.(code, reason) ?? "unreachable")),
+        );
         if (signal.aborted) abort();
         else signal.addEventListener("abort", abort, { once: true });
       },

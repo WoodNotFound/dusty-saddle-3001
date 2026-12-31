@@ -9,7 +9,7 @@ import {
   type ProviderModel,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { openAIRealtime, AZURE_TRANSCRIPT } from "../../../shared/src/data/realtime";
-import { openAICall } from "../../../shared/speech/openai-realtime";
+import { keywords, openAICall } from "../../../shared/speech/openai-realtime";
 import { available } from "../../../shared/speech/call-socket";
 import { liveModel } from "../../../shared/speech/live-model";
 import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
@@ -40,6 +40,28 @@ function target(account: PluginAccount, path: string) {
   // An absolute path is relative to the configured origin, so the resource
   // address works with either form of the endpoint.
   return { account, field: "endpoint", path: "/openai/v1" + path };
+}
+
+/** Whisper keeps the end of a longer hint, where the least important are. */
+const HINT_LENGTH = 200;
+
+/** Whisper takes one language, and hears the others worse for it; names only
+ * as a list in the text before.
+ * https://learn.microsoft.com/azure/foundry/reference/rest/realtime-create-realtime-client-secret */
+function whisper(languages: readonly string[], names: readonly string[]) {
+  const language = languages.length === 1 ? new Intl.Locale(languages[0]!).language : "";
+  let prompt = "";
+  for (const name of keywords(names)) {
+    const longer = prompt ? `${prompt}, ${name}` : name;
+    if (longer.length > HINT_LENGTH) break;
+    prompt = longer;
+  }
+  return {
+    model: AZURE_TRANSCRIPT,
+    // Its codes have two letters.
+    ...(language.length === 2 && { language }),
+    ...(prompt && { prompt }),
+  };
 }
 
 function deployments(value: unknown): Map<string, string | undefined> {
@@ -110,6 +132,8 @@ export function createAzureOpenAIProvider(api: AthenaPluginApi): PluginProvider 
       if (!openAIRealtime(deployments(settings.deployments).get(model) ?? ""))
         throw new SpeechError("unsupported");
       if (call.probe) {
+        // It shows the key alone: the resource lists the models it could
+        // deploy, and tells of a deployment only when asked to run it.
         const response = await answered(
           api.fetch(target(account, "/models"), { secret: azureKey, signal }),
         );
@@ -122,7 +146,7 @@ export function createAzureOpenAIProvider(api: AthenaPluginApi): PluginProvider 
       return openAICall(
         new Socket("wss://" + new URL(String(settings.endpoint)).host + "/openai/v1" + path),
         call,
-        AZURE_TRANSCRIPT,
+        whisper(call.languages, call.terms),
       );
     },
     async call(request) {
