@@ -573,6 +573,28 @@ test("a call is held in the person's first language, by the vendor's name for it
   }
 });
 
+test("a call is held in a voice that the vendor has for every account", async () => {
+  // As the vendor named them on 2026-12-31, when it refused another.
+  const forAll = "brian chris default george jessica liam lily matilda michael sarah will".split(
+    " ",
+  );
+  const used = new Set<string>();
+  for (const voice of [
+    "female-bright",
+    "female-soft",
+    "female-warm",
+    "male-calm",
+    "male-bright",
+    "male-deep",
+  ]) {
+    const { config, abort } = await calling({ voice });
+    assert.ok(forAll.includes(config.audio.output.voice), voice);
+    used.add(config.audio.output.voice);
+    abort.abort();
+  }
+  assert.equal(used.size, 6);
+});
+
 test("the vendor neither gives up on a slow tool nor ends a call before Athena does", async () => {
   for (const [maxDurationMs, seconds] of [
     [20 * 60_000, 21 * 60],

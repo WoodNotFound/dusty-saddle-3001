@@ -753,16 +753,19 @@ async function calling() {
   return { ws, abort, reader: stream.getReader() };
 }
 
-test("the greeting is asked for with a message the vendor documents", async () => {
+test("the greeting is asked for with instructions, which the vendor needs before anything is said", async () => {
   const { ws, abort, reader } = await calling();
   ws.says({ type: "session.updated" });
   assert.deepEqual((await reader.read()).value, { type: "ready" });
   const [{ session }, ...opening] = ws.said;
   assert.match(session.instructions, /^Speak naturally\./);
   assert.deepEqual(
-    opening.map(({ type, item, response }) => ({ type, item, response })),
-    [{ type: "response.create", item: undefined, response: undefined }],
+    opening.map(({ type }) => type),
+    ["response.create"],
   );
+  // They stand in for those of the session, so they hold all of them.
+  assert.ok(opening[0].response.instructions.startsWith(session.instructions));
+  assert.match(opening[0].response.instructions, /greeting/);
   abort.abort();
 });
 

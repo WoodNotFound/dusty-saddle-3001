@@ -55,15 +55,15 @@ export const CALL_MODELS = [
   { id: "eleven_realtime_v1_max", label: "Eleven Realtime v1 Max" },
 ] as const;
 
-// Infinity voices. Old default voices can be unavailable to newer accounts.
-// https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
+// The names that a call takes from every account: the vendor listed them on
+// 2026-12-31 when it refused the id of a voice this account could not use.
 export const CALL_VOICES = {
-  bright: "g7LVvkPWALzPxOQbF6OE", // Jade
-  soft: "OZ0L6eISlOejga3XjDFt", // Talia
-  warm: "QtY3JBOUKEB5xzrRfOKc", // Maisie
-  calm: "gOupLcAkjEnguROwi4oS", // Darian
-  lively: "ktkP7Nsj67dw2zcplQYt", // Lawrence
-  deep: "8dEUmyPMdDdK91vboYih", // Sawyer
+  bright: "jessica",
+  soft: "sarah",
+  warm: "matilda",
+  calm: "chris",
+  lively: "liam",
+  deep: "brian",
 } as const;
 
 // https://elevenlabs.io/docs/overview/capabilities/eleven-realtime (2026-12-31)

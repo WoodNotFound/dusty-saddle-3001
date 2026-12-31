@@ -154,6 +154,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
         calm: "Raymond",
         deep: "Zane",
       }[voiceKind(call.voice)];
+      const instructions = directions(call, false);
       signal.throwIfAborted();
       return callSocket(
         new Socket("wss://" + host + path),
@@ -161,13 +162,22 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
         realtime(call, {
           rate: 16000,
           truncate: false,
-          // It takes no text from the person, only the result of a tool. The
-          // instructions ask for the greeting.
-          opening: [{ type: "response.create" }],
+          // It takes no text from the person, only the result of a tool, and
+          // before anything is said no response without instructions of its own.
+          opening: [
+            {
+              type: "response.create",
+              response: {
+                instructions:
+                  instructions +
+                  "\nThe call just connected. Give only a brief greeting in the person's likely language.",
+              },
+            },
+          ],
           failures: CALL_FAILURES,
           settings: {
             modalities: ["text", "audio"],
-            instructions: directions(call, false),
+            instructions,
             turn_detection: { type: "server_vad" },
             input_audio_transcription: { model: TRANSCRIPT },
             audio: {
