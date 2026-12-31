@@ -24,14 +24,11 @@ export function voiceKind(id: string) {
 /** Some APIs accept only one string. Delimit background data and keep it
  * separate from the host's instructions and the current spoken turn. */
 export function directions(
-  { instructions, context, voice, languages, terms, speed }: Session,
+  { instructions, context, languages, terms, speed }: Session,
   nativeSpeed = true,
+  /** That of the voice, where the vendor's model does not know it by itself. */
+  accent?: string,
 ) {
-  const accent = /british/.test(voice)
-    ? "British English"
-    : /american/.test(voice)
-      ? "American English"
-      : voice.split("-")[2];
   const background = JSON.stringify({
     assistant_name: context.assistant,
     preferred_address: context.user,
