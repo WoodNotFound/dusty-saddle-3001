@@ -14,7 +14,7 @@
     "local-store": "tsx tools/local-store.mts",
     "package": "tsx tools/cli.mts package",
     "release": "tsx tools/cli.mts release",
-    "test": "tsx --test \"{plugins,community,shared,test-support}/**/*.test.ts\" \"sdk/src/**/*.test.ts\" \"templates/*/src/**/*.test.ts\" \"tools/*.test.ts\" \"tests/*.test.ts\"",
+    "test": "tsx --test \"{plugins,shared,test-support}/**/*.test.ts\" \"sdk/src/**/*.test.ts\" \"tools/*.test.ts\" \"tests/*.test.ts\"",
     "type-check": "tsc -p tsconfig.json && tsc -p sdk && tsc -p tools"
   },
   "dependencies": {

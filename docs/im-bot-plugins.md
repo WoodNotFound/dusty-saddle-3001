@@ -25,15 +25,17 @@ drops it without a word, which is what a stranger should get.
 
 ## Start from the template
 
-1. Copy [`templates/im-bot`](../templates/im-bot) to `community/<author>/<name>/`.
-   It is a whole bot for a chat app that does not exist, with a stand-in of that
-   app in its test.
-2. In `athena-plugin.json`, change `id` to `community.<author>.<name>`, `meta`
-   and the channel. The id never changes after that: people's bots are saved
-   under it.
-3. Write the bot in `src/index.ts` and its tests beside it.
-4. Write `README.md`, which is the introduction people read before they install
-   (Chinese goes into `README.zh_CN.md`), and draw an `icon.svg`.
+For a plugin of your own, start from `templates/im-bot` in
+[the repository of the community plugins](../README.md#community-plugins). It is a whole bot for
+a chat app that does not exist, with a stand-in of that app in its test. Its `GUIDE.md` says
+what to change, how to run the tests and how to pack it, and the `CONTRIBUTING.md` there how to
+contribute it. The `id` is `community.<author>.<name>`; one of ours is in `plugins/<name>/` here,
+with the id `ai.phi.<name>`.
+
+- The `id` never changes after that: people's bots are saved under it.
+- The bot is in `src/index.ts`, with its tests beside it.
+- `README.md` is the introduction people read before they install (Chinese goes into
+  `README.zh_CN.md`), and `icon.svg` is the icon.
 
 ## The manifest
 
@@ -159,13 +161,8 @@ holds a real token. Test at least:
 
 ## Try it in Athena
 
-From the root of the repository:
-
-```bash
-pnpm package community/<author>/<name>
-```
-
-It writes `dist/<id>-<version>.athenapkg`. Install that file with **Settings →
+Pack the plugin as the `GUIDE.md` of the template says, which writes
+`dist/<id>-<version>.athenapkg`. Install that file with **Settings →
 Plugins → Install from File…**. Athena warns that it is not signed, as any
 package you make yourself.
 

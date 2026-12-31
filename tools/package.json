@@ -1,14 +1,9 @@
 {
   "name": "@phi-ai/athena-plugin-tools",
-  "version": "0.1.0",
+  "version": "0.2.0-beta.1",
   "private": true,
   "description": "Checks, packs, signs and publishes Athena plugins",
   "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/phidotcc/phiathena-plugins.git",
-    "directory": "tools"
-  },
   "bin": {
     "athena-plugin": "./cli.mts"
   },
@@ -22,7 +17,8 @@
   },
   "dependencies": {
     "esbuild": "0.28.2",
-    "fflate": "0.8.2"
+    "fflate": "0.8.2",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@phi-ai/athena-plugin-sdk": "workspace:*",

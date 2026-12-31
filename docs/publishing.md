@@ -56,9 +56,12 @@ everybody. The same version is therefore signed twice, and each branch is compar
 its own releases alone.
 
 [`repository.json`](../repository.json) names the repository the packages are
-released in, and the site and the tags of each branch. No code and no workflow has them.
-`publish.yml` takes the branch it runs for, and `pnpm check` the one a pull request is for;
-`--branch` names another one.
+released in, and the site and the tags of each branch. Its `publisher` is `phi`: the tools
+take only plugins whose id starts with `ai.phi.` here. The plugins by other people have
+[a repository of their own](../README.md#community-plugins), for which
+[the tools](../tools/README.md) have other rules. No code and no workflow has the names,
+addresses and tags of this file. `publish.yml` takes the branch it runs for, and `pnpm check` the one
+a pull request is for; `--branch` names another one.
 
 ### From a change to everybody
 
@@ -97,11 +100,19 @@ The last four run only `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, and
 `.github/scripts/other-blocked.sh`, which reads what the other branch has blocked. All
 three were reviewed and committed. After a change of `tools/sign.mts`,
 `tools/publish.mts` or what they import, run `pnpm build:dist` and commit both.
-The check of a pull request compares them.
+The check of a pull request compares them, and **Test** does it again. `tools/dist/status.mjs` is for the community's
+repository alone.
+
+A job takes what another one made by the number that GitHub gave the artifact, never by
+its name. The code that **Test** runs can put something else under the same name; the
+number is gone then, and the run stops. No job keeps packages for another run either, and
+none that has a key or may write installs any. `tools/workflows.test.ts` reads all
+workflows for this.
 
 Until the last step people have the list from before. When a step fails, start
 the failed jobs again: a package that is there already is used again when it is
-the same, and stops the run when it is not. Only the run of the newest commit on
+the same, and stops the run when it is not. When a download says that the number of an
+artifact was not found, start all jobs again. Only the run of the newest commit on
 its branch goes through, and no list replaces a newer one, so an old run that is
 started again cannot free a blocked version.
 
@@ -147,10 +158,10 @@ sources and is started with both takes its plugins from there. The packaged Athe
 its own two built in and does not read these.
 
 So this is only for people who have the sources of Athena, which are not public. Everybody
-else can try a plugin whose id starts with `community.`: `pnpm package <its folder>` makes a
-package in `dist/`, which Athena installs from its file, after a warning that nobody signed
-it. For a plugin whose id starts with `ai.phi.` there is no such way: Athena takes it only
-with our signature.
+else can try a plugin whose id starts with `community.`: Athena installs its package from the
+file, after a warning that nobody signed it. The templates of
+[the community's repository](../README.md#community-plugins) say how to make one. For a plugin
+whose id starts with `ai.phi.` there is no such way: Athena takes it only with our signature.
 
 The address and the key stay the same, so Athena's settings need them only once. The port is
 28791; when that is in use, choose another with `--port`. The key is made at the first start
@@ -181,9 +192,17 @@ packages, which are releases of this repository and not on npm:
 A `package.json` names the address of the `.tgz` in the release, and the lockfile keeps
 its checksum. TypeScript finds the types only with `"moduleResolution": "bundler"`.
 
+The package of the tools also has a folder `release/`: the committed `sign.mjs`,
+`publish.mjs` and `status.mjs` of `tools/dist/`, for the workflows of the community's
+repository, and `locked.json` with the checksums of all that the tools bring, from
+`pnpm-lock.yaml`. The community takes new tools only when its own files and checksums are
+the same ([Pull requests](../tools/README.md#pull-requests)). The address of the repository
+in the three packages is the one in `repository.json` when they are made.
+
 `pnpm build:packages` makes all three in `packages/`, or only those it is given:
 `pnpm build:packages sdk`. The tests install them in an empty folder and pack plugins
-there.
+there. They also make a repository like the community's, with the tools alone and a plugin
+of each kind, and hold it to the community's rules. For that they need npm.
 
 Their tags are the same on both branches, so the versions differ: `staging` releases only
 prereleases, such as `1.2.0-beta.1`, and `main` only versions without a `-`. The run
@@ -317,6 +336,7 @@ one if there is one. A blocked version is never published again: raise the versi
 Each branch has two keys of its own, `primary` and `backup`, and none in common with the
 other. `node tools/generate-key.mts primary --out <file>` makes a key and prints its
 public half, which goes to the part of the branch in `keys.json` and into Athena.
+Whoever has only the package of the tools uses `athena-plugin generate-key`.
 `primary` is the secret `PLUGIN_SIGNING_KEY` of the branch's environment; `backup` is only
 in a password manager. Delete the files afterwards.
 

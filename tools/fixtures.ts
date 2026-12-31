@@ -1,6 +1,7 @@
 /** A small copy of the repository, and packages, for the tests of the tools. */
+import { execFileSync } from "node:child_process";
 import { generateKeyPairSync, type KeyObject } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { TestContext } from "node:test";
@@ -24,6 +25,52 @@ export const manifestOf = (id: string, version = "1.0.0", more = {}) => ({
   main: "provider.js",
   contributes: { providers: [] },
   ...more,
+});
+
+/** A plugin with the shared code and a package from npm. */
+export const MODEL_PLUGIN = `
+  import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+  import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
+  import { createAiSdkProvider } from "@phi-ai/athena-plugin-shared/ai-sdk/provider";
+  import { bearer } from "@phi-ai/athena-plugin-shared/bearer";
+  import { bundledManifest } from "@phi-ai/athena-plugin-shared/manifest";
+  import manifest from "../athena-plugin.json";
+
+  export const plugin: AthenaPlugin = {
+    manifest: bundledManifest(manifest),
+    activate(api) {
+      api.providers.register(
+        createAiSdkProvider(api, {
+          id: "example",
+          address: () => "https://api.example.com/v1",
+          language: (id, context) =>
+            createOpenAICompatible({
+              name: "example",
+              baseURL: context.baseUrl,
+              fetch: context.fetch(bearer),
+            })(id),
+          rules: {
+            toolChoice: "any",
+            structuredOutput: "schema",
+            sampling: true,
+            images: true,
+            files: false,
+            strictTools: false,
+          },
+          listModels: async () => [],
+          check: async () => {},
+        }),
+      );
+    },
+  };
+`;
+export const MODEL_MANIFEST = manifestOf("community.me.model", "1.0.0", {
+  settings: {
+    apiKey: { type: "secret", label: { en: "Key" }, sendTo: "https://api.example.com" },
+  },
+  contributes: {
+    providers: [{ id: "example", name: { en: "Example" }, supports: ["responses", "chat"] }],
+  },
 });
 
 export type Files = Record<string, string | undefined>;
@@ -53,6 +100,32 @@ export async function writePlugin(
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, content);
   }
+}
+
+/** Puts our samples where the community's repository has the templates for its authors. */
+export async function copyTemplates(root: string): Promise<void> {
+  const samples = path.resolve(import.meta.dirname, "../test-support");
+  for (const [name, sample] of [
+    ["im-bot", "chat-bot"],
+    ["source", "todoist-source"],
+    ["tool", "word-tool"],
+  ] as const)
+    await cp(path.join(samples, sample), path.join(root, "templates", name), { recursive: true });
+}
+
+/** Runs git without the settings of whoever runs the tests. */
+export const git = (root: string, ...args: string[]): string =>
+  execFileSync("git", ["-C", root, "-c", "user.name=Test", "-c", "user.email=test@test", ...args], {
+    encoding: "utf8",
+    env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+  }).trim();
+
+/** Commits a folder as it is, in a repository that is made when there is none. Returns the commit. */
+export function commit(root: string, folder = "."): string {
+  git(root, "init", "--quiet");
+  git(root, "add", "--all", "--force", folder);
+  git(root, "commit", "--quiet", "--allow-empty", "--message", "A commit");
+  return git(root, "rev-parse", "HEAD");
 }
 
 /** A package as `packPlugin` would name it, made without building anything. */

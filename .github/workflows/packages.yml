@@ -35,8 +35,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm test
+      # The package of the tools has them. Two pull requests that each passed the check
+      # can leave old ones behind.
+      - name: The committed steps are made from their sources
+        run: pnpm build:dist --check
 
   build:
     if: vars.PUBLISH_PLUGINS == 'true' && (github.ref == 'refs/heads/staging' || github.ref == 'refs/heads/main')
@@ -44,6 +49,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      # Its number. The code that `test` runs can put another one under the same name.
+      package: ${{ steps.package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,11 +60,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm build:packages "$PACKAGE"
         env:
           PACKAGE: ${{ inputs.package }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
           path: packages
@@ -73,7 +83,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: package
+          # Without a number it would take all there are, so a missing one is an error.
+          artifact-ids: ${{ needs.build.outputs.package || 'missing' }}
           path: packages
       - name: Tag this commit and release the package
         run: |

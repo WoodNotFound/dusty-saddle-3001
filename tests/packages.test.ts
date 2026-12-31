@@ -18,8 +18,7 @@ import { pluginFolders, readManifest } from "../tools/plugins.mts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const chinese = /\p{Script=Han}/u;
-const folders = pluginFolders(root);
-const ours = folders.filter((folder) => path.relative(root, folder).startsWith("plugins"));
+const folders = pluginFolders(root, "phi");
 const manifestIn = async (folder: string) =>
   readManifest(await readFile(path.join(folder, "athena-plugin.json"), "utf8"));
 
@@ -86,7 +85,7 @@ for (const folder of folders)
     );
   });
 
-for (const folder of ours)
+for (const folder of folders)
   test(`${path.basename(folder)} is described in English and Chinese`, async () => {
     const manifest = await manifestIn(folder);
     const { meta, contributes } = manifest;
@@ -142,13 +141,13 @@ for (const folder of ours)
     }
   });
 
-for (const folder of ours)
+for (const folder of folders)
   test(`${path.basename(folder)} has an icon that can be shown anywhere`, () => {
     assert.deepEqual(iconProblems(folder), []);
   });
 
 test("order.json has every plugin of ours once", async () => {
   const order: string[] = JSON.parse(await readFile(path.join(root, "order.json"), "utf8"));
-  const ids = await Promise.all(ours.map(async (folder) => (await manifestIn(folder)).id));
+  const ids = await Promise.all(folders.map(async (folder) => (await manifestIn(folder)).id));
   assert.deepEqual([...order].sort(), ids.sort());
 });

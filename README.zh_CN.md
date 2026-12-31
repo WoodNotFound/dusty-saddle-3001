@@ -10,16 +10,22 @@
 
 也可以从 [Releases](../../releases) 下载安装包，再从文件安装。文件改名不影响安装：Athena 只看包里的内容。标签以 `staging/` 开头的发布只给测试版 Athena 用：里面的安装包文件名相同，但其他版本的 Athena 会提示它被改动过，不会安装。
 
+## 社区插件
+
+其他人写的插件有[自己的仓库](https://github.com/WoodNotFound/olive-walnut-4432)，里面有每一类插件的模板、投稿说明，以及我们审查时看什么。
+
+**还没开放投稿**。现在请先不要提 PR，开放时会写在那边的 README 里。
+
+现在就可以先写给自己用：从那里的模板开始，打好的包可以从文件安装，安装前 Athena 会提示没有签名。
+
 ## 目录
 
 ```text
 ├── plugins/<名字>/           我们的插件
-├── community/<作者>/<名字>/  其他人的插件
-├── templates/                可以复制来改的模板
 ├── shared/                   多个插件共用的代码
 ├── sdk/                      Athena 和插件之间的接口
 ├── tools/                    检查、打包、签名、发布
-├── test-support/、tests/     测试共用的代码和一个数据源样例，以及对每个插件都跑的测试
+├── test-support/、tests/     测试共用的代码，工具、机器人和数据源的样例，以及对每个插件都跑的测试
 ├── order.json                我们的插件的显示顺序
 ├── blocked.json              Athena 必须停用的版本
 └── keys.json                 我们签名用的公钥
@@ -35,7 +41,7 @@ pnpm test
 pnpm package plugins/deepseek
 ```
 
-最后一条会生成 `dist/ai.phi.deepseek-<version>.athenapkg`。它没有签名，Athena 不会安装：`ai.phi.` 开头的 id 只有我们能发布。`community/` 里的插件打出来的包可以从文件安装，安装前会提示没有签名。
+最后一条会生成 `dist/ai.phi.deepseek-<version>.athenapkg`。它没有签名，Athena 不会安装：`ai.phi.` 开头的 id 只有我们能发布。
 
 `pnpm local-store` 只适合有 Athena 源码的人，而 Athena 的源码没有公开。它会给你本机代码里的插件打包、签名，供同一台电脑上从源码运行的 Athena 使用，见 [Trying plugins in Athena first](docs/publishing.md#trying-plugins-in-athena-first)（英文）。
 

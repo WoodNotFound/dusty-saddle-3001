@@ -6,10 +6,11 @@
 
 ## 从模板开始
 
-1. 把 [`templates/tool`](../templates/tool) 复制到 `community/<作者>/<名字>/`。
-2. 在 `athena-plugin.json` 里把 `id` 改成 `community.<作者>.<名字>`，再改 `meta` 和工具。`id` 定了就不能再改，用户的设置是按它保存的。
-3. 在 `src/index.ts` 里写工具，测试放在旁边。
-4. 写 `README.md`（用户安装前看到的介绍；中文放在 `README.zh_CN.md`），再画一个 `icon.svg`。
+自己写插件，从[社区插件的仓库](../README.zh_CN.md#社区插件)里的 `templates/tool` 开始。要改哪些地方、怎么跑测试、怎么打包，写在它的 `GUIDE.zh_CN.md` 里；怎么投稿，见那边的 `CONTRIBUTING.zh_CN.md`。`id` 写成 `community.<作者>.<名字>`。我们自己的插件在这里的 `plugins/<名字>/`，`id` 是 `ai.phi.<名字>`。
+
+- `id` 定了就不能再改，用户的设置是按它保存的。
+- 工具写在 `src/index.ts`，测试放在旁边。
+- `README.md` 是用户安装前看到的介绍，中文放在 `README.zh_CN.md`；图标是 `icon.svg`。
 
 ## 清单怎么写
 
@@ -111,12 +112,6 @@ api.tools.register("get_rate", async (input, { account, signal }) => {
 
 ## 在 Athena 里试
 
-在仓库根目录运行：
-
-```bash
-pnpm package community/<作者>/<名字>
-```
-
-安装包会写到 `dist/<id>-<version>.athenapkg`。打开**设置 → 插件 → 从文件安装…**选它。自己打的包没有签名，Athena 会提醒。改了代码要重新打包、重新安装。
+照模板的 `GUIDE.zh_CN.md` 打包，安装包会写到 `dist/<id>-<version>.athenapkg`。打开**设置 → 插件 → 从文件安装…**选它。自己打的包没有签名，Athena 会提醒。改了代码要重新打包、重新安装。
 
 装好后，让 Athena 做一件要用到这个工具的事，但不要提插件的名字，这样能看出 `toolSummary` 写得够不够清楚。如果是 `write` 工具，试两次：一次说清楚要做什么，一次说得含糊。说得含糊时，Athena 应该先问你。

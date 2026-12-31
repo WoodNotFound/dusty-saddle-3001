@@ -1,4 +1,5 @@
 {
+  "publisher": "phi",
   "name": "WoodNotFound/dusty-saddle-3001",
   "branches": {
     "main": { "site": "https://woodnotfound.github.io/dusty-saddle-3001/", "tagPrefix": "" },
