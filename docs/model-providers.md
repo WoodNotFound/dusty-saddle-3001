@@ -383,11 +383,17 @@ The order of the events matters:
   microphone and the other tools until it comes.
 - **After `agent_output_end`** no text and no sound of that reply is taken.
 
-These end the call: any event before `ready`, a second `ready`, a sound that is not whole PCM16 samples in
-base64 or has more than 192 KB in one event, a tool that was not in the request, and the
-end of the stream. A call may last `maxDurationMs`: set the vendor's own limit to it where
-there is one. Most errors of a vendor during a call are about one request. End the call only
-when it cannot go on.
+These end the call:
+
+- an event before `ready`, or a second `ready`
+- a sound that is not whole PCM16 samples in base64, or more than 192 KB of it in one event
+- a tool that was not in the request, arguments of more than 4000 bytes, or more than 16
+  tool calls open at once
+- the end of the stream
+
+A call may last `maxDurationMs`, counted from `ready`. Where the vendor has its own limit,
+set it a minute higher, so that Athena ends the call and can say why. Most errors of a
+vendor during a call are about one request. End the call only when it cannot go on.
 
 - See [Soniox](../plugins/soniox/src/provider.ts) for a complete provider and
   [the shared tests](../tests/live-call.test.ts) for examples with a simulated

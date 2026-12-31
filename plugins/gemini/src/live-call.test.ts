@@ -11,6 +11,9 @@ const wrongKey = readFileSync(new URL("../__fixtures__/bad-key.body", import.met
 const sound = { modelTurn: { parts: [{ inlineData: { mimeType: "audio/pcm", data: "AAE=" } }] } };
 const SETTLE = 400;
 const HOLD = 1000;
+const LATE = 4000;
+const played = (output_index: number) =>
+  ({ type: "position", output_index, played_s: 1, done: true }) as const;
 
 /** A call with the clock in the test's hands, and all it has emitted. */
 async function called(
@@ -65,8 +68,8 @@ function setUp(socket: VendorSocket, handle?: string) {
 }
 const resumable = (socket: VendorSocket, newHandle: string) =>
   socket.says({ sessionResumptionUpdate: { newHandle, resumable: true } });
-const person = (socket: VendorSocket, text: string, more = {}) =>
-  socket.says({ serverContent: { inputTranscription: { text, ...more } } });
+const person = (socket: VendorSocket, text: string) =>
+  socket.says({ serverContent: { inputTranscription: { text } } });
 const model = (socket: VendorSocket, content: object) => socket.says({ serverContent: content });
 const asks = (socket: VendorSocket, id: string, name = "ask_athena") =>
   socket.says({ toolCall: { functionCalls: [{ id, name, args: {} }] } });
@@ -138,15 +141,92 @@ test("a request is the whole sentence, though the model asks or speaks in the mi
   ]);
 });
 
-test("a transcript that says it is finished costs no delay", async (t) => {
-  const { sockets, heard } = await called(t);
-  setUp(sockets[0]!);
-  person(sockets[0]!, "Is it raining?", { finished: true });
-  asks(sockets[0]!, "t");
+test("the end of a reply the person cut or outlasted is no answer to their words", async (t) => {
+  const over = { turnComplete: true };
+  for (const [name, ...order] of [
+    ["words, cut, end", "words", { interrupted: true }, over],
+    ["cut, words, end", { interrupted: true }, "words", over],
+    ["cut, end, words", { interrupted: true }, over, "words"],
+    ["words, end", { generationComplete: true }, "words", over],
+  ] as const)
+    await t.test(name, async (t) => {
+      const { sockets, heard, waits } = await called(t);
+      const socket = sockets[0]!;
+      setUp(socket);
+      person(socket, "Tell me a story.");
+      model(socket, sound);
+      await waits(SETTLE);
+      model(socket, sound);
+      await heard();
+      for (const one of order)
+        if (one === "words") person(socket, "No, send Anna");
+        else model(socket, one);
+      await waits(SETTLE + 100);
+      person(socket, " the report.");
+      asks(socket, "t");
+      await waits(SETTLE);
+      assert.deepEqual(
+        (await heard()).filter(({ type }) => type === "user_input" || type === "tool_call"),
+        [
+          { type: "user_input", text: "No, send Anna the report." },
+          { type: "tool_call", call_id: "t", name: "ask_athena", arguments: "{}" },
+        ],
+      );
+    });
+});
+
+test("words that are still being guessed at keep the sentence open", async (t) => {
+  const { sockets, heard, waits } = await called(t);
+  const socket = sockets[0]!;
+  setUp(socket);
+  person(socket, "Send Anna");
+  model(socket, sound);
+  for (let i = 0; i < 3; i++) {
+    await waits(SETTLE - 100);
+    model(socket, { interimInputTranscription: { text: " the rep" } });
+  }
+  person(socket, " the report.");
+  await waits(SETTLE);
   assert.deepEqual(
-    without(await heard(), "ready", "user_hearing").map(({ type }) => type),
-    ["user_input", "tool_call"],
+    (await heard()).filter(({ type }) => type === "user_input"),
+    [{ type: "user_input", text: "Send Anna the report." }],
   );
+});
+
+test("words the model does not answer are confirmed by themselves", async (t) => {
+  const { sockets, heard, waits } = await called(t);
+  const socket = sockets[0]!;
+  setUp(socket);
+  model(socket, sound);
+  model(socket, { turnComplete: true });
+  person(socket, "What is two plus two?");
+  await waits(LATE - 1);
+  assert.equal((await heard()).at(-1)?.type, "user_hearing");
+  await waits(1);
+  assert.deepEqual(await heard(), [{ type: "user_input", text: "What is two plus two?" }]);
+  // A slow model may only now ask for it.
+  asks(socket, "t");
+  await waits(HOLD);
+  assert.deepEqual(
+    (await heard()).map(({ type }) => type),
+    ["tool_call"],
+  );
+});
+
+test("a full stop that comes late is not a request", async (t) => {
+  const { sockets, heard, waits } = await called(t);
+  const socket = sockets[0]!;
+  setUp(socket);
+  person(socket, "Mail Anna the report");
+  asks(socket, "first");
+  await waits(SETTLE);
+  await heard();
+  person(socket, ".");
+  asks(socket, "second");
+  await waits(LATE);
+  assert.deepEqual(without(await heard(), "user_hearing"), [
+    { type: "tool_call", call_id: "second", name: "ask_athena", arguments: "{}" },
+  ]);
 });
 
 test("a pause in a sentence does not end it while the model is silent", async (t) => {
@@ -193,6 +273,33 @@ test("a tool call after the turn goes with its own request, not the next words",
   );
 });
 
+test("a tool call after an answered question waits for its own words", async (t) => {
+  for (const interactionStatus of ["IN_PROGRESS", "IDLE"])
+    await t.test(interactionStatus, async (t) => {
+      const { sockets, heard, waits } = await called(t);
+      const socket = sockets[0]!;
+      setUp(socket);
+      person(socket, "What is a good name for a cat?");
+      model(socket, sound);
+      await waits(SETTLE);
+      model(socket, { turnComplete: true, interactionStatus });
+      await heard();
+      asks(socket, "mail");
+      await waits(200);
+      person(socket, "Mail Anna the report.");
+      await waits(SETTLE);
+      assert.deepEqual(without(await heard(), "user_hearing"), [
+        { type: "user_input", text: "Mail Anna the report." },
+        { type: "tool_call", call_id: "mail", name: "ask_athena", arguments: "{}" },
+      ]);
+      model(socket, { turnComplete: true, interactionStatus });
+      asks(socket, "unheard");
+      await waits(HOLD);
+      assert.deepEqual(await heard(), []);
+      assert.ok(answers(socket).at(-1).response.error);
+    });
+});
+
 test("a tool call for words that never arrive is not taken for the request before", async (t) => {
   const { socket, heard, waits } = await answered(t);
   model(socket, { interimInputTranscription: { text: "Hang" } });
@@ -208,16 +315,15 @@ test("a held tool call gets an answer when the person cuts in", async (t) => {
   const socket = sockets[0]!;
   setUp(socket);
   person(socket, "Is it");
-  asks(socket, "left");
   asks(socket, "cancelled");
-  model(socket, { interrupted: true });
+  asks(socket, "left");
   socket.says({ toolCallCancellation: { ids: ["cancelled"] } });
+  model(socket, { interrupted: true });
+  assert.deepEqual(answers(socket), [
+    { id: "left", name: "ask_athena", response: { error: "Not done: the caller spoke again." } },
+  ]);
   await waits(HOLD);
   assert.deepEqual(without(await heard(), "ready", "user_hearing"), []);
-  assert.deepEqual(
-    answers(socket).map(({ id, name, response }) => [id, name, typeof response.error]),
-    [["left", "ask_athena", "string"]],
-  );
 });
 
 test("a tool the host does not have is answered, and the call goes on", async (t) => {
@@ -273,10 +379,12 @@ test("the call goes on in a new connection when the vendor says goodbye", async 
   setUp(first, "early");
   model(first, sound);
   first.says({ goAway: { timeLeft: "50s" } });
-  await waits(10_000);
-  assert.equal(sockets.length, 1);
   model(first, { turnComplete: true });
   resumable(first, "late");
+  await waits(10_000);
+  // The reply still plays.
+  assert.equal(first.readyState, 1);
+  await sends(played(0));
   assert.equal(first.readyState, 3);
   await sends({ type: "audio", pcm: new Uint8Array([1, 2]) });
   await waits(0);
@@ -310,25 +418,66 @@ test("the call goes on in a new connection when the vendor says goodbye", async 
   assert.equal(second.readyState, 3);
 });
 
-test("the connection is left before the vendor ends it, though no quiet moment came", async (t) => {
-  const { sockets, waits } = await called(t);
-  setUp(sockets[0]!, "early");
-  sockets[0]!.says({ goAway: { timeLeft: "50s" } });
-  await waits(44_999);
-  assert.equal(sockets[0]!.readyState, 1);
-  await waits(1);
-  assert.equal(sockets[0]!.readyState, 3);
-  await waits(0);
-  assert.equal(sockets.length, 2);
+test("a goodbye in a quiet moment is followed at once, if the handle has everything", async (t) => {
+  for (const [name, before, changes] of [
+    ["quiet", () => {}, true],
+    ["not resumable", (s) => s.says({ sessionResumptionUpdate: { resumable: false } }), false],
+    ["speaking", (s) => person(s, "Please"), false],
+    ["asked", (s) => asks(s, "t"), false],
+  ] as [string, (socket: VendorSocket) => void, boolean][])
+    await t.test(name, async (t) => {
+      const { sockets, waits } = await called(t);
+      setUp(sockets[0]!, "h");
+      before(sockets[0]!);
+      sockets[0]!.says({ goAway: { timeLeft: "50s" } });
+      await waits(0);
+      assert.equal(sockets.length, changes ? 2 : 1);
+      if (changes) return;
+      // At the latest before the vendor ends it.
+      await waits(44_999);
+      assert.equal(sockets.length, 1);
+      await waits(1);
+      await waits(0);
+      assert.equal(sockets.length, 2);
+    });
+});
+
+test("a sentence is not cut in two by a change of the connection", async (t) => {
+  await t.test("by a new handle", async (t) => {
+    const { sockets, waits } = await called(t);
+    setUp(sockets[0]!);
+    sockets[0]!.says({ goAway: { timeLeft: "50s" } });
+    person(sockets[0]!, "Please mail");
+    resumable(sockets[0]!, "h");
+    await waits(0);
+    assert.equal(sockets.length, 1);
+  });
+  await t.test("by the end of the connection", async (t) => {
+    const { sockets, heard, waits } = await called(t);
+    setUp(sockets[0]!, "h");
+    person(sockets[0]!, "Please mail");
+    sockets[0]!.closed(1006);
+    await waits(0);
+    setUp(sockets[1]!);
+    await waits(SETTLE);
+    person(sockets[1]!, " Anna.");
+    asks(sockets[1]!, "t");
+    await waits(SETTLE);
+    assert.deepEqual(without(await heard(), "ready", "user_hearing"), [
+      { type: "user_input", text: "Please mail Anna." },
+      { type: "tool_call", call_id: "t", name: "ask_athena", arguments: "{}" },
+    ]);
+  });
 });
 
 test("a lost connection ends open requests and replies, not the call", async (t) => {
   const { sockets, heard, sends, waits, end } = await called(t);
   const [first] = sockets as [VendorSocket];
   setUp(first, "h");
-  person(first, "Rain?", { finished: true });
+  person(first, "Rain?");
   asks(first, "t");
   model(first, sound);
+  await waits(SETTLE);
   await heard();
   first.closed(1006);
   assert.deepEqual(await heard(), [
@@ -369,7 +518,9 @@ test("a call does not go on without a handle, nor try new connections forever", 
     const { sockets, end, waits } = await called(t);
     setUp(sockets[0]!, "h");
     sockets[0]!.closed(1006);
-    for (let i = 0; i < 40 && !end.error; i++) await waits(5000);
+    for (let waited = 0; waited < 14_000; waited += 1000) await waits(1000);
+    assert.equal(end.error, undefined);
+    await waits(1000);
     assert.equal(end.error?.code, "unreachable");
     assert.ok(sockets.every(({ readyState }) => readyState === 3));
   });

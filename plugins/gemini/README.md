@@ -24,7 +24,7 @@ Some jobs, such as making pictures, may need the paid tier.
 
 Choose a Gemini Live model available to this key. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
 
-Google ends a connection sooner than a long call. Athena then goes on in a new one, for which Google keeps what was said in the call for up to 24 hours. A request that is still being worked on at that moment is cancelled, and you may have to ask again.
+Google may end a connection during a longer call, and Athena then goes on in a new one. To make that possible, Google keeps the conversation of every call, with its audio, [for up to 24 hours](https://ai.google.dev/gemini-api/docs/zdr). Athena finishes a request it is still working on at that moment and shows the result in the chat, but may not mention it in the call.
 
 ### Cost and data
 

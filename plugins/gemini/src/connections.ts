@@ -1,7 +1,9 @@
 /** A connection that never came to be set up is tried again after this. */
 const PAUSE_MS = 1000;
 /** How long a new connection may take until it is set up. */
-const SETUP_MS = 10_000;
+const SETUP_MS = 5000;
+/** How long the person may be left in silence, whatever is tried. */
+const GAP_MS = 15_000;
 /** The longest call needs two or three. A vendor that ends each one at once
  * is not asked forever. */
 const MOST_CHANGES = 6;
@@ -26,6 +28,7 @@ export class Connections extends EventTarget {
   #settled = false;
   #changes = 0;
   #timer?: ReturnType<typeof setTimeout>;
+  #gap?: ReturnType<typeof setTimeout>;
 
   constructor(
     readonly connect: () => WebSocket,
@@ -43,6 +46,8 @@ export class Connections extends EventTarget {
   /** The vendor took the setup of this connection. */
   settled() {
     clearTimeout(this.#timer);
+    clearTimeout(this.#gap);
+    this.#gap = undefined;
     this.#settled = true;
   }
   /** Leaves this connection for a new one before the vendor ends it. The old
@@ -52,6 +57,7 @@ export class Connections extends EventTarget {
   }
   close() {
     this.readyState = 3;
+    clearTimeout(this.#gap);
     this.#drop();
   }
 
@@ -88,13 +94,11 @@ export class Connections extends EventTarget {
   #lost(code: number, reason = "") {
     const pause = this.#settled ? 0 : PAUSE_MS;
     this.#drop();
-    if (this.#changes >= MOST_CHANGES || !this.owner.resume()) {
-      void this.owner.ended(code).then(() => {
-        this.readyState = 3;
-        this.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
-      });
-      return;
-    }
+    if (this.#changes >= MOST_CHANGES || !this.owner.resume()) return this.#over(code, reason);
+    this.#gap ??= setTimeout(() => {
+      this.#drop();
+      this.#over(1006);
+    }, GAP_MS);
     this.#changes++;
     this.#settled = false;
     this.#timer = setTimeout(() => {
@@ -105,5 +109,12 @@ export class Connections extends EventTarget {
         this.#lost(1006);
       }
     }, pause);
+  }
+  #over(code: number, reason = "") {
+    clearTimeout(this.#gap);
+    void this.owner.ended(code).then(() => {
+      this.readyState = 3;
+      this.dispatchEvent(Object.assign(new Event("close"), { code, reason }));
+    });
   }
 }

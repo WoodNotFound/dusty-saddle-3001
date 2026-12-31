@@ -182,11 +182,13 @@ test("a turn that could not be put into words starts no task, and the model can 
       assert.deepEqual(h.outputs(), { t: UNCONFIRMED, u: UNCONFIRMED });
       assert.equal(h.answers().length, 1);
       // A model that only tries again is not asked for ever.
-      h.created("r2");
-      h.asks("r2", "v");
-      h.done("r2");
-      assert.equal(h.outputs().v, UNCONFIRMED);
-      assert.equal(h.answers().length, 1);
+      for (let i = 0; i < 9; i++) {
+        h.created("again" + i);
+        h.asks("again" + i, "v" + i);
+        h.done("again" + i);
+        assert.equal(h.outputs()["v" + i], UNCONFIRMED);
+      }
+      assert.ok(h.answers().length <= 3);
       assert.deepEqual(h.calls(), []);
       h.turn("b", ["w"]);
       assert.deepEqual(h.inputs(), ["b"]);
@@ -277,7 +279,8 @@ test("an answer refused because a response is running is asked for after it", ()
   }
 });
 
-test("an answer refused for another reason does not stop the next one", () => {
+test("an answer refused for another reason does not stop the next one", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const h = call();
   h.turn("a", ["t"], ["u"]);
   h.turn("b", ["v"]);
@@ -286,6 +289,7 @@ test("an answer refused for another reason does not stop the next one", () => {
   assert.equal(h.answers().length, 1);
   h.result("t");
   h.result("u");
+  t.mock.timers.tick(3000);
   assert.equal(h.answers().length, 2);
 });
 
@@ -366,6 +370,281 @@ test("a vendor that only refuses is not asked without end", (t) => {
     assert.equal(h.answers().length, i + 1);
   }
   assert.throws(refuse, { code: "refused" });
+});
+
+const LIMITED = { code: "rate_limit_exceeded" };
+
+test("a request that follows from an older result is not taken for the newest words", () => {
+  const h = call();
+  h.turn("find a table, then book it", ["find"]);
+  h.turn("forget the booking");
+  h.result("find");
+  h.created("chain");
+  h.asks("chain", "book");
+  h.done("chain");
+  assert.deepEqual(h.calls(), ["find"]);
+  assert.equal(h.outputs().book, UNCONFIRMED);
+  assert.equal(h.answers().length, 2, "no other response is coming, so the model has to speak");
+  // Nor when a newer request is still running, with one of its results in.
+  const mixed = call();
+  mixed.turn("a", ["old"]);
+  mixed.turn("b", ["quick"], ["slow"]);
+  mixed.result("quick");
+  mixed.result("old");
+  mixed.created("chain");
+  mixed.asks("chain", "more");
+  mixed.done("chain");
+  assert.deepEqual(mixed.calls(), ["old", "quick", "slow"]);
+  // While nothing else was said, one request may well follow from another.
+  const plain = call();
+  plain.turn("find a table, then book it", ["find"]);
+  plain.result("find");
+  plain.created("chain");
+  plain.asks("chain", "book");
+  plain.done("chain");
+  assert.deepEqual(plain.calls(), ["find", "book"]);
+});
+
+test("a result is not lost when the answer to it fails", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = call();
+  h.turn("a", ["t"]);
+  h.result("t");
+  h.takes("t");
+  h.created("bad");
+  h.done("bad", "failed", LIMITED);
+  assert.equal(h.answers().length, 1, "a limit needs a moment to pass");
+  t.mock.timers.tick(3000);
+  assert.equal(h.answers().length, 2);
+  h.created("worse");
+  h.done("worse", "failed", LIMITED);
+  t.mock.timers.tick(600_000);
+  assert.equal(h.answers().length, 2);
+  // The next turn that gets no response of its own gives it another chance.
+  h.starts("noise");
+  h.stops("noise");
+  t.mock.timers.tick(3000);
+  assert.equal(h.answers().length, 3);
+  h.created("good");
+  h.done("good");
+  t.mock.timers.tick(600_000);
+  assert.equal(h.answers().length, 3);
+});
+
+test("a question whose response fails is asked for once more", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = call();
+  h.starts("a");
+  h.stops("a");
+  h.heard("a", "a");
+  h.created("bad");
+  h.done("bad", "failed", LIMITED);
+  t.mock.timers.tick(3000);
+  assert.equal(h.answers().length, 1);
+  h.created("good");
+  h.asks("good", "t");
+  h.done("good");
+  assert.deepEqual(h.calls(), ["t"]);
+  t.mock.timers.tick(600_000);
+  assert.equal(h.answers().length, 1);
+});
+
+test("an answer cut off by a noise nobody responds to is asked for again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const responds of [false, true]) {
+    const h = call();
+    h.turn("a", ["t"]);
+    h.result("t");
+    h.takes("t");
+    h.created("answer");
+    h.starts("noise");
+    h.done("answer", "cancelled");
+    h.stops("noise");
+    if (responds) {
+      h.created("own");
+      h.done("own");
+    }
+    t.mock.timers.tick(600_000);
+    assert.equal(h.answers().length, responds ? 1 : 2);
+  }
+});
+
+test("a call whose transcript never comes gets its output though nobody speaks again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = call();
+  h.starts("a");
+  h.stops("a");
+  h.created("r");
+  h.asks("r", "t");
+  h.done("r");
+  t.mock.timers.tick(5000);
+  assert.deepEqual(h.outputs(), { t: UNCONFIRMED });
+  assert.equal(h.answers().length, 1);
+});
+
+test("a second goodbye is not handed on", () => {
+  const h = call();
+  h.turn("a", ["bye", "end_call"], ["again", "end_call"]);
+  assert.deepEqual(h.calls(), ["bye"]);
+  assert.deepEqual(JSON.parse(h.outputs().again), { error: "already_ending" });
+});
+
+test("a request the host cannot take is an error for the model", () => {
+  const h = call();
+  h.starts("a");
+  h.stops("a");
+  h.heard("a", "a");
+  h.created("r");
+  const long = JSON.stringify({ request: "\u67e5".repeat(1400) });
+  h.says("response.function_call_arguments.done", {
+    response_id: "r",
+    call_id: "long",
+    name: "ask_athena",
+    arguments: long,
+  });
+  for (let i = 0; i < 17; i++) h.asks("r", "t" + i);
+  h.done("r");
+  assert.equal(h.calls().length, 16);
+  assert.deepEqual(JSON.parse(h.outputs().long), { error: "arguments_too_long" });
+  assert.deepEqual(JSON.parse(h.outputs().t16), { error: "too_many_calls" });
+});
+
+test("a turn that fails counts once, however many errors it brings", () => {
+  const h = call();
+  const fail = (id: string) => {
+    h.starts(id);
+    h.stops(id);
+    h.says("error", { error: LIMITED });
+    h.created("r" + id);
+    h.done("r" + id, "failed", LIMITED);
+  };
+  for (let i = 0; i < 8; i++) fail("t" + i);
+  assert.throws(() => fail("t8"), { code: "quota" });
+});
+
+test("a transcript that is still being written is not the request", () => {
+  const h = call();
+  const heard = (transcript: string, status: string) =>
+    h.says("conversation.item.input_audio_transcription.completed", {
+      item_id: "a",
+      transcript,
+      status,
+    });
+  h.starts("a");
+  heard("What's the", "in_progress");
+  h.stops("a");
+  h.created("r");
+  h.asks("r", "t");
+  h.done("r");
+  heard("What's the weather", "in_progress");
+  assert.deepEqual(h.inputs(), []);
+  heard("What's the weather in Paris?", "completed");
+  assert.deepEqual(h.inputs(), ["What's the weather in Paris?"]);
+  assert.deepEqual(h.calls(), ["t"]);
+});
+
+test("a response that begins before the vendor reports the end of the speech", () => {
+  const h = call();
+  h.turn("a", ["first"]);
+  h.starts("b");
+  h.created("r");
+  h.stops("b");
+  h.heard("b", "b");
+  h.asks("r", "t");
+  h.done("r");
+  assert.deepEqual(h.calls(), ["first", "t"], "it responds to what was just said");
+  h.result("t");
+  assert.equal(h.answers().length, 1, "no other response is waited for");
+});
+
+test("speech that goes on in the same turn replaces the response to its first half", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = call();
+  h.starts("a");
+  h.says("input_audio_buffer.speech_stopped", { item_id: "a" });
+  h.created("half");
+  h.starts("a");
+  h.says("input_audio_buffer.speech_stopped", { item_id: "a" });
+  h.created("whole");
+  h.says("input_audio_buffer.committed", { item_id: "a" });
+  h.heard("a", "a");
+  h.asks("whole", "t");
+  h.done("whole");
+  assert.deepEqual(h.calls(), ["t"]);
+  t.mock.timers.tick(600_000);
+  assert.equal(h.answers().length, 0);
+});
+
+test("our request that crosses with new words lets nothing be done in their name", () => {
+  const h = call();
+  h.turn("a", ["old"]);
+  h.result("old");
+  h.starts("b");
+  // Ours or the vendor's own: nothing tells.
+  h.created("r");
+  h.asks("r", "t");
+  h.done("r");
+  h.stops("b");
+  h.heard("b", "b");
+  assert.deepEqual(h.calls(), ["old"]);
+  assert.equal(h.outputs().t, UNCONFIRMED);
+});
+
+test("a response cut off without a word of its end does not block what follows", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = call();
+  h.turn("a", ["slow"]);
+  h.created("cut");
+  h.asks("cut", "u");
+  h.starts("b");
+  h.stops("b");
+  assert.equal(h.outputs().u, UNCONFIRMED);
+  h.result("slow");
+  t.mock.timers.tick(3000);
+  assert.equal(h.answers().length, 1);
+  // Its end may still come, and ends nothing else.
+  h.created("answer");
+  h.done("cut", "cancelled");
+  h.done("answer");
+  t.mock.timers.tick(600_000);
+  assert.equal(h.answers().length, 1);
+});
+
+test("a request that may come from words nobody could make out is confirmed first", () => {
+  const h = call();
+  h.turn("a", ["old"]);
+  h.starts("unheard");
+  h.stops("unheard");
+  h.created("r");
+  h.asks("r", "t");
+  h.done("r");
+  h.unheard("unheard");
+  h.created("again");
+  h.result("old");
+  h.asks("again", "u");
+  h.done("again");
+  assert.equal(h.answers().length, 2, "about the older result and the refused request");
+  h.created("both");
+  h.asks("both", "more");
+  h.done("both");
+  assert.deepEqual(h.calls(), ["old"]);
+  assert.equal(h.outputs().more, UNCONFIRMED);
+});
+
+test("so is one that may come from words the vendor did not respond to", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = call();
+  h.turn("a", ["old"]);
+  h.starts("b");
+  h.stops("b");
+  h.heard("b", "");
+  h.result("old");
+  t.mock.timers.tick(3000);
+  assert.equal(h.answers().length, 1);
+  h.created("r");
+  h.asks("r", "t");
+  h.done("r");
+  assert.deepEqual(h.calls(), ["old"]);
 });
 
 test("a sentence is not lost when the person goes on before its transcript comes", () => {

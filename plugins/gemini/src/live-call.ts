@@ -16,6 +16,9 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 /** What a person says is whole when nothing more was written for this long
  * after the model began to answer it. */
 const SETTLE_MS = 400;
+/** Words the model does not answer, as it had already done so or stays silent,
+ * are confirmed after this long without another. */
+const LATE_MS = 4000;
 /** The longest a request of the model is held for the words it answers. */
 const HOLD_MS = 1000;
 /** Kept of the time the vendor leaves before it ends a connection. */
@@ -39,12 +42,10 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
     ? undefined
     : ACCENTS[session.voice.split("-").at(-1)!];
   const playing = new Set<number>();
-  /** With the host, by id. */
-  const pending = new Map<string, string>();
+  /** With the host, by id, and what `said` was then. */
+  const pending = new Map<string, { name: string; said: number }>();
   /** Not yet with the host: the words they answer are not whole. */
   const waiting = new Map<string, Extract<LiveEvent, { type: "tool_call" }>>();
-  /** Held when the person cut in, and not cancelled by the vendor so far. */
-  const cut = new Map<string, string>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   let channel: Channel;
   let index = 0;
@@ -53,21 +54,26 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
   /** This connection is set up. */
   let connected = false;
   let handle = "";
-  let leaving = false;
+  /** The handle has all that was said, asked and answered so far. */
+  let covered = false;
+  let leaving: ReturnType<typeof setTimeout> | undefined;
   let failure: SpeechFailure | undefined;
 
   let words = "";
+  /** The vendor's guess at words that are still to come. */
+  let guess = "";
   /** Nothing was added to `words` for `SETTLE_MS`. */
   let whole = false;
-  /** The model has begun to answer, so the person has ended. */
-  let reacted = false;
-  /** The latest confirmed words are those of the turn that is going on. */
-  let current = false;
-  /** Any words were confirmed in this call. */
-  let asked = false;
-  /** The person spoke since, and the words are not here yet. */
-  let unheard = false;
+  /** What the model has made of `words`: it begins when the person has ended. */
+  let reaction: "none" | "going" | "over" = "none";
+  /** Whether a tool call without words of its own is for the latest confirmed
+   * ones. Open: yes, in the turn that answers them. Held: if no other words
+   * come in time, after a result for them or while nothing has answered them. */
+  let latest: "open" | "held" | "done" = "done";
+  /** Goes up whenever the person speaks. */
+  let said = 0;
   let quiet: ReturnType<typeof setTimeout> | undefined;
+  let late: ReturnType<typeof setTimeout> | undefined;
   let hold: ReturnType<typeof setTimeout> | undefined;
 
   function later(ms: number, act: () => void) {
@@ -94,33 +100,59 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
   // answer to it. The host takes the latest confirmed words as the request.
   function confirm() {
     stop(quiet);
+    stop(late);
     channel.emit({ type: "user_input", text: words.trim() });
-    words = "";
-    whole = reacted = unheard = false;
-    asked = current = true;
+    words = guess = "";
+    whole = false;
+    said++;
+    latest = ({ none: "held", going: "open", over: "done" } as const)[reaction];
+    reaction = "none";
     release();
   }
   function confirmWhole() {
-    if (whole && reacted && words.trim()) confirm();
+    if (whole && reaction !== "none" && words) confirm();
+  }
+  function hear(text: string, preview: string) {
+    // A full stop may come alone, after its sentence was confirmed.
+    if (words || /[\p{L}\p{N}]/u.test(text)) words += text;
+    if (words.length > 32000) throw new SpeechError("refused");
+    guess = preview;
+    if (preview) spoke();
+    whole = covered = false;
+    stop(quiet);
+    stop(late);
+    if (words) {
+      quiet = later(SETTLE_MS, () => {
+        whole = true;
+        confirmWhole();
+      });
+      late = later(LATE_MS, confirm);
+    }
+    channel.emit({ type: "user_hearing", final: words, nonfinal: preview });
+  }
+  function spoke() {
+    said++;
+    latest = "done";
   }
   function release() {
     stop(hold);
     hold = undefined;
     for (const request of waiting.values()) {
-      pending.set(request.call_id, request.name);
+      pending.set(request.call_id, { name: request.name, said });
       channel.emit(request);
     }
     waiting.clear();
   }
-  /** No more waiting: the words so far, those of the request before, as the
-   * model may ask again for the same one, or none at all. */
-  function expire() {
+  function refuse(error: string) {
+    stop(hold);
     hold = undefined;
-    if (words.trim()) return confirm();
-    if (asked && !unheard) return release();
-    for (const { call_id, name } of waiting.values())
-      answer(call_id, name, { error: "The request was not heard. Ask the caller to repeat it." });
+    for (const { call_id, name } of waiting.values()) answer(call_id, name, { error });
     waiting.clear();
+  }
+  function expire() {
+    if (words) confirm();
+    else if (latest === "held") release();
+    else refuse("The request was not heard. Ask the caller to repeat it.");
   }
   function interrupted() {
     for (const output_index of playing) {
@@ -129,19 +161,9 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
     }
     playing.clear();
     output = undefined;
-    reacted = current = false;
-    unheard = true;
-    stop(hold);
-    hold = undefined;
-    // The vendor cancels some of these itself, in a message of its own.
-    for (const { call_id, name } of waiting.values()) {
-      cut.set(call_id, name);
-      later(HOLD_MS, () => {
-        if (cut.delete(call_id))
-          answer(call_id, name, { error: "Not done: the caller spoke again." });
-      });
-    }
-    waiting.clear();
+    reaction = "none";
+    spoke();
+    refuse("Not done: the caller spoke again.");
   }
   function ask(value: unknown) {
     const call = record(value),
@@ -173,25 +195,32 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
     output = undefined;
   }
 
+  /** Before the vendor ends the connection, and when nothing is lost by it. */
+  function leave() {
+    const busy = playing.size || pending.size || waiting.size || words || guess;
+    if (leaving && covered && !busy) connections.renew();
+  }
   /** The vendor does not say that a handle carries open requests, only that
-   * resuming during one loses data. So they end with their connection. */
+   * resuming during one loses data. So they end with their connection. What the
+   * person has said so far waits for the rest of it. */
   function resume() {
-    connected = leaving = false;
+    connected = false;
+    stop(leaving);
+    leaving = undefined;
     if (!ready || !handle) return false;
-    for (const timer of timers) clearTimeout(timer);
-    timers.clear();
+    stop(hold);
     hold = undefined;
     waiting.clear();
-    cut.clear();
     try {
-      if (words.trim()) confirm();
       for (const call_id of pending.keys()) channel.emit({ type: "tool_cancel", call_id });
       pending.clear();
       end();
     } catch {
       return false;
     }
-    reacted = current = unheard = false;
+    reaction = "none";
+    latest = "done";
+    guess = "";
     return true;
   }
 
@@ -246,52 +275,40 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
       }
       if (!connected) return;
       if (event.goAway && !leaving) {
-        leaving = true;
         const left = Number.parseFloat(text(record(event.goAway).timeLeft)) * 1000 || 0;
-        later(Math.max(0, left - LEAVE_MS), () => {
+        leaving = later(Math.max(0, left - LEAVE_MS), () => {
           if (handle) connections.renew();
         });
+        return leave();
       }
-      const update = record(event.sessionResumptionUpdate);
-      if (update.resumable === true && text(update.newHandle)) {
-        handle = text(update.newHandle);
-        // Nothing is lost now. Later the model may be speaking again.
-        if (leaving && !pending.size && !waiting.size) return connections.renew();
+      if (event.sessionResumptionUpdate) {
+        const { resumable, newHandle } = record(event.sessionResumptionUpdate);
+        covered = resumable === true && text(newHandle) !== "";
+        if (covered) handle = text(newHandle);
+        return leave();
       }
       const ids = record(event.toolCallCancellation).ids;
       if (Array.isArray(ids))
         for (const call_id of ids) {
           waiting.delete(call_id);
-          cut.delete(call_id);
           if (pending.delete(call_id)) emit({ type: "tool_cancel", call_id });
         }
       const content = record(event.serverContent);
       if (content.interrupted) interrupted();
-      const input = record(content.inputTranscription);
-      const heard = text(input.text);
+      const heard = text(record(content.inputTranscription).text);
       const preview = text(record(content.interimInputTranscription).text);
-      if (heard) {
-        words += heard;
-        whole = false;
-        stop(quiet);
-        quiet = later(SETTLE_MS, () => {
-          whole = true;
-          confirmWhole();
-        });
-      }
-      if (words.length > 32000) throw new SpeechError("refused");
-      if (preview) unheard = true;
-      if (heard || preview) emit({ type: "user_hearing", final: words, nonfinal: preview });
-      if (input.finished === true && words.trim()) confirm();
+      if (heard || preview) hear(heard, preview);
 
       const parts = record(content.modelTurn).parts;
       const transcript = text(record(content.outputTranscription).text);
       const requests = record(event.toolCall).functionCalls;
       if (Array.isArray(requests)) requests.forEach(ask);
-      if (parts || transcript || waiting.size || content.turnComplete) reacted = true;
+      if (parts || transcript || requests) covered = false;
+      // What more it says in a turn that has its words is no answer to others.
+      if (waiting.size || ((parts || transcript) && latest !== "open")) reaction = "going";
       confirmWhole();
       if (waiting.size) {
-        if (current && !words && !unheard) release();
+        if (latest === "open" && !words) release();
         else hold ??= later(HOLD_MS, expire);
       }
       if (Array.isArray(parts))
@@ -302,13 +319,16 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
             emit({ type: "agent_output_audio", output_index: start(), audio });
         }
       if (transcript) emit({ type: "agent_output_text", output_index: start(), text: transcript });
-      if (content.turnComplete === true) {
-        end();
-        if (content.interactionStatus !== "IN_PROGRESS") current = false;
+      // Neither is an answer to words by itself: it may close a reply that the
+      // person cut, or one from before they spoke.
+      if (content.turnComplete || content.generationComplete) {
+        if (!words && !waiting.size) reaction = "none";
       }
-      // What the person says after this is not what the model just answered.
-      if ((content.turnComplete || content.generationComplete) && !words && !waiting.size)
-        reacted = false;
+      if (content.turnComplete) {
+        end();
+        if (reaction === "going") reaction = "over";
+        if (latest === "open") latest = "done";
+      }
     },
     write(frame, { send }) {
       if (frame.type === "audio") {
@@ -324,13 +344,15 @@ export function geminiCall(connect: () => WebSocket, session: Session, check: ()
       }
       if (frame.type === "position") {
         if (frame.done) playing.delete(frame.output_index);
-        return;
+        return leave();
       }
       const id = frame.call_id;
-      const name = pending.get(id);
-      if (!name) return;
+      const call = pending.get(id);
+      if (!call) return;
       pending.delete(id);
-      answer(id, name, "result" in frame ? { result: frame.result } : { error: frame.error });
+      covered = false;
+      if (call.said === said) latest = "held";
+      answer(id, call.name, "result" in frame ? { result: frame.result } : { error: frame.error });
     },
     stop: ({ send }) => send({ realtimeInput: { audioStreamEnd: true } }),
     dispose() {
