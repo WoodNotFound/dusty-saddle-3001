@@ -1,7 +1,7 @@
 /**
  * Runs code of a stranger in a process of its own. That it went well is only what the
- * process says over its channel, with a word it got before that code was there: not how
- * it ended, and nothing it printed.
+ * process says over its channel, with a word it got before that code was there, and nothing
+ * it printed. One that runs tests has to end well after that too, as under `node --test`.
  *
  * This is no jail. The code has the rights of whoever starts it, and one that looks for
  * the word in its own memory finds it. So nothing secret may be where this runs, and
@@ -97,12 +97,27 @@ function answerOf(
   const token = randomUUID();
   child.on("message", (message: { token?: unknown; result?: unknown; error?: unknown } | null) => {
     if (message?.token !== token) return;
-    if (message.error === undefined) resolve(message.result);
-    else reject(new Error(shown(String(message.error))));
+    if (message.error !== undefined) reject(new Error(shown(String(message.error))));
+    else {
+      result = { is: message.result };
+      settle();
+    }
   });
   child.on("error", reject);
+  let result: { is: unknown } | undefined;
+  let end: number | NodeJS.Signals | undefined;
+  /** Either of the two may come first. */
+  const settle = () => {
+    if (!result || (task.kind === "test" && end === undefined)) return;
+    if (!end) resolve(result.is);
+    else reject(new Error(`it ended with ${end}, though its tests passed`));
+  };
+  child.on("exit", (code, signal) => {
+    end = code ?? signal!;
+    settle();
+  });
   // It comes after the last message, also when the process ends.
-  child.on("disconnect", () => reject(new Error("it ended before it was done")));
+  child.on("disconnect", () => result ?? reject(new Error("it ended before it was done")));
   const late = setTimeout(
     () => reject(new Error(`it was not done after ${timeout / 1000} seconds`)),
     timeout,

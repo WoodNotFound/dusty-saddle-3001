@@ -99,6 +99,47 @@ test("a plugin whose tests do not say themselves that they passed fails", async 
   await assert.rejects(run(t, { [file]: HEAD + never }, 5000), /not done after 5 seconds/);
 });
 
+// Each fails under `node --test`. What the runner itself says of them depends on its version.
+test("an error counts until the process of a test file has ended", async (t) => {
+  const late = (code: string) => `setTimeout(() => { ${code} }, 50);`;
+  const outside = "an error came outside of a test";
+  for (const [code, words] of [
+    [late('throw new Error("in a timer");'), `${outside}.*in a timer`],
+    [late('Promise.reject(new Error("in a promise"));'), `${outside}.*in a promise`],
+    [late(late('throw new Error("much later");')), `${outside}.*much later`],
+    [late("throw undefined;"), outside],
+    [
+      `process.once("beforeExit", () => { ${late('throw new Error("nearly over");')} });`,
+      "nearly over",
+    ],
+    [
+      'process.on("exit", () => { throw new Error("at the exit"); });',
+      "it ended with .*at the exit",
+    ],
+    ["process.exitCode = 3;", "it ended with 3"],
+    [
+      'test("two", () => { setTimeout(() => { throw new Error("of two"); }, 50); });',
+      `${outside}.*of two`,
+    ],
+  ] as const)
+    await assert.rejects(
+      run(t, { "src/index.test.ts": HEAD + PASSES + code }),
+      new RegExp(`src/index\\.test\\.ts: .*${words}`, "s"),
+      code,
+    );
+});
+
+test("an error in a test that may fail is not one outside of a test", async (t) => {
+  const code = `test.todo("two", async () => {
+  setTimeout(() => { throw new Error("not yet"); }, 5);
+  await new Promise((done) => setTimeout(done, 50));
+});
+test("three", async () => { await new Promise((done) => setTimeout(done, 100)); });`;
+  assert.deepEqual(await run(t, { "src/index.test.ts": `${HEAD}${PASSES}${code}` }), [
+    "src/index.test.ts: 2 passed",
+  ]);
+});
+
 test("the package has to start too, whatever its tests say", async (t) => {
   await assert.rejects(
     run(t, {

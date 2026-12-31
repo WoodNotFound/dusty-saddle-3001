@@ -43,6 +43,7 @@ const DO: { [K in keyof Answers]: (task: Extract<Task, { kind: K }>) => Promise<
   },
   async test({ file }) {
     process.setSourceMapsEnabled(true);
+    const uncaught = watchErrors();
     let summary: {
       success: boolean;
       counts: Record<"tests" | "passed" | "skipped" | "todo", number>;
@@ -58,22 +59,54 @@ const DO: { [K in keyof Answers]: (task: Extract<Task, { kind: K }>) => Promise<
     results.on("test:pass", ({ name }) => (isEmpty ||= name === file));
     // A hook of the whole file that fails has that name too, and the summary leaves it out.
     let isBroken = false;
-    results.on("test:fail", ({ name }) => (isBroken ||= name === file));
+    results.on("test:fail", ({ name, details }) => {
+      if (name === file) isBroken = true;
+      // It came in a test, which may be one that is allowed to fail.
+      else uncaught.errors.delete((details.error as Error).cause);
+    });
     for await (const text of results.compose(spec)) process.stdout.write(text);
+    // An error that ended the file is thrown once more. It is loaded already, so nothing
+    // runs again.
+    await load(file);
+    await nothingLeft();
     const { success, counts } = summary!;
     const { tests, passed, skipped, todo } = counts;
     const failed = tests - passed - skipped - todo;
-    if (!success || isBroken)
-      throw new Error(
-        failed ? `${failed} of ${tests} tests failed` : "an error came outside of a test",
-      );
-    // The runner says nothing of an error that came once there was a test. It is loaded
-    // already, so nothing runs again: this only throws what it threw.
-    await load(file);
+    if (failed) throw new Error(`${failed} of ${tests} tests failed`);
+    for (const error of uncaught.errors) console.error(error);
+    if (!success || isBroken || uncaught.errors.size)
+      throw new Error("an error came outside of a test");
+    uncaught.isLate = true;
     if (!passed || isEmpty) throw new Error("no test passed: there has to be one");
     return { passed };
   },
 };
+
+/**
+ * Every error that nobody caught, whatever else listens. What the runner of Node says of one
+ * depends on its version: that of 24.23 counts it for a test that it never reports.
+ */
+function watchErrors() {
+  const uncaught = { errors: new Set<unknown>(), isLate: false };
+  const add = (error: unknown) => {
+    uncaught.errors.add(error);
+    // The answer is on its way already, and child.mts looks at this as well.
+    if (!uncaught.isLate) return;
+    console.error(error);
+    process.exitCode = 1;
+  };
+  process.on("uncaughtExceptionMonitor", add);
+  process.on("unhandledRejection", add);
+  return uncaught;
+}
+
+/** Waits until this process would end by itself. */
+async function nothingLeft(): Promise<void> {
+  const end = once(process, "beforeExit");
+  // Node says it again only when something happened since the last time.
+  setImmediate(() => {});
+  await end;
+}
 
 export async function main(): Promise<void> {
   if (!process.send) {
