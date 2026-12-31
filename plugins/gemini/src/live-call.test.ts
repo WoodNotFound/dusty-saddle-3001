@@ -15,6 +15,18 @@ const LATE = 4000;
 const played = (output_index: number) =>
   ({ type: "position", output_index, played_s: 1, done: true }) as const;
 
+/** The plugin with a vendor that is asked by `answer` and called by `sockets`. */
+function plugged(answer: (request: VendorRequest) => Response | Promise<Response>) {
+  const { sockets, webSocket } = vendorSockets();
+  const { api, account } = harness({
+    secrets: { apiKey: KEY },
+    keyOrigin: "https://generativelanguage.googleapis.com",
+    webSocket,
+    answer,
+  });
+  return { sockets, account, provider: createGeminiProvider(api) };
+}
+
 /** A call with the clock in the test's hands, and all it has emitted. */
 async function called(
   t: TestContext,
@@ -26,18 +38,14 @@ async function called(
   } = {},
 ) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { sockets, webSocket } = vendorSockets();
-  const { api, account } = harness({
-    secrets: { apiKey: KEY },
-    keyOrigin: "https://generativelanguage.googleapis.com",
-    webSocket,
-    answer: options.answer ?? (() => assert.fail("nothing is to be asked")),
-  });
+  const { sockets, account, provider } = plugged(
+    options.answer ?? (() => assert.fail("nothing is to be asked")),
+  );
   const { session, abort, send } = caller(
     options.model ?? "gemini-4-live",
     options.voice ?? "Kore",
   );
-  const stream = await createGeminiProvider(api).liveCall!({
+  const stream = await provider.liveCall!({
     ...session,
     languages: options.languages ?? session.languages,
     account,
@@ -146,28 +154,42 @@ test("a preset voice speaks the person's first language, and nothing is asked fo
   }
 });
 
-test("another voice speaks with its own accent, which is asked for by its name", async (t) => {
-  const asked: string[] = [];
-  const answer = ({ url }: VendorRequest) => {
+const LIBRARY = [
+  { id: "Elinor Ash", display_name: "Elinor Ash", language_code: "en-US" },
+  { id: "Elinor", display_name: "Elinor", language_code: "en-GB", accent: "British" },
+  { id: "Lin", display_name: "Lin", language_code: "cmn-CN" },
+  { id: "Odd", display_name: "Odd", language_code: "not a language" },
+  { id: "Ngozi", display_name: "Storyteller", description: "Calm.", language_code: "en-NG" },
+  { id: "Plain", display_name: "Plain" },
+];
+/** The vendor's list. As documented, it is searched by the name a voice is shown
+ * with and by its description, not by its id. */
+const library = (asked: string[], voices: Record<string, string>[] = LIBRARY) =>
+  (({ url }) => {
     const { pathname, searchParams } = new URL(url);
-    asked.push(pathname + (searchParams.get("search") ?? ""));
+    const search = searchParams.get("search");
+    asked.push(pathname + (search ?? ""));
     if (pathname.endsWith("/voices/voice_abc"))
       return Response.json({ id: "voice_abc", type: "replicated", language_code: "ja-JP" });
+    const words = (search ?? "").toLowerCase();
     return Response.json({
-      voices: [
-        { id: "Elinor Ash", language_code: "en-US" },
-        { id: "Elinor", language_code: "en-GB", accent: "British" },
-        { id: "Lin", language_code: "cmn-CN" },
-        { id: "Odd", language_code: "not a language" },
-      ],
+      voices: voices.filter(({ display_name, description }) =>
+        `${display_name}\n${description}`.toLowerCase().includes(words),
+      ),
     });
-  };
+  }) satisfies (request: VendorRequest) => Response;
+
+test("another voice speaks with its own accent, which is asked for by its name", async (t) => {
+  const asked: string[] = [];
+  const answer = library(asked);
   for (const [voice, code] of [
     ["Elinor", "en-GB"],
     ["Lin", "zh-Hans"],
     // Of these nothing is known, so they speak the person's language.
     ["Odd", "fr"],
     ["Gone", "fr"],
+    // The search does not find it, as it is shown with another name.
+    ["Ngozi", "fr"],
   ] as const) {
     const config = await speech(t, { voice, languages: ["fr-FR"], answer });
     assert.deepEqual(config, {
@@ -190,6 +212,81 @@ test("another voice speaks with its own accent, which is asked for by its name",
     (await speech(t, { voice: "Elinor", languages: ["fr-FR"], answer: refused })).languageCode,
     "fr",
   );
+});
+
+test("the accents in a list that was read are remembered for that account", async () => {
+  const many = Array.from({ length: 5000 }, (_, at) => ({ id: `v${at}`, display_name: `v${at}` }));
+  for (const [voices, voice, code, searches] of [
+    [LIBRARY, "Ngozi", "en-NG", 0],
+    // It has no accent, and there is no need to ask again.
+    [LIBRARY, "Plain", "fr", 0],
+    // Not without end: the first are forgotten.
+    [[...LIBRARY, ...many], "Elinor", "en-GB", 1],
+  ] as const)
+    for (const job of ["liveCall", "speak"] as const) {
+      const asked: string[] = [];
+      const { provider, account, sockets } = plugged(library(asked, [...voices]));
+      const calls = async (whose: typeof account) => {
+        const { session, abort } = caller("gemini-4-live", voice);
+        await provider.liveCall!({ ...session, languages: ["fr-FR"], account: whose });
+        const socket = sockets.at(-1)!;
+        socket.open();
+        abort.abort();
+        return socket.said[0].setup.generationConfig.speechConfig.languageCode;
+      };
+      const { signal } = new AbortController();
+      await provider.voices!({ account, signal, model: "gemini-4-live", job });
+      asked.length = 0;
+      assert.equal(await calls(account), code);
+      assert.equal(asked.length, searches);
+      // What was asked once is remembered as well.
+      assert.equal(await calls(account), code);
+      assert.equal(asked.length, searches);
+      await calls({ ...account });
+      assert.equal(asked.length, searches + 1);
+    }
+});
+
+/** A vendor that answers only once it is no longer waited for. */
+const silent = ({ signal }: VendorRequest) =>
+  new Promise<Response>((_, reject) =>
+    signal!.addEventListener("abort", () => reject(signal!.reason)),
+  );
+
+test("a call waits three seconds for the accent of its voice, then does without", async (t) => {
+  const limits: { ms: number; end: () => void }[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const limit = new AbortController();
+    limits.push({ ms, end: () => limit.abort(new DOMException("late", "TimeoutError")) });
+    return limit.signal;
+  });
+  const { provider, account, sockets } = plugged(silent);
+  const { session, abort } = caller("gemini-4-live", "Elinor");
+  const call = provider.liveCall!({ ...session, languages: ["fr-FR"], account });
+  await settled();
+  assert.equal(sockets.length, 0);
+  assert.deepEqual(
+    limits.map(({ ms }) => ms),
+    [3000],
+  );
+  limits[0]!.end();
+  await call;
+  sockets[0]!.open();
+  assert.deepEqual(sockets[0]!.said[0].setup.generationConfig.speechConfig, {
+    voiceConfig: { prebuiltVoiceConfig: { voiceName: "Elinor" } },
+    languageCode: "fr",
+  });
+  abort.abort();
+});
+
+test("a call that is given up while the accent is asked for opens no socket", async () => {
+  const { provider, account, sockets } = plugged(silent);
+  const { session, abort } = caller("gemini-4-live", "Elinor");
+  const call = provider.liveCall!({ ...session, account });
+  await settled();
+  abort.abort();
+  await assert.rejects(call, { name: "AbortError" });
+  assert.equal(sockets.length, 0);
 });
 
 test("a call greets in the voice asked for, with a silent microphone", async (t) => {

@@ -27,6 +27,8 @@ const MOST_PAGES = 20;
 
 /** How long a call waits to learn the accent of its voice. */
 const ACCENT_MS = 3000;
+/** Of how many voices an accent is remembered for one account. */
+const MOST_ACCENTS = 5000;
 
 /** The vendor answers a wrong key with the status of a wrong request. */
 export function hasInvalidKeyReason(body: string): boolean {
@@ -67,15 +69,29 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
     signal,
   });
 
+  /** By the id of the voice; undefined for one that is known to have none. */
+  const accents = new WeakMap<PluginAccount, Map<string, string | undefined>>();
+  function remember(account: PluginAccount, voices: readonly Voice[]) {
+    const known = accents.get(account) ?? new Map<string, string | undefined>();
+    accents.set(account, known);
+    for (const { id, accent, languages } of voices) {
+      known.delete(id);
+      known.set(id, accent ?? languages?.[0]);
+      if (known.size > MOST_ACCENTS) known.delete(known.keys().next().value!);
+    }
+  }
   /**
    * The accent of a voice, which a call has to name to the vendor. The preset
-   * voices have none of their own. For another one the vendor is asked about it
-   * alone, as its whole list would keep a call waiting; without an answer the
-   * voice speaks the person's language.
+   * voices have none of their own. For one that was in no list so far, the vendor
+   * is asked about it alone, as its whole list would keep a call waiting. The
+   * search goes by the name a voice is shown with, so it does not find one whose
+   * id is another. Without an answer the voice speaks the person's language.
    * https://aistudio.google.com/api-reference/voices
    */
   async function accentOf(account: PluginAccount, model: string, id: string, signal: AbortSignal) {
     if (!LIBRARY_MODELS.includes(model) || isPreset(id)) return undefined;
+    const known = accents.get(account);
+    if (known?.has(id)) return known.get(id);
     const name = encodeURIComponent(id);
     const own = isReplicated(id);
     try {
@@ -87,6 +103,7 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
       const body = record(await response.json());
       const found = own ? [body] : Array.isArray(body.voices) ? body.voices.map(record) : [];
       const [voice] = found.filter((one) => one.id === id).flatMap(voiceOf);
+      if (voice) remember(account, [voice]);
       return voice?.accent ?? voice?.languages?.[0];
     } catch {
       return undefined;
@@ -176,7 +193,9 @@ export function createGeminiSpeech(api: AthenaPluginApi) {
         if (typeof token !== "string" || !token) break;
         next = `&page_token=${encodeURIComponent(token)}`;
       }
-      if (!forCalls) return items.flatMap(voiceOf);
+      const voices = items.flatMap(voiceOf);
+      remember(account, voices);
+      if (!forCalls) return voices;
       const others = items.filter(({ id, type }) => type !== "prompted" && !isPreset(id));
       return [...PRESET_VOICES, ...others.flatMap(voiceOf)];
     },
