@@ -13,7 +13,7 @@
 - 播客
 - 实时通话，支持 Eleven Realtime v1 Mini 和 Max
 
-朗读可以用你在 ElevenLabs 账户里创建的音色。通话会匹配相近的 ElevenLabs 音色，实际声音可能和「语音」页的试听不同。
+朗读和通话都可以用你 ElevenLabs 账户里的音色，包括你自己创建的，在「设置 → 语音」里选。如果 ElevenLabs 没有某个音色的录音，试听时 Athena 会用你的密钥生成一小段，同样会计费。
 
 Eleven Realtime 每次通话只支持一种语言，所以通话使用你的语言列表里的第一种。说其他语言时，它可能听不懂。
 

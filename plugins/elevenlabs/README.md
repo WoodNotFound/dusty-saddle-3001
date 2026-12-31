@@ -13,7 +13,7 @@ Let ElevenLabs take dictation, read to you and talk with you, with your own API 
 - Podcasts
 - Live calls with Eleven Realtime v1 Mini or Max
 
-For reading, you can use voices from your ElevenLabs account, including ones you made. Calls use a matching ElevenLabs voice. The preview on the Voice page may sound different.
+For reading and for calls, you can use the voices in your ElevenLabs account, including ones you made. Choose them under Settings → Voice. When ElevenLabs has no recording of a voice, Athena makes a short sample with your key to let you listen to it, which is billed too.
 
 Eleven Realtime takes one language for a whole call, so a call is held in the first of your languages. What you say in another one may not be understood.
 

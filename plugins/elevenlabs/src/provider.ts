@@ -16,7 +16,7 @@ import { createAtOnce } from "../../../shared/speech/at-once";
 import { answered, type SpeechFailure } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { available, callSocket } from "../../../shared/speech/call-socket";
-import { directions, liveModel, voiceKind } from "../../../shared/speech/live-model";
+import { directions, liveModel } from "../../../shared/speech/live-model";
 import { realtime } from "../../../shared/speech/realtime";
 import {
   callLanguage,
@@ -184,7 +184,7 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
                 interrupt_response: true,
               },
             },
-            output: { format: { type: "audio/pcm" }, voice: CALL_VOICES[voiceKind(call.voice)] },
+            output: { format: { type: "audio/pcm" }, voice: call.voice },
           },
           // Without a limit: Athena answers every tool, and may take minutes.
           tools: call.tools.map((t) => ({ type: "function", ...t, response_timeout_secs: -1 })),
@@ -248,8 +248,9 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
       return response.body ?? new Blob([]).stream();
     },
 
-    async voices({ account, signal }) {
-      const voices: Voice[] = [];
+    // https://elevenlabs.io/docs/api-reference/voices/search
+    async voices({ account, job, signal }) {
+      const items: Record<string, unknown>[] = [];
       let next = "";
       for (let page = 0; page < MOST_PAGES; page++) {
         const response = await answered(
@@ -257,12 +258,12 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
           FAILURES,
         );
         const { entries, body } = await modelList(Promise.resolve(response), "voices");
-        voices.push(...entries.flatMap(voiceOf));
+        items.push(...entries);
         const token = body.next_page_token;
         if (body.has_more !== true || typeof token !== "string") break;
         next = `&next_page_token=${encodeURIComponent(token)}`;
       }
-      return voices;
+      return job === "liveCall" ? callVoices(items) : items.flatMap(voiceOf);
     },
 
     validateSettings: ({ fetch }, account) =>
@@ -273,6 +274,28 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
 
     call: () => Promise.reject(new Error("unsupported_request_kind")),
   };
+}
+
+/**
+ * A call takes the account's voices, and some names that every account has. A
+ * name that is also that of a voice in the account is not listed twice: the
+ * vendor's own voice, or else the first, stands for it. It may be called "Brian"
+ * or "Brian - Deep, Resonant".
+ */
+function callVoices(items: readonly Record<string, unknown>[]): Voice[] {
+  const voices = items.flatMap((item) =>
+    voiceOf(item).map((voice) => ({ voice, own: item.category === "premade" })),
+  );
+  const missing: Voice[] = [];
+  for (const known of CALL_VOICES) {
+    const same = voices.filter(
+      ({ voice }) => voice.name.split(/[\s-]/)[0]!.toLowerCase() === known.id,
+    );
+    const { voice } = same.find(({ own }) => own) ?? same[0] ?? {};
+    if (voice) voice.kinds = known.kinds;
+    else missing.push(known);
+  }
+  return [...voices.map(({ voice }) => voice), ...missing];
 }
 
 function voiceOf(item: Record<string, unknown>): Voice[] {

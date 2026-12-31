@@ -1,4 +1,4 @@
-import type { SpeechAbilities } from "@phi-ai/athena-plugin-sdk/model-provider";
+import type { SpeechAbilities, Voice } from "@phi-ai/athena-plugin-sdk/model-provider";
 
 // The vendor's list of models has only those that speak, so those that hear are
 // written down here, with the limits its documentation gives (2026-12-24):
@@ -57,14 +57,14 @@ export const CALL_MODELS = [
 
 // The names that a call takes from every account: the vendor listed them on
 // 2026-12-31 when it refused the id of a voice this account could not use.
-export const CALL_VOICES = {
-  bright: "jessica",
-  soft: "sarah",
-  warm: "matilda",
-  calm: "chris",
-  lively: "liam",
-  deep: "brian",
-} as const;
+export const CALL_VOICES: readonly Voice[] = [
+  { id: "jessica", name: "Jessica", kinds: ["female-bright"] },
+  { id: "sarah", name: "Sarah", kinds: ["female-soft"] },
+  { id: "matilda", name: "Matilda", kinds: ["female-warm"] },
+  { id: "chris", name: "Chris", kinds: ["male-calm"] },
+  { id: "liam", name: "Liam", kinds: ["male-bright"] },
+  { id: "brian", name: "Brian", kinds: ["male-deep"] },
+];
 
 // https://elevenlabs.io/docs/overview/capabilities/eleven-realtime (2026-12-31)
 const CALL_LANGUAGES: readonly string[] = (

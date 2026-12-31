@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { PluginSettingsError } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import {
   PartialModelCatalogError,
+  VOICE_KINDS,
   type RecordedFile,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { harness, KEY, type VendorRequest } from "../../../test-support/harness";
@@ -573,26 +574,118 @@ test("a call is held in the person's first language, by the vendor's name for it
   }
 });
 
-test("a call is held in a voice that the vendor has for every account", async () => {
+/** The voices for `job`, as an account with these `voices` gets them. */
+const voicesWith = (voices: object[], job?: "speak" | "liveCall") => {
+  const h = setup({ answer: () => Response.json({ voices, has_more: false }) });
+  const asked = { account: h.account, model: "eleven_realtime_v1_mini", signal };
+  // An older Athena does not say what they are for.
+  return h.provider.voices!((job ? { ...asked, job } : asked) as typeof asked & { job: "speak" });
+};
+
+test("a call has the account's voices, and the names every account can use", async () => {
   // As the vendor named them on 2026-12-31, when it refused another.
   const forAll = "brian chris default george jessica liam lily matilda michael sarah will".split(
     " ",
   );
-  const used = new Set<string>();
-  for (const voice of [
-    "female-bright",
-    "female-soft",
-    "female-warm",
-    "male-calm",
-    "male-bright",
-    "male-deep",
-  ]) {
-    const { config, abort } = await calling({ voice });
-    assert.ok(forAll.includes(config.audio.output.voice), voice);
-    used.add(config.audio.output.voice);
-    abort.abort();
+  const kindsOf = (voices: Awaited<ReturnType<typeof voicesWith>>) =>
+    VOICE_KINDS.map((kind) => voices.filter(({ kinds }) => kinds?.includes(kind)).map((v) => v.id));
+
+  const none = await voicesWith([], "liveCall");
+  assert.deepEqual(kindsOf(none), [
+    ["jessica"],
+    ["sarah"],
+    ["matilda"],
+    ["chris"],
+    ["liam"],
+    ["brian"],
+  ]);
+  assert.equal(none.length, 6);
+  assert.ok(none.every(({ id }) => forAll.includes(id)));
+
+  const own = [
+    { voice_id: "v1", name: "Brianna", category: "cloned" },
+    { voice_id: "v2", name: "chris", category: "cloned" },
+    { voice_id: "v3", name: "Chris - Charming, Down-to-Earth", category: "premade" },
+    { voice_id: "v4", name: "SARAH-soft", category: "generated" },
+    { voice_id: "v5", name: "Liam", category: "premade" },
+    { name: "Jessica" },
+  ];
+  const mixed = await voicesWith(own, "liveCall");
+  assert.deepEqual(
+    mixed.map(({ id }) => id),
+    ["v1", "v2", "v3", "v4", "v5", "jessica", "matilda", "brian"],
+  );
+  // The vendor's own Chris is the one heard so far, not a copy of somebody.
+  assert.deepEqual(kindsOf(mixed), [["jessica"], ["v4"], ["matilda"], ["v3"], ["v5"], ["brian"]]);
+
+  // Reading aloud takes none of the names.
+  const aloud = own.slice(0, 5).map(({ voice_id: id, name }) => ({ id, name }));
+  assert.deepEqual(await voicesWith(own, "speak"), aloud);
+  assert.deepEqual(await voicesWith(own), aloud);
+});
+
+test("a list of voices that cannot be read is an error, for a call too", async () => {
+  for (const [status, code] of [
+    [401, "key_rejected"],
+    [503, "unreachable"],
+  ] as const)
+    for (const job of ["speak", "liveCall"] as const) {
+      const h = setup({ answer: () => new Response("", { status }) });
+      await assert.rejects(h.provider.voices!({ account: h.account, model: "any", signal, job }), {
+        code,
+      });
+    }
+});
+
+/** A vendor that takes the session and gives a reply when it is asked for one. */
+function greets(ws: VendorSocket) {
+  const send = ws.send.bind(ws);
+  const says = (...messages: object[]) =>
+    queueMicrotask(() => messages.forEach((message) => ws.says(message)));
+  ws.send = (data) => {
+    send(data);
+    const { type } = JSON.parse(String(data));
+    if (type === "session.update") says({ type: "session.updated" });
+    if (type === "response.create")
+      says(
+        { type: "response.created", response: { id: "hello" } },
+        { type: "response.output_audio.delta", item_id: "r", delta: "AAA=" },
+        { type: "response.output_audio_transcript.done", item_id: "r", transcript: "Hello." },
+        { type: "response.done", response: { id: "hello", status: "completed" } },
+      );
+  };
+  ws.open();
+}
+
+test("a call greets in the voice asked for, with a silent microphone", async () => {
+  // One it does not know is the vendor's to refuse: it is not replaced.
+  for (const [voice, end] of [
+    ["cgSgspJ2msm6clMCkdW9", "stop"],
+    ["not-a-voice", "abort"],
+  ] as const) {
+    const h = setup({ met: greets });
+    const { session, send, abort } = caller("eleven_realtime_v1_mini", voice);
+    const reader = (await h.provider.liveCall!({ ...session, account: h.account })).getReader();
+    for (const event of [
+      { type: "ready" },
+      { type: "agent_output_start", output_index: 0 },
+      { type: "agent_output_audio", output_index: 0, audio: "AAA=" },
+      { type: "agent_output_text_end", output_index: 0, text: "Hello." },
+      { type: "agent_output_end", output_index: 0 },
+    ])
+      assert.deepEqual((await reader.read()).value, event);
+    const ws = h.sockets[0]!;
+    assert.deepEqual(
+      ws.said.map(({ type }) => type),
+      ["session.update", "response.create"],
+    );
+    assert.equal(ws.said[0].session.audio.output.voice, voice);
+    assert.equal(ws.readyState, 1);
+    if (end === "stop") send({ type: "stop" });
+    else abort.abort();
+    assert.equal((await reader.read()).done, true);
+    assert.equal(ws.readyState, 3);
   }
-  assert.equal(used.size, 6);
 });
 
 test("the vendor neither gives up on a slow tool nor ends a call before Athena does", async () => {
