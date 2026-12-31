@@ -786,7 +786,7 @@ test("the voices of a call are those documented for its model, with one of each 
 
 test("the voices a person made for the call's model are listed after them", async () => {
   const made = "qwen-omni-vc-guanyu-voice-20260911161744020-3f9d";
-  const full = Array.from({ length: 10 }, (_, at) => ({
+  const full = Array.from({ length: 100 }, (_, at) => ({
     voice: `other-${at}`,
     target_model: "qwen3.5-omni-plus-realtime",
   }));
@@ -810,7 +810,7 @@ test("the voices a person made for the call's model are listed after them", asyn
     requests.map((request) => request.json()),
     [0, 1].map((page_index) => ({
       model: "qwen-voice-enrollment",
-      input: { action: "list", page_size: 10, page_index },
+      input: { action: "list", page_size: 100, page_index },
     })),
   );
 

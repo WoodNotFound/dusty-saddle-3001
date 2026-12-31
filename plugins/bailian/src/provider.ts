@@ -28,6 +28,9 @@ const secret = bearer;
 const MOST_PAGES = 50;
 /** The size its documentation shows; it names no largest one. */
 const VOICES_A_PAGE = 10;
+/** The other list takes up to a million:
+ * https://help.aliyun.com/zh/model-studio/qwen-omni-voice-cloning */
+const CALL_VOICES_A_PAGE = 100;
 const MODELS =
   "/api/v1/models?capabilities=ASR&capabilities=Realtime-ASR&capabilities=TTS&capabilities=Realtime-Text-to-Speech&capabilities=Realtime-Omni&page_size=100";
 
@@ -97,6 +100,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
     forCalls: boolean,
   ): Promise<Voice[]> {
     const voices: Voice[] = [];
+    const size = forCalls ? CALL_VOICES_A_PAGE : VOICES_A_PAGE;
     for (let page = 0; page < MOST_PAGES; page++) {
       const response = await answered(
         post(
@@ -106,7 +110,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
             model: forCalls ? OMNI_CLONING : "voice-enrollment",
             input: {
               action: forCalls ? "list" : "list_voice",
-              page_size: VOICES_A_PAGE,
+              page_size: size,
               page_index: page,
             },
           },
@@ -127,7 +131,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
         if (!forCalls && typeof voice_id === "string" && status === "OK")
           voices.push({ id: voice_id, name: voice_id.replace(`${model}-`, "") });
       }
-      if (list.length < VOICES_A_PAGE) break;
+      if (list.length < size) break;
     }
     return voices;
   }
