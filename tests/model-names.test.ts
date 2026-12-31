@@ -31,7 +31,7 @@ const modelPrefix = new RegExp(
 );
 
 /** Where a plugin and the shared code write down the names they must know. */
-const modelData = /^(?:plugins\/[^/]+|community\/[^/]+\/[^/]+|shared)\/src\/data\//;
+const modelData = /^(?:plugins\/[^/]+|shared)\/src\/data\//;
 
 /** The model names in a file's code, as `<file>:<line>:<column> "<name>"`. */
 function modelNamesIn(file: string, text: string): string[] {
@@ -121,15 +121,13 @@ test("a model name outside src/data is found", () => {
   for (const file of [
     "plugins/one/src/index.ts",
     "plugins/one/data/models.ts",
-    "community/me/one/src/index.ts",
     "shared/data/models.ts",
     "sdk/src/version.ts",
-    "templates/tool/src/index.ts",
+    "test-support/word-tool/src/index.ts",
   ])
     assert.deepEqual(modelNamesIn(file, code), [`${file}:2:22 "gpt-4o-mini"`]);
   for (const file of [
     "plugins/one/src/data/models.ts",
-    "community/me/one/src/data/models.ts",
     "shared/src/data/models.ts",
     "plugins/one/src/index.test.ts",
   ])

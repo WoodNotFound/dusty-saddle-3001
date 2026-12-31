@@ -1,6 +1,6 @@
 /**
- * Makes `tools/dist/sign.mjs` and `tools/dist/publish.mjs`, or says whether
- * they still are what their sources give:
+ * Makes `sign.mjs`, `publish.mjs` and `status.mjs` in `tools/dist`, or says
+ * whether they still are what their sources give:
  *
  *   pnpm build:dist
  *   pnpm build:dist --check
@@ -14,14 +14,21 @@ import { parseArgs } from "node:util";
 import { build } from "esbuild";
 import { packageLicenses } from "./licenses.mts";
 
-export const STEPS = ["sign", "publish"] as const;
+export const STEPS = ["sign", "publish", "status"] as const;
 const DIST = path.join(import.meta.dirname, "dist");
 
 export async function stepBundle(step: (typeof STEPS)[number]): Promise<string> {
   const root = path.resolve(import.meta.dirname, "..");
   const { outputFiles, metafile } = await build({
     stdin: {
-      contents: `import { main } from "./${step}.mts";\nawait main(process.argv.slice(2));\n`,
+      contents: `
+        import { main } from "./${step}.mts";
+        import { whyIn } from "./words.mts";
+        await main(process.argv.slice(2)).catch((error) => {
+          console.error(whyIn(error));
+          process.exit(1);
+        });
+      `,
       resolveDir: import.meta.dirname,
     },
     absWorkingDir: root,
@@ -37,7 +44,7 @@ export async function stepBundle(step: (typeof STEPS)[number]): Promise<string> 
     Object.keys(metafile.inputs).map((file) => path.resolve(root, file)),
   );
   const notice = [
-    `Made from tools/${step}.mts by \`pnpm build:dist\`. It contains:`,
+    `Made from tools/${step}.mts by \`pnpm build:dist\`.${licenses.length ? " It contains:" : ""}`,
     ...licenses.flatMap(({ title, text }) => ["", title, "", text]),
   ].join("\n");
   const comment = notice

@@ -1,3 +1,7 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { allPages, sender } from "./github-api.mts";
+import { sha256 } from "./index.mts";
 import type { Repository } from "./names.mts";
 
 export interface Releases {
@@ -31,31 +35,8 @@ export function githubReleases(
   commit: string | undefined = process.env.GITHUB_SHA,
 ): Releases {
   const api = `https://api.github.com/repos/${repository.name}/releases`;
-  const send = async (url: string, init: RequestInit = {}) => {
-    const response = await ask(url, {
-      ...init,
-      headers: {
-        accept: "application/vnd.github+json",
-        "x-github-api-version": "2022-11-28",
-        ...(token && { authorization: `Bearer ${token}` }),
-        ...init.headers,
-      },
-    });
-    if (!response.ok)
-      throw new Error(
-        `GitHub answered ${response.status} to ${init.method ?? "GET"} ${new URL(url).pathname}`,
-      );
-    return response;
-  };
-  const all = async (): Promise<Release[]> => {
-    const found: Release[] = [];
-    for (let page = 1; ; page++) {
-      const response = await send(`${api}?per_page=100&page=${page}`);
-      const items = (await response.json()) as Release[];
-      found.push(...items);
-      if (items.length < 100) return found;
-    }
-  };
+  const send = sender(ask, token);
+  const all = () => allPages<Release>(async (page) => (await send(api + page)).json(), "");
   let listed: Promise<Release[]> | undefined;
   const packageOf = (release: Release) =>
     release.assets.find(({ name, state }) => name.endsWith(".athenapkg") && state === "uploaded");
@@ -121,4 +102,20 @@ export function githubReleases(
       return tag;
     },
   };
+}
+
+/** The package of a release, which is kept in `cache` by its checksum. */
+export async function download(
+  release: { sha256: string; bytes(): Promise<Uint8Array> },
+  tag: string,
+  cache: string,
+): Promise<Uint8Array> {
+  const kept = path.join(cache, release.sha256);
+  const before = await readFile(kept).catch(() => undefined);
+  if (before && sha256(before) === release.sha256) return before;
+  const bytes = await release.bytes();
+  if (sha256(bytes) !== release.sha256) throw new Error(`the download of ${tag} is damaged`);
+  await mkdir(cache, { recursive: true });
+  await writeFile(kept, bytes);
+  return bytes;
 }

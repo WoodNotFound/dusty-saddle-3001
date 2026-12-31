@@ -25,16 +25,22 @@ refused, or an older Athena would offer a version it cannot run.
 
 New content of these accounts is not watched yet: `watches` can only be `false`.
 
-## Start from the tool template
+## Start from the template
 
-There is no template of its own yet. Copy [`templates/tool`](../templates/tool) to
-`community/<author>/<name>/` as the [tool guide](tool-plugins.md#start-from-the-template)
-says. Take out `settings`, or people are asked for that key too, and replace `engines`,
-`meta.category`, `contributes` and the code with what follows.
+For a plugin of your own, start from `templates/source` in
+[the repository of the community plugins](../README.md#community-plugins). It is a whole plugin
+for Todoist, connected with a key, with its tests. Its `GUIDE.md` says what to change, how to run
+the tests and how to pack it, and the `CONTRIBUTING.md` there how to contribute it. The `id` is
+`community.<author>.<name>`; one of ours is in `plugins/<name>/` here, with the id
+`ai.phi.<name>`.
 
-A whole plugin to read beside this guide is
-[`test-support/todoist-source`](../test-support/todoist-source): Todoist, connected with a key,
-with its tests. It is an example and is not published.
+- The `id` never changes after that: people's accounts are saved under it.
+- The source is in `src/index.ts`, with its tests beside it.
+- `README.md` is the introduction people read before they install (Chinese goes into
+  `README.zh_CN.md`), and `icon.svg` is the icon.
+
+The same plugin is here as [`test-support/todoist-source`](../test-support/todoist-source), to
+read beside this guide. It is an example and is not published.
 
 ## The manifest
 
@@ -334,7 +340,7 @@ when you
 
 Another `redirectPort`, other texts, fewer scopes, a new option, a new field that may be left
 empty and is no `secret`, and a field that is gone need none.
-`pnpm check` finds all of these.
+The check of the repository finds all of these.
 
 ## What a review looks at
 
@@ -388,13 +394,8 @@ answer, a key that is refused (`SourceSignInNeeded`), and that a failure is thro
 
 ## Try it in Athena
 
-From the root of the repository:
-
-```bash
-pnpm package community/<author>/<name>
-```
-
-It writes `dist/<id>-<version>.athenapkg`. Install that file with **Settings → Plugins → Install
+Pack the plugin as the `GUIDE.md` of the template says, which writes
+`dist/<id>-<version>.athenapkg`. Install that file with **Settings → Plugins → Install
 from File…**. Athena warns that it is not signed, as any package you make yourself.
 
 Connect two accounts made for testing. Ask for something in one of them without naming it, then by

@@ -19,13 +19,15 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { createTestApi } from "@phi-ai/athena-plugin-sdk/testing";
 import { unzipSync } from "fflate";
+import { parseAllDocuments } from "yaml";
 import { buildPackage, PACKAGES, type PackageName } from "./build-packages.mts";
-import { manifestOf, testKeys, writePlugin } from "./fixtures";
+import { manifestOf, MODEL_MANIFEST, MODEL_PLUGIN, testKeys, writePlugin } from "./fixtures";
 import { packPlugin } from "./pack.mts";
 import { readManifest } from "./plugins.mts";
 
 // What somebody can do who has the three packages and npm, but not this
-// repository. Everything here is in a folder of its own, far from node_modules.
+// repository. Everything here is in a folder of its own, far from node_modules. What the
+// repository of the community does with them is in packed-community.test.ts.
 
 const root = path.resolve(import.meta.dirname, "..");
 const run = promisify(execFile);
@@ -46,6 +48,8 @@ let toolsOnly: string;
 let bot: string;
 /** The only package that this repository does not have itself. It needs no other. */
 const JSON_SCHEMA_TYPES = { "@types/json-schema": "7.0.15" };
+const COMMANDS =
+  "check package test rules merge release sign publish local-store generate-key".split(" ");
 const MARK = "this is the SDK of the plugin";
 
 const write = async (folder: string, name: string, content: string | object) => {
@@ -94,9 +98,9 @@ async function lockedIn(folder: string): Promise<Set<string>> {
 
 const command = (folder: string) => path.join(folder, "node_modules/.bin/athena-plugin");
 
-/** A copy of a template as its author has it, under an id of theirs. */
-async function copyTemplate(name: string, target: string): Promise<void> {
-  await cp(path.join(root, "templates", name), target, {
+/** A copy of one of the samples as its author has it, under an id of theirs. */
+async function copySample(name: string, target: string): Promise<void> {
+  await cp(path.join(root, "test-support", name), target, {
     recursive: true,
     filter: (file) => !file.endsWith(".test.ts"),
   });
@@ -127,51 +131,6 @@ const sourceManifest = manifestOf("ai.phi.mail", "1.0.0", {
   main: undefined,
   engines: { athenaPluginApi: "^1.1.0" },
   contributes: { sources: [{ service: "gmail" }] },
-});
-
-const MODEL_PLUGIN = `
-  import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-  import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
-  import { createAiSdkProvider } from "@phi-ai/athena-plugin-shared/ai-sdk/provider";
-  import { bearer } from "@phi-ai/athena-plugin-shared/bearer";
-  import { bundledManifest } from "@phi-ai/athena-plugin-shared/manifest";
-  import manifest from "../athena-plugin.json";
-
-  export const plugin: AthenaPlugin = {
-    manifest: bundledManifest(manifest),
-    activate(api) {
-      api.providers.register(
-        createAiSdkProvider(api, {
-          id: "example",
-          address: () => "https://api.example.com/v1",
-          language: (id, context) =>
-            createOpenAICompatible({
-              name: "example",
-              baseURL: context.baseUrl,
-              fetch: context.fetch(bearer),
-            })(id),
-          rules: {
-            toolChoice: "any",
-            structuredOutput: "schema",
-            sampling: true,
-            images: true,
-            files: false,
-            strictTools: false,
-          },
-          listModels: async () => [],
-          check: async () => {},
-        }),
-      );
-    },
-  };
-`;
-const modelManifest = manifestOf("community.me.model", "1.0.0", {
-  settings: {
-    apiKey: { type: "secret", label: { en: "Key" }, sendTo: "https://api.example.com" },
-  },
-  contributes: {
-    providers: [{ id: "example", name: { en: "Example" }, supports: ["responses", "chat"] }],
-  },
 });
 
 /** The files of a package, by their names in it. */
@@ -216,11 +175,11 @@ describe("the three packages", { concurrency: true }, () => {
     const tools = { "@phi-ai/athena-plugin-tools": `file:${packages.tools}` };
     bot = path.join(toolsOnly, "plugins/bot");
     await Promise.all([
-      copyTemplate("tool", path.join(everything, "plugins/tool")),
-      copyTemplate("im-bot", path.join(everything, "plugins/im-bot")),
-      writePlugin(everything, "plugins/model", modelManifest, { "src/index.ts": MODEL_PLUGIN }),
+      copySample("word-tool", path.join(everything, "plugins/word-tool")),
+      copySample("chat-bot", path.join(everything, "plugins/chat-bot")),
+      writePlugin(everything, "plugins/model", MODEL_MANIFEST, { "src/index.ts": MODEL_PLUGIN }),
       writePlugin(everything, "plugins/mail", sourceManifest, source),
-      copyTemplate("im-bot", bot),
+      copySample("chat-bot", bot),
       writePlugin(toolsOnly, "plugins/mail", sourceManifest, source),
     ]);
     const { dependencies, devDependencies } = ours;
@@ -260,7 +219,7 @@ describe("the three packages", { concurrency: true }, () => {
     }
   });
 
-  test("each template and a model plugin and a data source are checked and packed with the three packages alone", async () => {
+  test("a tool, a bot, a model plugin and a data source are checked and packed with the three packages alone", async () => {
     const pack = async (name: string) => {
       const out = path.join(work, "packed", name);
       await run(command(everything), ["package", `plugins/${name}`, "--out", out], {
@@ -272,10 +231,10 @@ describe("the three packages", { concurrency: true }, () => {
       return start(path.join(out, file!));
     };
     const [tool, bot, model, mail] = await Promise.all(
-      ["tool", "im-bot", "model", "mail"].map(pack),
+      ["word-tool", "chat-bot", "model", "mail"].map(pack),
     );
     assert.deepEqual([...tool!.started.tools.keys()], ["look_up_word"]);
-    assert.deepEqual([...bot!.started.channels.keys()], ["community.me.im-bot"]);
+    assert.deepEqual([...bot!.started.channels.keys()], ["community.me.chat-bot"]);
     assert.deepEqual([...model!.started.providers.keys()], ["example"]);
     // The parser of the manifest stays in the SDK.
     const code = await readFile(path.join(model!.folder, "index.mjs"), "utf8");
@@ -290,11 +249,15 @@ describe("the three packages", { concurrency: true }, () => {
   });
 
   test("the same sources give the same package from the repository and from the packed tools", async () => {
-    const here = await packPlugin(path.join(root, "templates/tool"), path.join(work, "here"), {
-      cache: path.join(work, "cache"),
-    });
-    const copy = path.join(everything, "same/tool");
-    await cp(path.join(root, "templates/tool"), copy, { recursive: true });
+    const here = await packPlugin(
+      path.join(root, "test-support/word-tool"),
+      path.join(work, "here"),
+      {
+        cache: path.join(work, "cache"),
+      },
+    );
+    const copy = path.join(everything, "same/word-tool");
+    await cp(path.join(root, "test-support/word-tool"), copy, { recursive: true });
     const out = path.join(work, "there");
     await run(command(everything), ["package", copy, "--out", out], { cwd: everything, env });
     const there = await readFile(path.join(out, path.basename(here.file)));
@@ -346,6 +309,7 @@ describe("the three packages", { concurrency: true }, () => {
     const { privateKeys, publicKeys } = testKeys();
     await writePlugin(repository, "plugins/one", manifestOf("ai.phi.one"));
     await write(repository, "repository.json", {
+      publisher: "phi",
       name: "someone/plugins",
       branches: {
         main: { site: "https://example.com/plugins/", tagPrefix: "" },
@@ -425,7 +389,7 @@ describe("the three packages", { concurrency: true }, () => {
       assert.deepEqual(await refused(args), {
         code: 2,
         stdout: "",
-        usage: ["Usage:", "athena-plugin", "<check|package|release|sign|publish>"],
+        usage: ["Usage:", "athena-plugin", `<${COMMANDS.join("|")}>`],
       });
   });
 
@@ -440,13 +404,59 @@ describe("the three packages", { concurrency: true }, () => {
         env,
       });
     await Promise.all([pack("bot"), pack("mail")]);
-    const files = unzipSync(await readFile(path.join(out, "community.me.im-bot-1.0.0.athenapkg")));
+    const files = unzipSync(
+      await readFile(path.join(out, "community.me.chat-bot-1.0.0.athenapkg")),
+    );
     const text = (name: string) => new TextDecoder().decode(files[name]);
     assert.ok(text("index.mjs").includes(MARK));
     assert.match(text("LICENSES.txt"), /^@phi-ai\/athena-plugin-sdk 1\.2\.1$/m);
     assert.match(text("LICENSES.txt"), /Copyright \(c\) 2026 xmanrui/);
     await readFile(path.join(out, "ai.phi.mail-1.0.0.athenapkg"));
   });
+
+  test("the tools bring what runs beside the key, and the checksums of all that comes with them", async () => {
+    const steps = ["publish.mjs", "sign.mjs", "status.mjs"];
+    assert.deepEqual(
+      (await filesOf(packages.tools)).filter((file) => file.startsWith("release/")).sort(),
+      ["locked.json", ...steps].map((file) => `release/${file}`),
+    );
+    for (const step of steps)
+      assert.equal(
+        await readIn(packages.tools, `release/${step}`),
+        await readFile(path.join(root, "tools/dist", step), "utf8"),
+      );
+    const locked = JSON.parse(await readIn(packages.tools, "release/locked.json"));
+    // As pnpm found them on npm, for somebody who has nothing but the tools.
+    const [pnpm, own] = parseAllDocuments(
+      await readFile(path.join(toolsOnly, "pnpm-lock.yaml"), "utf8"),
+    ).map((document) =>
+      Object.fromEntries(
+        Object.entries<{ resolution: { integrity: string } }>(document.toJS().packages)
+          .filter(([id]) => !id.startsWith("@phi-ai/"))
+          .map(([id, { resolution }]) => [id, resolution.integrity]),
+      ),
+    );
+    assert.deepEqual(locked, { packages: own, pnpm });
+    for (const id of ["esbuild", "@esbuild/linux-x64", "@esbuild/darwin-arm64", "fflate", "yaml"])
+      assert.ok(
+        Object.keys(locked.packages).some((one) => one.startsWith(`${id}@`)),
+        id,
+      );
+    assert.ok(locked.pnpm[ours.packageManager]);
+  });
+
+  for (const name of PACKAGES)
+    test(`the package ${name} says the repository it is released in`, async () => {
+      const { name: here } = JSON.parse(await readFile(path.join(root, "repository.json"), "utf8"));
+      assert.deepEqual(JSON.parse(await readIn(packages[name], "package.json")).repository, {
+        type: "git",
+        url: `git+https://github.com/${here}.git`,
+        directory: name,
+      });
+      // Only repository.json has the address.
+      const source = await readFile(path.join(root, name, "package.json"), "utf8");
+      assert.doesNotMatch(source, /"repository"|github\.com/);
+    });
 
   for (const name of PACKAGES)
     test(`the package ${name} has no source and no test`, async () => {

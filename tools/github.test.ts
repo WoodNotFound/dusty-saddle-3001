@@ -96,6 +96,7 @@ function fakeGitHub() {
   };
 }
 const HERE = {
+  publisher: "phi",
   name: "someone/plugins",
   branch: "main",
   site: "https://example.com/plugins/",
@@ -119,15 +120,28 @@ test("every page is read, without drafts and releases of something else", async 
   assert.deepEqual(Buffer.from(await found!.bytes()), bytes);
   assert.equal(await releases.read("ai.phi.draft-v1.0.0"), undefined);
   assert.equal(await releases.read("sdk-v1.0.0"), undefined);
-  // The list was read once, and the download had no token.
+  // The list was read once, to an empty page, and the download had no token.
   assert.deepEqual(
     github.requests.map(({ url, token }) => [url.host, token]),
     [
       ["api.github.com", "Bearer token"],
       ["api.github.com", "Bearer token"],
+      ["api.github.com", "Bearer token"],
       ["github.com", null],
     ],
   );
+});
+
+test("a page that is short of what is hidden is not the last one", async () => {
+  const github = fakeGitHub();
+  for (let at = 0; at < 120; at++)
+    github.upload(github.add(`ai.phi.p${at}-v1.0.0`, false), NAME, bytes);
+  const hidden = github.releases[7]!.id;
+  const ask: typeof fetch = async (url, init) => {
+    const page = (await (await github.ask(url as string, init)).json()) as { id: number }[];
+    return Response.json(page.filter(({ id }) => id !== hidden));
+  };
+  assert.equal((await githubReleases(HERE, ask).tags()).length, 119);
 });
 
 test("a release appears with its package or not at all", async () => {

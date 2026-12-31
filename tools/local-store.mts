@@ -5,9 +5,12 @@
  *   pnpm local-store                                      every plugin
  *   pnpm local-store --port 28791 plugins/a plugins/b     only these
  *
+ * Whoever has the tools as a package has it as `athena-plugin local-store`.
+ *
  * The key is made at the first start and stays in `.cache/` of the checkout, so
  * Athena's settings stay right. What is published is not read, and nothing else
- * is written into the repository.
+ * is written into the repository. The plugins of the community have settings of
+ * their own in Athena, as their list has.
  *
  * With `--for-parent` a program starts it: standard output gets one line,
  * `{"url","keys"}`, once the list is there, all else goes to standard error,
@@ -48,8 +51,10 @@ import {
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
 import { buildIndex, type PublishedPackage } from "./index.mts";
-import { packPlugin } from "./pack.mts";
+import { branchOf, readPublisher, readRepository, type Repository } from "./names.mts";
+import { packFor } from "./pack.mts";
 import { pluginFolders } from "./plugins.mts";
+import { harmless } from "./words.mts";
 
 /** Always the same, since Athena's settings have it. */
 const DEFAULT_PORT = 28791;
@@ -67,6 +72,8 @@ export async function openLocalStore(options: {
   /** 0 for any that is free. */
   port: number;
   privateKey: KeyObject;
+  /** The checkout's, as it is published. */
+  repository: Repository;
   /** Ends the packing, after the plugin it is at. */
   signal?: AbortSignal;
 }): Promise<LocalStore> {
@@ -91,7 +98,7 @@ export async function openLocalStore(options: {
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const { privateKey } = options;
     const packages: PublishedPackage[] = [];
-    for (const { name, bytes } of await packAll(options.folders, options.signal)) {
+    for (const { name, bytes } of await packAll(options)) {
       const signed = signPackage(bytes, "primary", privateKey);
       files.set(`/packages/${name}`, signed);
       packages.push({ url: `${origin}/packages/${name}`, bytes: signed });
@@ -99,7 +106,7 @@ export async function openLocalStore(options: {
     const now = new Date();
     const { index, files: shown } = buildIndex({
       packages,
-      branch: "staging",
+      repository: options.repository,
       // These name plugins that may not be here.
       blocked: [],
       order: [],
@@ -123,17 +130,21 @@ export async function openLocalStore(options: {
 }
 
 /** The packages, not signed. They are kept in memory alone. */
-async function packAll(
-  folders: readonly string[],
-  signal?: AbortSignal,
-): Promise<{ name: string; bytes: Uint8Array }[]> {
+async function packAll({
+  folders,
+  repository,
+  signal,
+}: Pick<Parameters<typeof openLocalStore>[0], "folders" | "repository" | "signal">): Promise<
+  { name: string; bytes: Uint8Array }[]
+> {
   const work = await mkdtemp(path.join(tmpdir(), "local-store-"));
   try {
     const packed: { name: string; bytes: Uint8Array }[] = [];
     for (const folder of folders) {
       signal?.throwIfAborted();
-      const { file } = await packPlugin(folder, work, {
+      const { file } = await packFor(repository, folder, work, {
         cache: path.join(work, "cache"),
+        signal,
         fetch: (url, init) => fetch(url, { ...init, signal }),
       }).catch((error: Error) => {
         throw new Error(`${folder} cannot be packed: ${error.message}`, { cause: error });
@@ -216,22 +227,25 @@ async function linkIfFree(from: string, to: string): Promise<void> {
   });
 }
 
-if (import.meta.main) {
+/** Ends the process, once nobody wants the plugins any more. */
+export async function main(argv: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
+    args: argv,
     allowPositionals: true,
     options: {
+      root: { type: "string", default: "." },
       port: { type: "string", default: String(DEFAULT_PORT) },
       "for-parent": { type: "boolean", default: false },
     },
   });
+  const { root } = values;
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
     console.error(
-      `Usage: pnpm local-store [--port ${DEFAULT_PORT}] [--for-parent] [<plugin folder>...]`,
+      `Usage: local-store [--port ${DEFAULT_PORT}] [--for-parent] [--root <repository>] [<plugin folder>...]`,
     );
     process.exit(2);
   }
-  const folders = positionals.length ? positionals : pluginFolders(".");
   const stop = new AbortController();
   // Every time: pnpm hands on a Ctrl+C that the terminal sent here already.
   for (const name of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(name, () => stop.abort());
@@ -257,16 +271,22 @@ if (import.meta.main) {
   // A plugin that is just being loaded may never be done.
   stop.signal.addEventListener("abort", () => setTimeout(() => process.exit(), 1000).unref());
   try {
-    const { key: privateKey, replaced } = await localKey(KEY_FILE);
+    const publisher = await readPublisher(root);
+    const repository = await readRepository(root, branchOf(publisher, undefined, {}));
+    const folders = positionals.length ? positionals : pluginFolders(root, publisher);
+    const setting = publisher === "phi" ? "PHI_PLUGIN_STORE" : "PHI_PLUGIN_COMMUNITY_STORE";
+    const keyFile = path.join(root, KEY_FILE);
+    const { key: privateKey, replaced } = await localKey(keyFile);
     if (replaced)
       console.error(
-        `${KEY_FILE} had no usable key and has a new one: Athena needs the new PHI_PLUGIN_STORE_KEYS.`,
+        `${keyFile} had no usable key and has a new one: Athena needs the new ${setting}_KEYS.`,
       );
-    const store = await openLocalStore({ folders, port, privateKey, signal: stop.signal });
+    const { signal } = stop;
+    const store = await openLocalStore({ folders, port, privateKey, repository, signal });
     console.log(`${folders.length} plugins. Start Athena's phi-agent with:
 
-PHI_PLUGIN_STORE_URL=${store.url}
-PHI_PLUGIN_STORE_KEYS='${JSON.stringify(store.keys)}'
+${setting}_URL=${store.url}
+${setting}_KEYS='${JSON.stringify(store.keys)}'
 
 They stop being served with Ctrl+C.`);
     if (forParent) answer(`${JSON.stringify({ url: store.url, keys: store.keys })}\n`);
@@ -274,10 +294,12 @@ They stop being served with Ctrl+C.`);
     await store.close();
   } catch (error) {
     if (!stop.signal.aborted) {
-      console.error((error as Error).message);
+      console.error(harmless((error as Error).message));
       process.exitCode = 1;
     }
   }
   // An open standard input, or a plugin that was loaded, would keep it alive.
   process.exit();
 }
+
+if (import.meta.main) await main(process.argv.slice(2));

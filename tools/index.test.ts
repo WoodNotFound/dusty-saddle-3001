@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { packageOf } from "./fixtures";
 import { API_VERSIONS, blockedOn, buildIndex, parseBlocked, sha256 } from "./index.mts";
+import { COMMUNITY, MAIN } from "./release-fixtures";
 
 const url = (id: string, version: string) => `https://downloads.test/${id}-${version}.athenapkg`;
 const published = (id: string, version = "1.0.0", ...more: any[]) => ({
@@ -15,7 +16,7 @@ const build = (
 ) =>
   buildIndex({
     packages,
-    branch: "main",
+    repository: MAIN,
     blocked: [],
     order: [],
     serial: 7,
@@ -154,21 +155,32 @@ test("the list says what a plugin is for, and which keys it is given", () => {
 
 test("the order of the file comes first, then the ids", () => {
   const { index } = build(
-    ["ai.phi.a", "ai.phi.b", "community.me.tool", "ai.phi.z"].map((id) => published(id)),
+    ["ai.phi.a", "ai.phi.b", "ai.phi.y", "ai.phi.z"].map((id) => published(id)),
     { order: ["ai.phi.z", "ai.phi.b"] },
   );
   assert.deepEqual(
     index.plugins.map(({ id }) => id),
-    ["ai.phi.z", "ai.phi.b", "ai.phi.a", "community.me.tool"],
+    ["ai.phi.z", "ai.phi.b", "ai.phi.a", "ai.phi.y"],
   );
-  assert.deepEqual(index.plugins[3], {
-    ...index.plugins[3],
-    publisher: "community",
-    author: { name: "me", url: "https://github.com/me" },
-  });
   assert.throws(
     () => build([published("ai.phi.a")], { order: ["ai.phi.b"] }),
     /order\.json: there is no ai\.phi\.b/,
+  );
+});
+
+test("a community plugin is listed with its author, and where its source is", () => {
+  const { index } = build(
+    ["community.me.b", "community.some-one.a", "community.me.a"].map((id) => published(id)),
+    { repository: COMMUNITY },
+  );
+  const source = "https://github.com/someone/plugins/tree/main/plugins";
+  assert.deepEqual(
+    index.plugins.map(({ id, publisher, author }) => [id, publisher, author]),
+    [
+      ["community.me.a", "community", { name: "me", url: `${source}/me/a` }],
+      ["community.me.b", "community", { name: "me", url: `${source}/me/b` }],
+      ["community.some-one.a", "community", { name: "some-one", url: `${source}/some-one/a` }],
+    ],
   );
 });
 
@@ -234,7 +246,9 @@ test("the list tells a source with its own code from one of a service", () => {
       ],
     },
   };
-  const { index } = build([published("community.me.tasks", "1.0.0", {}, more)]);
+  const { index } = build([published("community.me.tasks", "1.0.0", {}, more)], {
+    repository: COMMUNITY,
+  });
   const [{ service, kind, versions }] = index.plugins as [(typeof index.plugins)[number]];
   assert.deepEqual([kind, service], ["source", undefined]);
   const [{ actions, givenToPlugin, watches }] = versions as [(typeof versions)[number]];
@@ -259,7 +273,10 @@ test("a blocked version is not offered, and its plugin stays known", () => {
   assert.throws(() => block("1.1.1"), /ai\.phi\.a 1\.1\.1 was never published/);
   // Signed with a stolen key, and only on people's computers.
   const reason = { en: "Not ours." };
-  const stolen = parseBlocked([{ id: "ai.phi.a", versions: ["1.1.1"], reason, unpublished: true }]);
+  const stolen = parseBlocked(
+    [{ id: "ai.phi.a", versions: ["1.1.1"], reason, unpublished: true }],
+    "phi",
+  );
   assert.deepEqual(build(packages, { blocked: stolen }).index.blocked, [
     { id: "ai.phi.a", versions: ["1.1.1"], reason },
   ]);
@@ -270,10 +287,17 @@ test("what cannot be right is refused", () => {
     () => build([published("ai.phi.a"), published("ai.phi.a")]),
     /ai\.phi\.a 1\.0\.0 is there twice/,
   );
-  assert.throws(
-    () => build([published("com.example.a")]),
-    /belongs to nobody who may publish here/,
-  );
+  for (const [id, repository] of [
+    ["com.example.a", MAIN],
+    ["community.me.a", MAIN],
+    ["ai.phi.a", COMMUNITY],
+    ["community.me", COMMUNITY],
+    ["community.me.a.b", COMMUNITY],
+  ] as const)
+    assert.throws(
+      () => build([published(id)], { repository }),
+      /belongs to nobody who may publish here/,
+    );
   // A list entry that Athena would leave out.
   assert.throws(
     () => build([{ ...published("ai.phi.a"), url: "http://plain.test/a" }]),
@@ -283,9 +307,9 @@ test("what cannot be right is refused", () => {
 
 test("blocked.json is held to its form", () => {
   const good = { id: "ai.phi.a", versions: ["1.0.0"], reason: { en: "Why" } };
-  assert.deepEqual(parseBlocked([good]), [good]);
+  assert.deepEqual(parseBlocked([good], "phi"), [good]);
   const staging = { ...good, branches: ["staging"] };
-  const all = parseBlocked([good, staging]);
+  const all = parseBlocked([good, staging], "phi");
   assert.deepEqual(all, [good, staging]);
   assert.deepEqual(blockedOn(all, "staging"), all);
   assert.deepEqual(blockedOn(all, "main"), [good]);
@@ -300,5 +324,5 @@ test("blocked.json is held to its form", () => {
     [[{ ...good, branches: "staging" }], /"branches" of ai\.phi\.a/],
     [[{ ...good, branches: null }], /"branches" of ai\.phi\.a/],
   ] as const)
-    assert.throws(() => parseBlocked(value), words);
+    assert.throws(() => parseBlocked(value, "phi"), words);
 });

@@ -1,0 +1,37 @@
+{
+  "manifestVersion": 1,
+  "id": "community.your-name.word-tool",
+  "version": "1.0.0",
+  "engines": { "athenaPluginApi": "^1.1.0" },
+  "meta": {
+    "name": { "en": "Example Dictionary" },
+    "summary": { "en": "Look up what a word means." },
+    "category": "search"
+  },
+  "main": "index.js",
+  "settings": {
+    "apiKey": {
+      "type": "secret",
+      "required": true,
+      "sendTo": "https://api.example.com",
+      "label": { "en": "API key" }
+    }
+  },
+  "contributes": {
+    "toolSummary": "Look up the meaning of English words.",
+    "tools": [
+      {
+        "name": "look_up_word",
+        "title": { "en": "Look up a word" },
+        "description": "Returns what an English word means.",
+        "effect": "read",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "word": { "type": "string", "minLength": 1 } },
+          "required": ["word"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

@@ -20,7 +20,15 @@ import {
   type StoreVersion,
 } from "@phi-ai/athena-plugin-sdk/store-index";
 import { compareVersions, compatibleApi, isVersion } from "@phi-ai/athena-plugin-sdk/version";
-import { isBranch, otherBranch, type Branch } from "./names.mts";
+import {
+  authorOf,
+  isBranch,
+  isOwnId,
+  otherBranch,
+  type Branch,
+  type Publisher,
+  type Repository,
+} from "./names.mts";
 import { readManifest } from "./plugins.mts";
 
 /** Every minor version of the interface there has been, one of each. */
@@ -43,7 +51,9 @@ export interface PublishedPackage {
  */
 export function buildIndex(input: {
   packages: readonly PublishedPackage[];
-  branch: Branch;
+  /** What has a release, with all that the list leaves out: it can be blocked as well. */
+  released?: readonly { id: string; version: string }[];
+  repository: Repository;
   /** Those of the branch: `blockedOn`. */
   blocked: readonly BlockedEntry[];
   /** Ids in the order they are shown; the others follow by id. */
@@ -51,17 +61,24 @@ export function buildIndex(input: {
   serial: number;
   publishedAt: string;
 }): { index: StoreIndex; files: Map<string, Uint8Array> } {
+  const { repository, released = [] } = input;
   const files = new Map<string, Uint8Array>();
   const plugins = new Map<string, (ReadPackage & { unusable?: boolean })[]>();
   for (const item of input.packages) {
     const read = { ...readPackage(item), unusable: item.unusable };
+    if (!isOwnId(repository.publisher, read.id))
+      throw new Error(`${read.id} belongs to nobody who may publish here`);
     const versions = plugins.get(read.id) ?? [];
     if (versions.some(({ entry }) => entry.version === read.entry.version))
       throw new Error(`${read.id} ${read.entry.version} is there twice`);
     plugins.set(read.id, [...versions, read]);
   }
-  const [problem] = neverPublished(input.blocked, input.branch, (id, version) =>
-    Boolean(plugins.get(id)?.some(({ entry }) => entry.version === version)),
+  const [problem] = neverPublished(
+    input.blocked,
+    repository,
+    (id, version) =>
+      Boolean(plugins.get(id)?.some(({ entry }) => entry.version === version)) ||
+      released.some((one) => one.id === id && one.version === version),
   );
   if (problem) throw new Error(`blocked.json: ${problem}`);
   for (const id of input.order)
@@ -83,7 +100,14 @@ export function buildIndex(input: {
       const { stands } = all[0]!;
       if (all.some((one) => !isDeepStrictEqual(one.stands, stands)))
         throw new Error(`${id} is not for the same thing in every version`);
-      return { id, ...publisherOf(id), ...stands, versions: kept };
+      const author = authorOf(repository, id);
+      return {
+        id,
+        publisher: repository.publisher,
+        ...(author && { author }),
+        ...stands,
+        versions: kept,
+      };
     });
   const index: StoreIndex = {
     schemaVersion: 1,
@@ -121,18 +145,7 @@ export function keptVersions<T extends Pick<StoreVersion, "version" | "athenaPlu
 export const isBlocked = (blocked: readonly BlockedVersion[], id: string, version: string) =>
   blocked.some((item) => item.id === id && item.versions.includes(version));
 
-function publisherOf(id: string): Pick<StorePlugin, "publisher" | "author"> {
-  if (id.startsWith("ai.phi.")) return { publisher: "phi" };
-  const [place, author, ...rest] = id.split(".");
-  if (place !== "community" || !author || rest.length !== 1)
-    throw new Error(`${id} belongs to nobody who may publish here`);
-  return {
-    publisher: "community",
-    author: { name: author, url: `https://github.com/${author}` },
-  };
-}
-
-interface ReadPackage {
+export interface ReadPackage {
   id: string;
   manifest: PluginManifest;
   manifestText: string;
@@ -142,13 +155,39 @@ interface ReadPackage {
   shown: Map<string, Uint8Array>;
 }
 
-const SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
+/** The files of a package that a list shows before it is installed. */
+export const SHOWN = /^(?:README(?:\.[A-Za-z_]+)?\.md|icon\.(?:svg|png))$/;
+
+/** The id and the version alone, which can be told of a package of any time. */
+export const identityOf = ({ url, bytes }: PublishedPackage): { id: string; version: string } =>
+  identityIn(url, manifestIn(url, unzipSync(bytes, { filter: ({ name }) => name === MANIFEST })));
+
+/** The same of the text of a manifest. */
+export function identityIn(url: string, text: string): { id: string; version: string } {
+  let manifest: { id?: unknown; version?: unknown } | null;
+  try {
+    manifest = JSON.parse(text);
+  } catch {
+    throw new Error(`${url}: ${MANIFEST} is not JSON`);
+  }
+  const { id, version } = manifest ?? {};
+  if (typeof id !== "string" || !isVersion(version))
+    throw new Error(`${url}: ${MANIFEST} has no id or no version`);
+  return { id, version };
+}
+
+const MANIFEST = "athena-plugin.json";
+
+function manifestIn(url: string, files: Record<string, Uint8Array>): string {
+  const file = Object.hasOwn(files, MANIFEST) ? files[MANIFEST] : undefined;
+  if (!file) throw new Error(`${url} has no ${MANIFEST} at its root`);
+  return new TextDecoder().decode(file);
+}
 
 export function readPackage({ url, bytes }: PublishedPackage): ReadPackage {
-  const files = new Map(Object.entries(unzipSync(bytes)));
-  const file = files.get("athena-plugin.json");
-  if (!file) throw new Error(`${url} has no athena-plugin.json at its root`);
-  const manifestText = new TextDecoder().decode(file);
+  const unzipped = unzipSync(bytes);
+  const files = new Map(Object.entries(unzipped));
+  const manifestText = manifestIn(url, unzipped);
   const manifest = readManifest(manifestText);
   const { id, version, engines, meta, contributes } = manifest;
   const shown = new Map(
@@ -204,10 +243,11 @@ export interface BlockedEntry extends BlockedVersion {
 }
 
 /**
- * `blocked.json`, held to more than Athena asks of the list. It has the entries
- * of every branch.
+ * `blocked.json`, held to more than Athena asks of the list. Ours has the entries
+ * of every branch, and may block a plugin of the community. The community has one
+ * list and its own plugins.
  */
-export function parseBlocked(value: unknown): BlockedEntry[] {
+export function parseBlocked(value: unknown, publisher: Publisher): BlockedEntry[] {
   if (!Array.isArray(value)) throw new Error("blocked.json must be a list");
   return value.map((item: Partial<BlockedEntry> | null) => {
     const { id, versions, reason, branches, unpublished } = item ?? {};
@@ -216,6 +256,14 @@ export function parseBlocked(value: unknown): BlockedEntry[] {
       throw new Error(`blocked.json: ${id} needs a list of versions`);
     if (!reason?.en?.trim() || !Object.values(reason).every((text) => typeof text === "string"))
       throw new Error(`blocked.json: ${id} needs a reason in English`);
+    if (publisher === "community") {
+      if (!isOwnId(publisher, id))
+        throw new Error(`blocked.json: ${id} is no plugin of this repository`);
+      if (branches !== undefined)
+        throw new Error(
+          `blocked.json: ${id} has "branches", but there is only one list here: take it out`,
+        );
+    }
     if (
       branches !== undefined &&
       !(Array.isArray(branches) && branches.length && branches.every(isBranch))
@@ -238,19 +286,22 @@ export const blockedOn = (entries: readonly BlockedEntry[], branch: Branch): Blo
 /** The versions of `blockedOn` that have no release, each with what to do. */
 export function neverPublished(
   blocked: readonly BlockedEntry[],
-  branch: Branch,
+  { publisher, branch }: Repository,
   isPublished: (id: string, version: string) => boolean,
 ): string[] {
   const other = otherBranch(branch);
-  return blocked.flatMap(({ id, versions, branches, unpublished }) =>
-    versions
+  return blocked.flatMap(({ id, versions, branches, unpublished }) => {
+    let where = "";
+    // Ours may block one of the community, which no branch here publishes.
+    if (publisher === "phi" && !isOwnId(publisher, id)) where = ' here: add "unpublished": true';
+    else if (publisher === "phi")
+      where =
+        ` on ${branch}` +
+        (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`);
+    return versions
       .filter((version) => !unpublished && !isPublished(id, version))
-      .map(
-        (version) =>
-          `${id} ${version} was never published on ${branch}` +
-          (branches ? "" : `; if only ${other} has it, add "branches": ["${other}"]`),
-      ),
-  );
+      .map((version) => `${id} ${version} was never published${where}`);
+  });
 }
 
 /**
@@ -266,8 +317,10 @@ export const mayNotBeSigned = (
     // Two that differ in what follows a + are the same one to Athena.
     (item) => item.id === id && item.versions.some((one) => compareVersions(one, version) === 0),
   );
-const BLOCKED = "is blocked on staging or main";
-export const NOT_SIGNED = `${BLOCKED}: raise its version`;
+const isBlockedOn = (publisher: Publisher) =>
+  `is blocked${publisher === "phi" ? " on staging or main" : ""}`;
+export const notSigned = (publisher: Publisher): string =>
+  `${isBlockedOn(publisher)}: raise its version`;
 
 /**
  * The same of one that has a release already, so that a run does not sign it but
@@ -277,10 +330,11 @@ export const NOT_SIGNED = `${BLOCKED}: raise its version`;
 export const releasedButBlocked = (
   id: string,
   version: string,
-  branch: Branch,
+  { publisher, branch }: Repository,
   raise = true,
 ): string =>
-  `${id} ${version} ${raise ? `${NOT_SIGNED}, and` : `${BLOCKED}:`} block ${version} for ${branch} ` +
+  `${id} ${version} ${raise ? `${notSigned(publisher)}, and` : `${isBlockedOn(publisher)}:`} ` +
+  `block ${version} for ${branch} ` +
   `in blocked.json too, since ${branch} has released it`;
 
 /**
@@ -293,14 +347,14 @@ export const blockedOffers = (
   /** The versions as the list has them, the newest first. */
   plugins: readonly { id: string; versions: readonly { version: string }[] }[],
   isOffered: (id: string, version: string) => boolean,
-  branch: Branch,
+  repository: Repository,
   /** Of both files, as for `mayNotBeSigned`. */
   blocked: readonly BlockedEntry[],
 ): string[] =>
   plugins.flatMap(({ id, versions }) =>
     versions.flatMap(({ version }, place) =>
       mayNotBeSigned(blocked, id, version) && !isOffered(id, version)
-        ? [releasedButBlocked(id, version, branch, place === 0)]
+        ? [releasedButBlocked(id, version, repository, place === 0)]
         : [],
     ),
   );
@@ -308,7 +362,7 @@ export const blockedOffers = (
 /** The `blocked.json` the other branch has now, which a workflow got as a file. */
 export async function readOtherBlocked(file: string): Promise<BlockedEntry[]> {
   try {
-    return parseBlocked(JSON.parse(await readFile(file, "utf8")));
+    return parseBlocked(JSON.parse(await readFile(file, "utf8")), "phi");
   } catch (error) {
     throw new Error(
       `the blocked.json of the other branch cannot be used: ${(error as Error).message}`,
@@ -316,6 +370,19 @@ export async function readOtherBlocked(file: string): Promise<BlockedEntry[]> {
     );
   }
 }
+
+/**
+ * What still has to be blocked of the plugins without a source: nobody could
+ * repair one of these, and only a blocked version is taken off a computer.
+ */
+export const goneButNotBlocked = (
+  released: readonly { id: string; version: string }[],
+  hasSource: (id: string) => boolean,
+  blocked: readonly BlockedVersion[],
+): string[] =>
+  released
+    .filter(({ id, version }) => !hasSource(id) && !isBlocked(blocked, id, version))
+    .map(({ id, version }) => `${id} ${version} has to be blocked, since its source is gone`);
 
 /** The packages in one of the folders the steps of a release hand on. */
 export async function packagesIn(

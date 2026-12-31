@@ -4,10 +4,11 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { unzipSync, zipSync } from "fflate";
 import { checkPackage, sealIndex, signPackage } from "@phi-ai/athena-plugin-sdk/package-format";
-import { manifestOf, packageOf, testKeys, workspace, writePlugin } from "./fixtures";
-import { checkLists, checkOffers, checkPlugins, readPublished } from "./check.mts";
+import { packageOf, testKeys, workspace } from "./fixtures";
+import { MAIN, NAME, setup, SITES, STAGING } from "./release-fixtures";
+import { checkAll, checkLists, checkPlugins } from "./check.mts";
 import type { Releases } from "./github.mts";
-import { parseBlocked, readOtherBlocked, sha256, type BlockedEntry } from "./index.mts";
+import { parseBlocked, readOtherBlocked, sha256 } from "./index.mts";
 import {
   BRANCHES,
   branchOf,
@@ -21,133 +22,12 @@ import {
   type Branch,
   type Repository,
 } from "./names.mts";
-import { openList, readKeys, type OurKeys } from "./online.mts";
-import {
-  confirmRelease,
-  main as publishMain,
-  placeSite,
-  readyToDeploy,
-  uploadPackages,
-} from "./publish.mts";
+import { openList, readKeys } from "./online.mts";
+import { confirmRelease, main as publishMain, placeSite } from "./publish.mts";
 import { buildRelease } from "./release.mts";
-import { main as signMain, signRelease } from "./sign.mts";
+import { main as signMain } from "./sign.mts";
 
-const NAME = "someone/plugins";
-const SITES = {
-  main: { site: "https://example.com/plugins/", tagPrefix: "" },
-  staging: { site: "https://example.com/plugins/staging/", tagPrefix: "staging/" },
-};
-const MAIN: Repository = { name: NAME, branch: "main", ...SITES.main };
-const STAGING: Repository = { name: NAME, branch: "staging", ...SITES.staging };
-
-/**
- * The repository, GitHub's releases and the site, all in one folder. With the
- * folder and the releases of another one, it is the other branch of the same.
- */
-async function setup(
-  t: TestContext,
-  repository: Repository = MAIN,
-  shared: { root?: string; stored?: Map<string, { name: string; bytes: Uint8Array }> } = {},
-) {
-  const root = shared.root ?? (await workspace(t));
-  const work = path.join(root, `work-${repository.branch}`);
-  const { privateKeys, publicKeys } = testKeys();
-  const keys: OurKeys = { current: publicKeys, retired: [] };
-  // Every list is a minute after the one before.
-  let now = Date.UTC(2026, 0, 1);
-  const stored = shared.stored ?? new Map<string, { name: string; bytes: Uint8Array }>();
-  let uploads = Infinity;
-  const releases: Releases = {
-    tags: async () => [...stored.keys()],
-    read: async (tag) => {
-      const release = stored.get(tag);
-      return (
-        release && {
-          name: release.name,
-          sha256: sha256(release.bytes),
-          bytes: async () => release.bytes,
-        }
-      );
-    },
-    create: async (tag, name, bytes) => {
-      if (uploads-- <= 0) throw new Error("the connection broke off");
-      stored.set(tag, { name, bytes });
-      return tag;
-    },
-  };
-  let list: string | undefined;
-  await writeFile(path.join(root, "blocked.json"), "[]");
-  await writeFile(path.join(root, "order.json"), "[]");
-  const writeKeys = async (own: object) => {
-    const file = path.join(root, "keys.json");
-    const others = await readFile(file, "utf8").then(JSON.parse, () => ({}));
-    await writeFile(file, JSON.stringify({ ...others, [repository.branch]: own }));
-  };
-  await writeKeys(publicKeys);
-  const add = (name: string, version = "1.0.0", readme = "# One\n") =>
-    writePlugin(root, `plugins/${name}`, manifestOf(`ai.phi.${name}`, version), {
-      "README.md": readme,
-    });
-  const cache = path.join(root, "cache");
-  const build = () => buildRelease({ work, root, repository, releases, cache });
-  const online = () => list;
-  const site: typeof fetch = async (url) => {
-    assert.equal(String(url), listUrl(repository));
-    return new Response(list ?? "", { status: list === undefined ? 404 : 200 });
-  };
-  const sign = (options: Partial<Parameters<typeof signRelease>[0]> = {}) =>
-    signRelease({
-      work,
-      root,
-      repository,
-      otherBlocked: [],
-      key: "primary",
-      privateKey: privateKeys[options.key ?? "primary"],
-      keys,
-      online: list,
-      now: new Date((now += 60_000)),
-      ...options,
-    });
-  const publish = (otherBlocked: BlockedEntry[] = []) =>
-    uploadPackages({ work, repository, releases, otherBlocked });
-  const ready = (otherBlocked: BlockedEntry[] = []) =>
-    readyToDeploy({ work, root, repository, keys, otherBlocked, fetch: site });
-  const deploy = async () => {
-    await ready();
-    list = await readFile(path.join(work, "site/v1/index.json"), "utf8");
-  };
-  return {
-    root,
-    work,
-    cache,
-    privateKeys,
-    publicKeys,
-    releases,
-    stored,
-    add,
-    build,
-    sign,
-    deploy,
-    writeKeys,
-    published: () => readPublished(root, repository, releases, cache),
-    repository,
-    site,
-    publish,
-    ready,
-    breakAfter: (count: number) => (uploads = count),
-    keys,
-    online,
-    setOnline: (text: string | undefined) => (list = text),
-    block: (value: unknown) => writeFile(path.join(root, "blocked.json"), JSON.stringify(value)),
-    async release(options: Parameters<typeof sign>[0] = {}) {
-      const added = await build();
-      const index = await sign(options);
-      await publish();
-      await deploy();
-      return { added, index };
-    },
-  };
-}
+const ourBlocked = (value: unknown) => parseBlocked(value, "phi");
 
 test("a first release, then one with a new version", async (t) => {
   const s = await setup(t);
@@ -276,20 +156,19 @@ test("both keys can be replaced, and every plugin then needs a new version", asy
   s.keys.current = next.publicKeys;
   s.keys.retired = [s.publicKeys.primary, s.publicKeys.backup];
   await s.writeKeys({ ...next.publicKeys, retired: s.keys.retired });
-  assert.deepEqual(await readKeys(s.root, "main"), s.keys);
+  assert.deepEqual(await readKeys(s.root, MAIN), s.keys);
   await s.add("one", "1.0.1");
   const privateKey = next.privateKeys.primary;
   await s.build();
   await assert.rejects(s.sign({ privateKey }), /ai\.phi\.two 1\.0\.0 is signed with a retired key/);
-  const published = async () => (await s.published()).plugins;
-  assert.deepEqual(await checkPlugins(s.root, await published()), [
+  assert.deepEqual(await checkPlugins(s.root, { publisher: "phi" }, await s.published()), [
     {
       plugin: "plugins/two",
       problem: "1.0.0 is signed with a key that was replaced: raise the version above 1.0.0",
     },
   ]);
   await s.add("two", "1.0.1");
-  assert.deepEqual(await checkPlugins(s.root, await published()), []);
+  assert.deepEqual(await checkPlugins(s.root, { publisher: "phi" }, await s.published()), []);
   const { index } = await s.release({ privateKey });
   assert.deepEqual(
     index.plugins.map(({ versions }) => versions.map((v) => v.version)),
@@ -479,10 +358,10 @@ test("a pull request is compared with every release, listed or not", async (t) =
   await s.block([{ id: "ai.phi.one", versions: ["1.0.0"], reason: { en: "It lost keys." } }]);
   await s.release();
   await s.add("one", "1.0.0", "# Another text\n");
-  const { versions, plugins } = await read();
-  assert.deepEqual([...versions], [["ai.phi.one", ["1.0.0"]]]);
+  const published = await read();
+  assert.deepEqual([...published.versions], [["ai.phi.one", ["1.0.0"]]]);
   assert.match(
-    (await checkPlugins(s.root, plugins))[0]!.problem,
+    (await checkPlugins(s.root, { publisher: "phi" }, published))[0]!.problem,
     /it changed, but 1\.0\.0 is published/,
   );
   s.stored.set("ai.phi.one-v1.0.0", {
@@ -555,7 +434,7 @@ test("repository.json says where the packages and the list of each branch are", 
   const root = await workspace(t);
   const write = (value: object) =>
     writeFile(path.join(root, "repository.json"), JSON.stringify(value));
-  const right = { name: NAME, branches: SITES };
+  const right = { publisher: "phi", name: NAME, branches: SITES };
   await write(right);
   assert.deepEqual(await readRepository(root, "main"), MAIN);
   const staging = await readRepository(root, "staging");
@@ -578,7 +457,9 @@ test("repository.json says where the packages and the list of each branch are", 
   for (const wrong of [
     {},
     { ...right, name: "plugins" },
-    { name: NAME, branches: { main: SITES.main } },
+    { ...right, publisher: undefined },
+    { ...right, publisher: "somebody" },
+    { ...right, branches: { main: SITES.main } },
     having("main", { site: "http://example.com/" }),
     having("main", { site: "https://example.com/plugins" }),
     having("main", { tagPrefix: undefined }),
@@ -596,25 +477,32 @@ test("repository.json says where the packages and the list of each branch are", 
 
 test("the branch is the one that is named, else the one a run is for", () => {
   const run = (ref: string, base = "") => ({ GITHUB_REF_NAME: ref, GITHUB_BASE_REF: base });
-  assert.equal(branchOf("main", run("staging", "staging")), "main");
-  assert.equal(branchOf(undefined, run("12/merge", "main")), "main");
-  assert.equal(branchOf(undefined, run("main", "staging")), "staging");
-  assert.equal(branchOf(undefined, run("main")), "main");
-  assert.equal(branchOf(undefined, run("staging")), "staging");
+  assert.equal(branchOf("phi", "main", run("staging", "staging")), "main");
+  assert.equal(branchOf("phi", undefined, run("12/merge", "main")), "main");
+  assert.equal(branchOf("phi", undefined, run("main", "staging")), "staging");
+  assert.equal(branchOf("phi", undefined, run("main")), "main");
+  assert.equal(branchOf("phi", undefined, run("staging")), "staging");
   for (const env of [{}, run("feat/x"), run("12/merge", "feat/x")])
-    assert.equal(branchOf(undefined, env), "staging");
+    assert.equal(branchOf("phi", undefined, env), "staging");
   // A typing error must not become staging.
-  assert.throws(() => branchOf("mian", run("main")), /--branch is staging or main, not mian/);
+  assert.throws(
+    () => branchOf("phi", "mian", run("main")),
+    /--branch is staging or main, not mian/,
+  );
 
-  assert.equal(publishingBranch("staging", {}), "staging");
-  assert.equal(publishingBranch(undefined, run("main")), "main");
+  assert.equal(publishingBranch("phi", "staging", {}), "staging");
+  assert.equal(publishingBranch("phi", undefined, run("main")), "main");
   for (const env of [{}, run("feat/x"), run("12/merge", "main")])
-    assert.throws(() => publishingBranch(undefined, env), /only staging and main are published/);
-  assert.throws(() => publishingBranch("feat/x", run("main")), /not feat\/x/);
+    assert.throws(
+      () => publishingBranch("phi", undefined, env),
+      /only staging and main are published/,
+    );
+  assert.throws(() => publishingBranch("phi", "feat/x", run("main")), /not feat\/x/);
 });
 
-test("sign and publish stop on any other branch, before they read anything", async (t) => {
+test("sign and publish stop on any other branch, before they read anything else", async (t) => {
   const root = await workspace(t);
+  await writeFile(path.join(root, "repository.json"), JSON.stringify({ publisher: "phi" }));
   const { privateKeys } = testKeys();
   const set = (name: string, value: string | undefined) => {
     if (value === undefined) delete process.env[name];
@@ -668,16 +556,13 @@ const reason = { en: "It lost keys." };
 const problemsOf = async (
   { root, published, releases, cache, site }: Setup,
   repository: Repository,
-  otherBlocked = parseBlocked([]),
+  otherBlocked = ourBlocked([]),
   fetch = site,
 ) => {
-  const { versions, plugins } = await published();
-  const offers = { root, repository, versions, otherBlocked, releases, cache, fetch };
-  return [
-    ...(await checkLists(root, repository, versions, otherBlocked)),
-    ...(await checkOffers(offers)),
-    ...(await checkPlugins(root, plugins)),
-  ].map(({ plugin, problem }) => `${plugin}: ${problem}`);
+  await published();
+  return (await checkAll({ root, repository, otherBlocked, releases, cache, fetch })).map(
+    ({ plugin, problem }) => `${plugin}: ${problem}`,
+  );
 };
 
 test("staging and main publish the same version, each with its tag and its keys", async (t) => {
@@ -762,7 +647,7 @@ test("a version that was blocked on any branch is signed on none", async (t) => 
 
   // Main waits for its approval while staging blocks the version.
   await main.build();
-  const otherBlocked = parseBlocked([entry]);
+  const otherBlocked = ourBlocked([entry]);
   await assert.rejects(main.sign({ otherBlocked }), blocked);
   assert.deepEqual(await problemsOf(main, MAIN, otherBlocked), [
     "plugins/one: 1.0.1 is blocked on staging or main: raise its version",
@@ -795,7 +680,7 @@ test("what is blocked after it was signed does not go out", async (t) => {
   await main.build();
   await main.sign();
   // The jobs after it can be started again days later, without signing again.
-  const otherBlocked = parseBlocked([{ id: "ai.phi.two", versions: ["1.0.1"], reason }]);
+  const otherBlocked = ourBlocked([{ id: "ai.phi.two", versions: ["1.0.1"], reason }]);
   const before = [...main.stored.keys()];
   await assert.rejects(main.publish(otherBlocked), {
     message: "ai.phi.two 1.0.1 is blocked on staging or main: raise its version",
@@ -841,7 +726,7 @@ test("what was uploaded but never listed is not listed once the other branch blo
   await main.publish();
   const before = main.online();
   const entry = { id: "ai.phi.one", versions: ["1.0.1"], reason };
-  const otherBlocked = parseBlocked([{ ...entry, branches: ["staging"] }]);
+  const otherBlocked = ourBlocked([{ ...entry, branches: ["staging"] }]);
 
   // The next one has nothing to sign.
   assert.deepEqual(await main.build(), []);
@@ -916,7 +801,7 @@ test("what the list offers already stays when the other branch blocks it for its
   await main.release();
   await main.add("one", "1.0.1");
   await main.release();
-  const otherBlocked = parseBlocked([
+  const otherBlocked = ourBlocked([
     { id: "ai.phi.one", versions: ["1.0.1"], reason, branches: ["staging"] },
   ]);
   for (const [version, listed] of [
@@ -941,7 +826,7 @@ test("without a list of the same key every version is offered for the first time
   await main.add("one");
   await main.release();
   await main.build();
-  const otherBlocked = parseBlocked([
+  const otherBlocked = ourBlocked([
     { id: "ai.phi.one", versions: ["1.0.0"], reason, branches: ["staging"] },
   ]);
   const message = uploaded("ai.phi.one", "1.0.0");
@@ -974,7 +859,7 @@ test("a version that would not be listed anyway stops nothing", async (t) => {
     await main.release();
   }
   const entry = (...versions: string[]) => ({ id: "ai.phi.one", versions, reason });
-  const old = parseBlocked([entry("1.0.0")]);
+  const old = ourBlocked([entry("1.0.0")]);
   assert.deepEqual(await problemsOf(main, MAIN, old), []);
   await main.release({ otherBlocked: old });
   // With a newer one gone, it would come back.
@@ -992,7 +877,7 @@ test("blocking what main already published stops no release of main", async (t) 
   await main.release();
   const entry = { id: "ai.phi.one", versions: ["1.0.0"], reason };
   // Only staging has the entry yet: it decides what is signed, and lists nothing.
-  const otherBlocked = parseBlocked([entry]);
+  const otherBlocked = ourBlocked([entry]);
   assert.deepEqual(await problemsOf(main, MAIN, otherBlocked), []);
   assert.deepEqual((await main.release({ otherBlocked })).index.blocked, []);
   await main.block([entry]);
@@ -1019,14 +904,14 @@ test("without keys main can be checked and not signed", async (t) => {
   await staging.add("one");
   await staging.release();
   assert.deepEqual(await problemsOf(main, MAIN), []);
-  await assert.rejects(readKeys(main.root, "main"), {
+  await assert.rejects(readKeys(main.root, MAIN), {
     message: "keys.json has no keys for main yet; see docs/publishing.md",
   });
-  assert.deepEqual(await readKeys(main.root, "staging"), staging.keys);
+  assert.deepEqual(await readKeys(main.root, STAGING), staging.keys);
   // Else a package nobody approved would install in the Athena of everybody.
   await main.writeKeys({ ...main.publicKeys, backup: staging.publicKeys.backup });
-  for (const branch of BRANCHES)
-    await assert.rejects(readKeys(main.root, branch), /staging and main have a key in common/);
+  for (const repository of [MAIN, STAGING])
+    await assert.rejects(readKeys(main.root, repository), /staging and main have a key in common/);
 });
 
 test("each branch changes only its own part of the site", async (t) => {

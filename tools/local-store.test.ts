@@ -16,16 +16,23 @@ import {
   publicKeyText,
   type PublicKeys,
 } from "@phi-ai/athena-plugin-sdk/package-format";
+import { unzipSync } from "fflate";
 import { parseStoreIndex } from "@phi-ai/athena-plugin-sdk/store-index";
 import { ICON, manifestOf, testKeys, workspace, writePlugin } from "./fixtures";
 import { sha256 } from "./index.mts";
 import { localKey, openLocalStore } from "./local-store.mts";
+import { NO_DEPENDENCIES } from "./registry-fixtures";
+import { COMMUNITY, NAME, SITES, STAGING } from "./release-fixtures";
 
 const { primary: privateKey } = testKeys().privateKeys;
+
+const inRepository = (root: string, value: object) =>
+  writeFile(path.join(root, "repository.json"), JSON.stringify(value));
 
 /** A checkout that has a plugin with code and one without. */
 async function plugins(t: TestContext) {
   const root = await workspace(t);
+  await inRepository(root, { publisher: "phi", name: NAME, branches: SITES });
   await writePlugin(root, "plugins/one", manifestOf("ai.phi.one", "1.2.0"));
   await writePlugin(
     root,
@@ -48,7 +55,7 @@ const bytesOf = async (url: string | URL) => {
 
 test("Athena's own reader takes the local list and its packages", async (t) => {
   const { folders } = await plugins(t);
-  const store = await openLocalStore({ folders, port: 0, privateKey });
+  const store = await openLocalStore({ folders, port: 0, privateKey, repository: STAGING });
   t.after(() => store.close());
   assert.match(store.url, /^http:\/\/127\.0\.0\.1:\d+\/v1\/index\.json$/);
   const envelope = await (await fetch(store.url)).text();
@@ -86,17 +93,22 @@ test("a plugin that cannot be packed is named, and that is the end", async (t) =
     "src/index.ts": 'import "./missing";',
   });
   await assert.rejects(
-    openLocalStore({ folders: [...folders, path.join(root, "bad")], port: 0, privateKey }),
+    openLocalStore({
+      folders: [...folders, path.join(root, "bad")],
+      port: 0,
+      privateKey,
+      repository: STAGING,
+    }),
     /bad cannot be packed: [^]*Could not resolve "\.\/missing"/,
   );
 });
 
 test("a port that is in use is said to be", async (t) => {
-  const store = await openLocalStore({ folders: [], port: 0, privateKey });
+  const store = await openLocalStore({ folders: [], port: 0, privateKey, repository: STAGING });
   t.after(() => store.close());
   const port = Number(new URL(store.url).port);
   await assert.rejects(
-    openLocalStore({ folders: [], port, privateKey }),
+    openLocalStore({ folders: [], port, privateKey, repository: STAGING }),
     /port \d+ is in use: .* --port/,
   );
 });
@@ -181,7 +193,17 @@ test("what cannot be a key file ends the start", async (t) => {
 async function start(
   t: TestContext,
   root: string,
-  { args = [], stdin = "ignore" }: { args?: readonly string[]; stdin?: "ignore" | "pipe" } = {},
+  {
+    args = [],
+    stdin = "ignore",
+    script = ["local-store.mts"],
+    cwd = root,
+  }: {
+    args?: readonly string[];
+    stdin?: "ignore" | "pipe";
+    script?: readonly [string, ...string[]];
+    cwd?: string;
+  } = {},
 ) {
   const temporary = path.join(root, "temporary");
   await mkdir(temporary, { recursive: true });
@@ -190,11 +212,12 @@ async function start(
     [
       "--import",
       import.meta.resolve("tsx"),
-      path.join(import.meta.dirname, "local-store.mts"),
+      path.join(import.meta.dirname, script[0]),
+      ...script.slice(1),
       ...(args.includes("--port") ? args : ["--port", "0", ...args]),
     ],
     {
-      cwd: root,
+      cwd,
       // All that Athena's own script gives it.
       env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: temporary },
       stdio: [stdin, "pipe", "pipe"],
@@ -225,9 +248,9 @@ async function start(
 }
 
 /** What the command tells a person to give to Athena. */
-function settingsIn(text: string): { url: string; keys: PublicKeys } {
-  const [, url] = /^PHI_PLUGIN_STORE_URL=(\S+)$/m.exec(text)!;
-  const [, keys] = /^PHI_PLUGIN_STORE_KEYS='(.+)'$/m.exec(text)!;
+function settingsIn(text: string, name = "PHI_PLUGIN_STORE"): { url: string; keys: PublicKeys } {
+  const [, url] = new RegExp(`^${name}_URL=(\\S+)$`, "m").exec(text)!;
+  const [, keys] = new RegExp(`^${name}_KEYS='(.+)'$`, "m").exec(text)!;
   return { url: url!, keys: JSON.parse(keys!) };
 }
 
@@ -243,10 +266,61 @@ test("the command prints what Athena needs, and leaves nothing behind but its ke
   assert.deepEqual(await end, [0, null]);
   assert.equal(printed.errors, "");
   assert.deepEqual(await left(), []);
-  assert.deepEqual((await readdir(root)).sort(), [".cache", "plugins", "temporary"]);
+  assert.deepEqual((await readdir(root)).sort(), [
+    ".cache",
+    "plugins",
+    "repository.json",
+    "temporary",
+  ]);
   assert.deepEqual(await readdir(path.join(root, ".cache")), ["local-store-key.pem"]);
   const pem = await readFile(path.join(root, ".cache/local-store-key.pem"), "utf8");
   assert.ok(!printed.out.includes(pem.split("\n")[1]!));
+});
+
+test("as a command of the tools it works on another folder too, and keeps its key there", async (t) => {
+  const { root } = await plugins(t);
+  const cwd = await workspace(t);
+  const { command, printed, end, ready } = await start(t, root, {
+    script: ["cli.mts", "local-store"],
+    args: ["--root", root],
+    cwd,
+  });
+  await ready();
+  assert.equal((await listOf(settingsIn(printed.out))).plugins.length, 2);
+  command.kill("SIGINT");
+  assert.deepEqual(await end, [0, null]);
+  assert.equal(printed.errors, "");
+  assert.deepEqual(await readdir(cwd), []);
+  assert.deepEqual(await readdir(path.join(root, ".cache")), ["local-store-key.pem"]);
+});
+
+test("in the community's repository it serves theirs, under settings of their own", async (t) => {
+  const root = await workspace(t);
+  const { name, packagesFrom, official } = COMMUNITY;
+  const branches = { main: SITES.main };
+  await inRepository(root, { publisher: "community", name, branches, packagesFrom, official });
+  await writePlugin(root, "plugins/ada/notes", manifestOf("community.ada.notes"), NO_DEPENDENCIES);
+  await mkdir(path.join(root, ".cache"));
+  await writeFile(path.join(root, ".cache/local-store-key.pem"), "broken");
+  const { command, printed, end, ready } = await start(t, root);
+  await ready();
+  assert.doesNotMatch(printed.out, /PHI_PLUGIN_STORE/);
+  const { plugins: listed } = await listOf(settingsIn(printed.out, "PHI_PLUGIN_COMMUNITY_STORE"));
+  assert.deepEqual(
+    listed.map(({ id, author }) => [id, author]),
+    [
+      [
+        "community.ada.notes",
+        { name: "ada", url: `https://github.com/${name}/tree/main/plugins/ada/notes` },
+      ],
+    ],
+  );
+  // It says no tree: nobody committed this.
+  const files = unzipSync(await bytesOf(listed[0]!.versions[0]!.package.url));
+  assert.ok(files["index.mjs"] && !files["SOURCE.json"]);
+  command.kill("SIGINT");
+  await end;
+  assert.match(printed.errors, /Athena needs the new PHI_PLUGIN_COMMUNITY_STORE_KEYS/);
 });
 
 test("the next start has the same key and packages, and a list that follows", async (t) => {
@@ -275,7 +349,7 @@ test("a list made in the same second as the one before is newer too", async (t) 
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
   const serials = [];
   for (let time = 0; time < 2; time += 1) {
-    const store = await openLocalStore({ folders, port: 0, privateKey });
+    const store = await openLocalStore({ folders, port: 0, privateKey, repository: STAGING });
     serials.push((await listOf(store)).serial);
     await store.close();
     t.mock.timers.tick(100);
@@ -294,10 +368,11 @@ test("a broken key file is replaced, and the command says so", async (t) => {
   assert.match(printed.errors, /local-store-key\.pem had no usable key.*PHI_PLUGIN_STORE_KEYS/);
 });
 
-test("a wrong port gets the usage, with the port it takes by itself", async (t) => {
+test("a wrong port gets the usage, with the port it takes by itself and all else", async (t) => {
   const { printed, end } = await start(t, await workspace(t), { args: ["--port", "none"] });
   assert.deepEqual(await end, [2, null]);
-  assert.match(printed.errors, /--port 28791/);
+  for (const option of ["--port 28791", "--for-parent", "--root <repository>"])
+    assert.ok(printed.errors.includes(option), option);
 });
 
 const FOR_PARENT = { args: ["--for-parent"], stdin: "pipe" } as const;

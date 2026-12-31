@@ -4,9 +4,9 @@
 
 模型插件把 Athena 接到一家厂商：用户安装插件、填 Key，然后在「模型」页选这家的模型。本文对应接口 1.1。类型说明见 [`sdk/`](../sdk/README.md)。
 
-## 从现成的改起
+## 从模板开始
 
-把 `plugins/deepseek/` 复制到 `community/<作者>/<名字>/`：厂商有 AI SDK 包时，它是最短的例子。厂商用的是 OpenAI 的 Chat Completions 格式，就复制 `plugins/nvidia/`。放进 community 后，引用 `shared/` 要多一层（`../../../../shared/…`）。
+自己写插件，从[社区插件的仓库](../README.zh_CN.md#社区插件)里的 `templates/model` 开始，它对应一家用 OpenAI 的 Chat Completions 格式的厂商。要改哪些地方、怎么跑测试、怎么打包，写在它的 `GUIDE.zh_CN.md` 里；怎么投稿，见那边的 `CONTRIBUTING.zh_CN.md`。我们的插件里可以看两个：厂商有 AI SDK 包时，[`deepseek`](../plugins/deepseek) 是最短的例子；用 Chat Completions 格式的，看 [`nvidia`](../plugins/nvidia)。
 
 ```text
 <名字>/
@@ -23,13 +23,9 @@
     └── data/              必须写下来的模型名
 ```
 
-然后在 Athena 里试：
+大部分事情由共用的代码来做。在别的仓库里，它是 [`@phi-ai/athena-plugin-shared`](publishing.md#the-packages-for-others) 这个包，每个文件都可以单独引用：本文写的 `shared/ai-sdk/provider.ts`，在那里是 `@phi-ai/athena-plugin-shared/ai-sdk/provider`。只有这个仓库里的插件才按路径引用。`test-support/`、`sdk/fixtures/` 和 `tools/` 里的东西，没有哪个包能给插件用：它们是给这里的插件用的，你可以参考。
 
-```bash
-pnpm package community/<作者>/<名字>
-```
-
-安装包会写到 `dist/`。打开**设置 → 插件 → 从文件安装…**选它。改了代码要重新打包、重新安装。
+在 Athena 里试：照模板的 `GUIDE.zh_CN.md` 打包，安装包会写到 `dist/`。打开**设置 → 插件 → 从文件安装…**选它。改了代码要重新打包、重新安装。
 
 ## athena-plugin.json
 
@@ -103,11 +99,11 @@ pnpm package community/<作者>/<名字>
 
 ## 代码
 
-`src/index.ts` 导出一个对象，包含声明和 `activate`。`activate` 只注册 provider，不发请求，10 秒内完成。这里不解析声明，这样包里就不会带上解析器；声明写错时，由 `pnpm check` 和仓库的测试指出。
+`src/index.ts` 导出一个对象，包含声明和 `activate`。`activate` 只注册 provider，不发请求，10 秒内完成。这里不解析声明，这样包里就不会带上解析器；声明写错时，由仓库的检查和测试指出。
 
 ```ts
 import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
-import { bundledManifest } from "../../../../shared/manifest";
+import { bundledManifest } from "@phi-ai/athena-plugin-shared/manifest";
 import manifest from "../athena-plugin.json";
 import { createExampleProvider } from "./provider";
 
@@ -286,7 +282,7 @@ async hearLive(call) {
 node tools/tidy-svg.mjs <下载的>.svg <插件文件夹>/icon.svg
 ```
 
-来源要写进 `NOTICE`。
+这个仓库里的插件，来源要写进 `NOTICE`。
 
 ## 大文件
 

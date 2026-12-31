@@ -6,12 +6,14 @@ A model provider connects Athena to one vendor: a person installs it, enters a
 key, and chooses the vendor's models on the Models page. This is for interface
 version 1.1. What the types say is in [`sdk/`](../sdk/README.md).
 
-## Start from one that works
+## Start from the template
 
-Copy `plugins/deepseek/` to `community/<author>/<name>/`: it is the shortest
-provider for a vendor with an AI SDK package. For a vendor that speaks OpenAI's
-Chat Completions, copy `plugins/nvidia/`. In a community folder the imports of
-`shared/` are one level deeper (`../../../../shared/…`).
+For a plugin of your own, start from `templates/model` in
+[the repository of the community plugins](../README.md#community-plugins). It is for a vendor that
+speaks OpenAI's Chat Completions. Its `GUIDE.md` says what to change, how to run the tests and how
+to pack it, and the `CONTRIBUTING.md` there how to contribute it. Two of ours to look at are
+[`deepseek`](../plugins/deepseek), the shortest one for a vendor with an AI SDK package, and
+[`nvidia`](../plugins/nvidia), for one that speaks Chat Completions.
 
 ```text
 <name>/
@@ -28,14 +30,16 @@ Chat Completions, copy `plugins/nvidia/`. In a community folder the imports of
     └── data/              model names, when some must be written down
 ```
 
-Then try it in Athena:
+The shared code does most of the work. In any other repository it is the package
+[`@phi-ai/athena-plugin-shared`](publishing.md#the-packages-for-others), and each file of it is
+an entry: what this guide calls `shared/ai-sdk/provider.ts` is
+`@phi-ai/athena-plugin-shared/ai-sdk/provider` there. Only the plugins in this repository import
+the files by their path. What is in `test-support/`, `sdk/fixtures/` and `tools/` is in no
+package that a plugin can use: it is for the plugins here, and for you to read.
 
-```bash
-pnpm package community/<author>/<name>
-```
-
-writes a package to `dist/`. Install it with **Settings → Plugins → Install from
-File…**. After a change, make and install the package again.
+To try the plugin in Athena, pack it as the template's `GUIDE.md` says and install the file from
+`dist/` with **Settings → Plugins → Install from File…**. After a change, make and install the
+package again.
 
 ## athena-plugin.json
 
@@ -135,12 +139,12 @@ give the `instanceId` too. This needs `engines.athenaPluginApi` `^1.1.0`.
 
 `src/index.ts` exports one object with the manifest and `activate`. `activate`
 registers the provider, asks nobody, and ends within ten seconds. The manifest is not
-parsed here, so that the package does not contain the parser: `pnpm check` and the
+parsed here, so that the package does not contain the parser: the check and the
 tests of the repository say what is wrong in it.
 
 ```ts
 import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
-import { bundledManifest } from "../../../../shared/manifest";
+import { bundledManifest } from "@phi-ai/athena-plugin-shared/manifest";
 import manifest from "../athena-plugin.json";
 import { createExampleProvider } from "./provider";
 
@@ -444,7 +448,7 @@ the vendor's own website. This puts an icon in order:
 node tools/tidy-svg.mjs <downloaded>.svg <plugin folder>/icon.svg
 ```
 
-Add where it comes from to `NOTICE`.
+For a plugin in this repository, add where it comes from to `NOTICE`.
 
 ## Large files
 
