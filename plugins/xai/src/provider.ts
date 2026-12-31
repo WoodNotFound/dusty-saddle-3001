@@ -199,7 +199,9 @@ export function createXaiProvider(api: AthenaPluginApi): PluginProvider {
               },
               output: { format: { type: "audio/pcm", rate: 24000 }, speed: call.speed },
             },
-            tools: call.tools.map((tool) => ({ type: "function", ...tool })),
+            ...(call.tools.length > 0 && {
+              tools: call.tools.map((tool) => ({ type: "function", ...tool })),
+            }),
           },
         }),
       );

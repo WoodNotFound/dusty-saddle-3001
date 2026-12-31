@@ -203,7 +203,9 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
               },
               output: { voice: call.voice, format: { type: "pcm", sample_rate: 24000 } },
             },
-            tools: call.tools.map((tool) => ({ type: "function", function: tool })),
+            ...(call.tools.length > 0 && {
+              tools: call.tools.map((tool) => ({ type: "function", function: tool })),
+            }),
           },
         }),
         closedCall,

@@ -90,6 +90,13 @@ export interface RealtimeConfig {
   failures?: Readonly<Record<string, SpeechFailure>>;
 }
 
+/** The `opening` where the model may speak first by itself. It is to use no tool
+ * for that, which is said only if it has some: a vendor may refuse a choice of
+ * tools without tools. */
+export const greeting = ({ tools }: Session): readonly object[] => [
+  { type: "response.create", ...(tools.length > 0 && { response: { tool_choice: "none" } }) },
+];
+
 /** Shared Realtime event vocabulary. Each provider owns its configuration,
  * endpoint, authentication and catalog. Incoming audio never waits on a tool
  * or on the transcript that accompanies the user's turn. */

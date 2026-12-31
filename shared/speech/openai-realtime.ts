@@ -1,7 +1,7 @@
 import type { Voice } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { type Session, callSocket } from "./call-socket";
 import { directions } from "./live-model";
-import { realtime } from "./realtime";
+import { greeting, realtime } from "./realtime";
 import type { SpeechFailure } from "./failures";
 import { INPUT_TRANSCRIPT } from "../src/data/realtime";
 
@@ -85,7 +85,7 @@ export function openAICall(
       rate: 24000,
       truncate: true,
       failures: FAILURES,
-      opening: [{ type: "response.create", response: { tool_choice: "none" } }],
+      opening: greeting(session),
       settings: {
         type: "realtime",
         output_modalities: ["audio"],
@@ -104,7 +104,9 @@ export function openAICall(
           },
           output: { format, voice: session.voice, speed: session.speed },
         },
-        tools: session.tools.map((tool) => ({ type: "function", ...tool })),
+        ...(session.tools.length > 0 && {
+          tools: session.tools.map((tool) => ({ type: "function", ...tool })),
+        }),
       },
     }),
   );

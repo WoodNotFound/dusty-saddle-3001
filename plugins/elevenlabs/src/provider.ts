@@ -17,7 +17,7 @@ import { answered, type SpeechFailure } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { available, callSocket } from "../../../shared/speech/call-socket";
 import { directions, liveModel } from "../../../shared/speech/live-model";
-import { realtime } from "../../../shared/speech/realtime";
+import { greeting, realtime } from "../../../shared/speech/realtime";
 import {
   callLanguage,
   CALL_MODELS,
@@ -158,7 +158,7 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
       const wire = realtime(call, {
         rate: 24000,
         truncate: false,
-        opening: [{ type: "response.create", response: { tool_choice: "none" } }],
+        opening: greeting(call),
         failures: CALL_FAILURES,
         transcript: (value) =>
           value.replace(
@@ -187,7 +187,9 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
             output: { format: { type: "audio/pcm" }, voice: call.voice },
           },
           // Without a limit: Athena answers every tool, and may take minutes.
-          tools: call.tools.map((t) => ({ type: "function", ...t, response_timeout_secs: -1 })),
+          ...(call.tools.length > 0 && {
+            tools: call.tools.map((t) => ({ type: "function", ...t, response_timeout_secs: -1 })),
+          }),
         },
       });
       return callSocket(new Socket("wss://api.elevenlabs.io/v1/convai/realtime"), call, {

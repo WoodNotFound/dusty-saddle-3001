@@ -8,6 +8,7 @@ import { azureOpenAIPlugin } from "../plugins/azure-openai/src/index";
 import { openAICompatiblePlugin } from "../plugins/openai-compatible/src/index";
 import { xaiPlugin } from "../plugins/xai/src/index";
 import { bailianPlugin } from "../plugins/bailian/src/index";
+import { elevenLabsPlugin } from "../plugins/elevenlabs/src/index";
 import { geminiPlugin } from "../plugins/gemini/src/index";
 import { vendorSockets, type VendorSocket } from "../test-support/vendor-socket";
 import { caller, settled } from "../test-support/live-call";
@@ -106,6 +107,7 @@ for (const [plugin, model, url] of [
       ws.says({ type: "session.updated" });
       assert.deepEqual(await next(), { type: "ready" });
       assert.equal(ws.said.at(-1).type, "response.create");
+      if (open) assert.deepEqual(ws.said.at(-1).response, { tool_choice: "none" });
       send({ type: "audio", pcm: new Uint8Array(3200) });
       await settled();
       const appended = ws.said.at(-1);
@@ -235,6 +237,26 @@ for (const [plugin, model, voice] of [
       }
     },
   );
+
+// Soniox takes them in a request, not over the socket: see its own test.
+for (const [plugin, model] of [
+  [openAIPlugin, openai],
+  [azureOpenAIPlugin, "my-live"],
+  [openAICompatiblePlugin, openai],
+  [xaiPlugin, "grok-voice-3.0"],
+  [bailianPlugin, "qwen3.8-omni-flash-realtime"],
+  [elevenLabsPlugin, "eleven_realtime_v1_mini"],
+  [geminiPlugin, "gemini-3.8-live"],
+] as const)
+  test(plugin.manifest.id + " says nothing of tools in a call that has none", async () => {
+    const { ws, next, abort } = await connected(plugin, model, { tools: [] });
+    ws.says(plugin === geminiPlugin ? { setupComplete: {} } : { type: "session.updated" });
+    assert.deepEqual(await next(), { type: "ready" });
+    // The session, and the greeting that is asked for.
+    assert.equal(ws.said.length, plugin === xaiPlugin ? 3 : 2);
+    assert.doesNotMatch(JSON.stringify(ws.said), /tool/i);
+    abort.abort();
+  });
 
 for (const plugin of [openAIPlugin, azureOpenAIPlugin, openAICompatiblePlugin])
   test(plugin.manifest.id + " tells the voices of a call without asking the vendor", async () => {

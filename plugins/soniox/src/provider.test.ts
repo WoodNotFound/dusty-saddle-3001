@@ -35,6 +35,7 @@ function setup(url = link, status = 200, voice = "Poppy") {
     account,
     sockets,
     requests,
+    session,
     ...controls,
     call: () => provider.liveCall!({ ...session, account }),
   };
@@ -265,4 +266,11 @@ test("a call greets in the voice asked for, with a silent microphone", async () 
     assert.deepEqual(socket.said, [{ type: "stop" }]);
     assert.equal(socket.readyState, 3);
   }
+});
+
+test("a call without tools says nothing of them", async () => {
+  const { provider, account, session, requests, abort } = setup();
+  await provider.liveCall!({ ...session, account, tools: [] });
+  assert.equal("tools" in requests[0]!.json(), false);
+  abort.abort();
 });

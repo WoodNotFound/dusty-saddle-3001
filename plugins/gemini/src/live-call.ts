@@ -253,15 +253,17 @@ export function geminiCall(
           // connection, which some models end after 10.
           contextWindowCompression: { slidingWindow: {} },
           sessionResumption: handle ? { handle } : {},
-          tools: [
-            {
-              functionDeclarations: session.tools.map(({ name, description, parameters }) => ({
-                name,
-                description,
-                parametersJsonSchema: parameters,
-              })),
-            },
-          ],
+          ...(session.tools.length > 0 && {
+            tools: [
+              {
+                functionDeclarations: session.tools.map(({ name, description, parameters }) => ({
+                  name,
+                  description,
+                  parametersJsonSchema: parameters,
+                })),
+              },
+            ],
+          }),
         },
       });
     },

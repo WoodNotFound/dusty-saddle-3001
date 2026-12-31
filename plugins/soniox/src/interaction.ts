@@ -25,7 +25,9 @@ export function request(session: Session) {
     voice,
     speed,
     instructions,
-    tools: tools.map((tool) => ({ type: "function", ...tool, timeout_seconds: 180 })),
+    ...(tools.length > 0 && {
+      tools: tools.map((tool) => ({ type: "function", ...tool, timeout_seconds: 180 })),
+    }),
     max_duration_ms: session.maxDurationMs,
     input_audio_format: "pcm_s16le",
     input_sample_rate: 16000,
