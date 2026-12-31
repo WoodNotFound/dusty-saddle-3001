@@ -25,8 +25,7 @@ Plugins by other people have
 template for each kind of plugin, says how to contribute one, and what we look at in a
 review.
 
-**Not open yet.** Please do not send pull requests for now. Its README will say when it
-opens.
+**Open for submissions**, there and not here. Athena does not show these plugins yet.
 
 You can write one for yourself already: start from a template there, and install the package
 you make from its file. Athena warns that nobody signed it.
