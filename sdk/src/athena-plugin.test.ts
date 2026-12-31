@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { speechMatches } from "./speech";
 import {
   fieldOrigin,
   localizedText,
@@ -33,6 +34,33 @@ const manifest = {
     ],
   },
 };
+
+test("a live call needs its own method and a host with a duplex speech route", () => {
+  const supports = ["liveCall"];
+  const parse = (athenaPluginApi: string, jobs = supports, offers = supports) =>
+    parseManifest({
+      ...manifest,
+      engines: { athenaPluginApi },
+      contributes: {
+        providers: [{ ...manifest.contributes.providers[0], supports: jobs, offers }],
+      },
+    });
+  for (const api of ["~1.0.0", "~1.1.0", "^1.2.0", "*", "^1.3.0 || ~1.2.0"]) {
+    for (const old of [parse(api), parse(api, supports, []), parse(api, ["chat"])]) {
+      assert.ok(old instanceof ManifestError);
+      assert.equal(old.code, "invalid_engine");
+    }
+  }
+  const dictation = parse("^1.1.0", ["hearLive"], ["listen"]);
+  assert.ok(!(dictation instanceof ManifestError));
+  const current = parse("^1.3.0");
+  assert.ok(!(current instanceof ManifestError));
+  assert.deepEqual(current.manifest.contributes.providers[0]?.offers, supports);
+  const liveCall = async () => new ReadableStream<never>();
+  assert.equal(speechMatches({ supports }), false);
+  assert.equal(speechMatches({ supports: [], liveCall }), false);
+  assert.equal(speechMatches({ supports, liveCall }), true);
+});
 
 test("parseManifest accepts provider fields and records optional warnings", () => {
   const parsed = parseManifest(manifest);

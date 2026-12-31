@@ -48,7 +48,7 @@ package again.
 | `manifestVersion`         | `1`                                                                                   |
 | `id`                      | `community.<author>.<name>`. It never changes: a person's settings are saved under it |
 | `version`                 | Three numbers, `1.0.0`. Every published change needs a higher one                     |
-| `engines.athenaPluginApi` | `^1.0.0`, or `^1.1.0` where this guide says so                                        |
+| `engines.athenaPluginApi` | `^1.0.0`, `^1.1.0` for speech, `^1.3.0` for live calls                                |
 | `meta.name`               | At least `en`                                                                         |
 | `meta.summary`            | One sentence, at most 80 characters, at least `en`                                    |
 | `meta.category`           | `vendor`, `cloud` (many vendors), `local` (your own server) or `decision`             |
@@ -254,20 +254,20 @@ api.fetch("https://api.example.com/v1/models", {
 `listModels` has ten seconds. `kinds` and `capabilities` decide where a model is
 offered:
 
-| Where                           | What it needs                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Conversation, Memory            | `responses`, and `tools` is not `false`                                                                      |
-| Vision                          | `responses`, and `vision` is not `false`                                                                     |
-| Safety check                    | `chat`                                                                                                       |
-| Embeddings                      | `embeddings`, and `embeddingDimensions` is `1024` or not known                                               |
-| Pictures                        | `image` or `images`                                                                                          |
-| Dictation, and hearing in calls | `hearLive`, with `partials: true`                                                                            |
-| Walkie-talkie, voice messages   | `hearFile` or `transcribe`                                                                                   |
-| Putting podcasts into words     | `hearFile`, with `speakersUpToSeconds` of at least `7200`, and `maxSeconds` not below `7200` if it is stated |
-| Reading aloud                   | `speak` or `speech`                                                                                          |
-| Voices of calls                 | `speak`, with `streams: true`                                                                                |
-| Voices of podcasts              | `speak`, with `direction: true`                                                                              |
-| Decisions                       | `decisions`                                                                                                  |
+| Where                         | What it needs                                                                                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Conversation, Memory          | `responses`, and `tools` is not `false`                                                                      |
+| Vision                        | `responses`, and `vision` is not `false`                                                                     |
+| Safety check                  | `chat`                                                                                                       |
+| Embeddings                    | `embeddings`, and `embeddingDimensions` is `1024` or not known                                               |
+| Pictures                      | `image` or `images`                                                                                          |
+| Dictation                     | `hearLive`, with `partials: true`                                                                            |
+| Walkie-talkie, voice messages | `hearFile` or `transcribe`                                                                                   |
+| Putting podcasts into words   | `hearFile`, with `speakersUpToSeconds` of at least `7200`, and `maxSeconds` not below `7200` if it is stated |
+| Reading aloud                 | `speak` or `speech`                                                                                          |
+| Live calls                    | `liveCall`, with `duplex: true`                                                                              |
+| Voices of podcasts            | `speak`, with `direction: true`                                                                              |
+| Decisions                     | `decisions`                                                                                                  |
 
 - **Leave out what you do not know.** `false` takes a model away from a place.
 - **Speech is the exception.** What is in the table for it stands in
@@ -320,23 +320,49 @@ validateSettings: ({ fetch }, account) =>
 
 ### Hearing and speaking
 
-`supports` has three abilities for speech, each with a method of its name on the
-provider. They need `engines.athenaPluginApi` `^1.1.0`.
+`supports` has four abilities for speech, each with a method of its name on the
+provider. Use `engines.athenaPluginApi` `^1.3.0` for live calls. The other speech methods need at least `^1.1.0`.
 
 | Ability    | What it does                                     | What Athena uses it for                 |
 | ---------- | ------------------------------------------------ | --------------------------------------- |
-| `hearLive` | Puts speech into words while a person speaks     | Dictation and calls                     |
+| `hearLive` | Puts speech into words while a person speaks     | Dictation                               |
 | `hearFile` | Puts a whole recording into words                | Walkie-talkie, voice messages, podcasts |
-| `speak`    | Says a text word for word. It needs `voices` too | Reading aloud, calls, podcasts          |
+| `speak`    | Says a text word for word. It needs `voices` too | Reading aloud, podcasts                 |
+| `liveCall` | Exchanges audio in one session                   | Live calls                              |
 
 A plugin with an ability but not its method, or the other way round, does not
-start. The types and what each call means are in `sdk/src/speech.ts`. Athena finds
-where a sentence ends, interrupts, cuts texts up, tries again and plays; a plugin
-does one piece of work at a time.
+start. The types and what each call means are in `sdk/src/speech.ts`. For reading aloud, Athena splits the text into sentences, handles retries and plays the audio.
 
 Two kinds of request do a part of this. Without `hearFile`, Athena uses `transcribe`
 for walkie-talkie and voice messages; without `speak`, it uses `speech` for reading
 aloud. They serve nothing else.
+
+#### Live calls
+
+Use the same provider, account and model list as for the other jobs. Add `liveCall` to
+the provider's `supports` and `offers`, and implement `liveCall(call)`. The call model
+in `listModels` can look like this:
+
+```ts
+{
+  id: "example-realtime",
+  kinds: ["liveCall"],
+  capabilities: { speech: { liveCall: { duplex: true, tools: true } } },
+}
+```
+
+- For `call.probe`, check the account and model, emit `ready` once and close. This
+  check uses no microphone, private context or paid call.
+- For a call, open one duplex session with the chosen model and return a
+  `ReadableStream<LiveEvent>`. Emit `ready` when the vendor accepts the session.
+  Read `call.input` alongside the output. Microphone frames are mono PCM16 at
+  16 kHz. Return base64 mono PCM16 at 24 kHz. Give each reply a new, increasing
+  `output_index`. Use `position` for the amount actually played on interruption.
+- Set `tools: true` only if the model can use the tools in the request. Match tool
+  results and cancellations by `call_id`. Keep credentials and vendor session
+  identifiers out of events. Stop the socket and release the session on abort.
+
+#### Model capabilities
 
 What a model can do goes into its `capabilities.speech`, and its `kinds` name the
 abilities. The table under [Models](#models) says what each use asks for:
@@ -414,8 +440,8 @@ socket.
 - `failures.ts`: `answered` turns a refused request into a `SpeechError` with the
   vendor's code and never its message.
 - `at-once.ts`: `createAtOnce` keeps to the number of requests a vendor takes at
-  once from one account, and asks again after a 429. A podcast, a reply read aloud
-  and a call may ask at the same time without knowing of each other.
+  once from one account, and asks again after a 429. A podcast and a reply read aloud
+  may ask at the same time without knowing of each other.
 - `wav.ts`: `soundOfWav` turns a WAV file into the sound `speak` returns, whatever
   its rate.
 

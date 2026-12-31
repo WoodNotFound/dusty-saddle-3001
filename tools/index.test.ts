@@ -201,7 +201,7 @@ test("the three newest stay, and the newest this interface can run", () => {
 });
 
 test("the newest for each version of the interface stays, for an older Athena", () => {
-  assert.deepEqual(API_VERSIONS, ["1.1.0", "1.2.0"]);
+  assert.deepEqual(API_VERSIONS, ["1.1.0", "1.2.0", "1.3.0"]);
   const needs = (athenaPluginApi: string) => ({ engines: { athenaPluginApi } });
   const later = needs("^2.0.0");
   const list = (...versions: [string, object][]) =>
@@ -213,9 +213,10 @@ test("the newest for each version of the interface stays, for an older Athena", 
       ["1.1.0", needs("~1.1.0")],
       ["1.2.0", needs("~1.2.0")],
       ["1.3.0", needs("~1.2.0")],
+      ["1.4.0", needs("^1.3.0")],
       ...newest,
     ),
-    ["2.2.0", "2.1.0", "2.0.0", "1.3.0", "1.1.0"],
+    ["2.2.0", "2.1.0", "2.0.0", "1.4.0", "1.3.0", "1.1.0"],
   );
 });
 
