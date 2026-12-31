@@ -765,3 +765,39 @@ test("a tool nobody offered is an error for the model, not the end of the call",
   assert.deepEqual(JSON.parse(h.outputs().t), { error: "unknown_tool" });
   assert.equal(h.answers().length, 1);
 });
+
+test("a result the model would not see is brought as well, and lets nothing be done", () => {
+  const late = (output: string) => ({ type: "message", text: output });
+  const h = call({ late });
+  const items = () => h.sent.flatMap(({ item }) => (item?.text ? [item.text] : []));
+  h.turn("weather", ["a"], ["b"]);
+  h.result("a", "in time");
+  assert.deepEqual(items(), []);
+  h.turn("chat");
+  h.result("b", "too late");
+  assert.deepEqual(items(), ["too late"]);
+  // The output still ends the request, and comes last: it is what the vendor
+  // tells about.
+  assert.deepEqual(
+    h.sent.slice(-3).map(({ type, item }) => item?.type ?? type),
+    ["message", "function_call_output", "response.create"],
+  );
+  assert.deepEqual(h.outputs(), { a: "in time", b: "too late" });
+
+  // Whatever the result says, what the model asks for next is not the person's.
+  h.takes("b");
+  h.created("told");
+  h.asks("told", "c");
+  h.asks("told", "d", "end_call");
+  h.done("told");
+  assert.deepEqual(h.calls(), ["a", "b"]);
+  assert.equal(h.outputs().c, UNCONFIRMED);
+  assert.equal(h.outputs().d, UNCONFIRMED);
+  assert.deepEqual(h.inputs(), ["weather", "chat"]);
+
+  const other = call();
+  other.turn("weather", ["a"]);
+  other.turn("chat");
+  other.result("a");
+  assert.equal(other.sent.filter(({ item }) => item?.type === "message").length, 1);
+});

@@ -88,6 +88,9 @@ export interface RealtimeConfig {
   truncate: boolean;
   /** Remove vendor expression tags from the text associated with speech. */
   transcript?(text: string): string;
+  /** For a vendor whose model never sees a tool's output that comes after the
+   * person has spoken again: the item that brings it the output as well. */
+  late?(output: string): object;
   /** Sent in order once the session is set up, to invite the greeting. The
    * last one is a `response.create`. */
   opening: readonly object[];
@@ -555,6 +558,9 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
           pending.delete(call_id);
           const { group, name } = request;
           const output = "result" in frame ? frame.result : JSON.stringify({ error: frame.error });
+          // Before the output, so that whoever knows of that knows of this.
+          if (config.late && group.turn !== newest())
+            channel.send({ type: "conversation.item.create", item: config.late(output) });
           give(channel, call_id, group, output, name !== "end_call" || "error" in frame);
           reply(channel);
         }

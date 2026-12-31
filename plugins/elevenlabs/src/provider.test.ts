@@ -555,11 +555,11 @@ test("the realtime model probe sends no chat or audio and opens no paid socket",
 
 async function calling(call: Partial<ReturnType<typeof caller>["session"]> = {}) {
   const h = setup();
-  const { session, abort } = caller("eleven_realtime_v1_max");
+  const { session, send, abort } = caller("eleven_realtime_v1_max");
   const stream = await h.provider.liveCall!({ ...session, ...call, account: h.account });
   const ws = h.sockets[0]!;
   ws.open();
-  return { ws, abort, reader: stream.getReader(), config: ws.said[0].session };
+  return { ws, send, abort, reader: stream.getReader(), config: ws.said[0].session };
 }
 
 test("a call is held in the person's first language, by the vendor's name for it", async () => {
@@ -712,6 +712,43 @@ test("a call greets in the voice asked for, with a silent microphone", async () 
     assert.equal((await reader.read()).done, true);
     assert.equal(ws.readyState, 3);
   }
+});
+
+test("a result that comes after the person spoke again is told as a message, too", async () => {
+  const { ws, reader, send, abort } = await calling();
+  ws.says({ type: "session.updated" });
+  assert.deepEqual((await reader.read()).value, { type: "ready" });
+  const turn = (id: string) => {
+    ws.says({ type: "input_audio_buffer.committed", item_id: id });
+    ws.says({
+      type: "conversation.item.input_audio_transcription.completed",
+      item_id: id,
+      transcript: id,
+    });
+    ws.says({ type: "response.created", response: { id: "r-" + id } });
+  };
+  turn("weather");
+  ws.says({
+    type: "response.function_call_arguments.done",
+    response_id: "r-weather",
+    call_id: "a",
+    name: "ask_athena",
+    arguments: "{}",
+  });
+  ws.says({ type: "response.done", response: { id: "r-weather", status: "completed" } });
+  turn("chat");
+  ws.says({ type: "response.done", response: { id: "r-chat", status: "completed" } });
+  for (const type of ["user_input", "tool_call", "user_input"])
+    assert.equal((await reader.read()).value?.type, type);
+  send({ type: "tool_result", call_id: "a", result: "Cloudy, 6 degrees." });
+  await settled();
+  const [message, output, create] = ws.said.slice(-3);
+  // It takes no system message.
+  assert.equal(message.item.role, "user");
+  assert.match(message.item.content[0].text, /not said by the person.*Cloudy, 6 degrees\.$/);
+  assert.equal(output.item.type, "function_call_output");
+  assert.equal(create.type, "response.create");
+  abort.abort();
 });
 
 test("the vendor neither gives up on a slow tool nor ends a call before Athena does", async () => {
