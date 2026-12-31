@@ -12,6 +12,7 @@ import {
   vendorSockets,
   type VendorSocket,
 } from "../../../test-support/vendor-socket";
+import { caller } from "../../../test-support/live-call";
 import manifest from "../athena-plugin.json";
 import { createXaiProvider } from "./provider";
 
@@ -545,4 +546,60 @@ test("without the vendor's list, hearing and speaking can still be chosen", asyn
       error.lacks === "models" &&
       error.models.map(({ id }) => id).join() === `grok-voice-3.0,${HEARS},${SPEAKS}`,
   );
+});
+
+test("a wrong key is told apart from another 400, in a trial and in a call", async () => {
+  const model = "grok-voice-3.0";
+  for (const [answer, code] of [
+    [wrongKey, "key_rejected"],
+    [() => Response.json({ code: "invalid-argument", error: "No." }, { status: 400 }), "refused"],
+    [() => Response.json({ data: [] }), "refused"],
+  ] as const) {
+    const h = setup({ answer });
+    if (answer().status === 400)
+      await assert.rejects(
+        h.provider.liveCall!({ model, account: h.account, probe: true, signal }),
+        { name: "SpeechError", code },
+      );
+    h.requests.length = 0;
+    const { session } = caller(model);
+    const stream = await h.provider.liveCall!({ ...session, account: h.account });
+    h.sockets[0]!.refused(400);
+    await assert.rejects(stream.getReader().read(), { name: "SpeechError", code });
+    assert.deepEqual(
+      h.requests.map(({ url }) => url),
+      [`${base}/models`],
+    );
+  }
+});
+
+test("a call that fails for a reason that is known asks nothing more", async () => {
+  const start = async () => {
+    const h = setup();
+    const { session, abort } = caller("grok-voice-3.0");
+    const stream = await h.provider.liveCall!({ ...session, account: h.account });
+    return { h, abort, ws: h.sockets[0]!, reader: stream.getReader() };
+  };
+  const limited = await start();
+  limited.ws.refused(429);
+  await assert.rejects(limited.reader.read(), { code: "quota" });
+
+  // The vendor took the key when the call began.
+  const begun = await start();
+  begun.ws.open();
+  begun.ws.says({ type: "session.updated" });
+  assert.deepEqual((await begun.reader.read()).value, { type: "ready" });
+  assert.deepEqual(
+    begun.ws.said.slice(1).map(({ type }) => type),
+    ["conversation.item.create", "response.create"],
+  );
+  begun.ws.closed(1011);
+  await assert.rejects(begun.reader.read(), { code: "unreachable" });
+
+  // Hanging up still reaches the socket.
+  const left = await start();
+  left.ws.open();
+  await left.reader.cancel();
+  assert.equal(left.ws.readyState, 3);
+  for (const { h } of [limited, begun, left]) assert.equal(h.requests.length, 0);
 });

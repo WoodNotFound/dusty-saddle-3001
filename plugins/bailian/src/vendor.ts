@@ -38,6 +38,24 @@ export const FAILURES: Readonly<Record<string, SpeechFailure>> = {
   UNSUPPORTED_FORMAT: "unsupported",
 };
 
+/** Of a call, whose errors may be named as the vendor's OpenAI interface does. */
+export const CALL_FAILURES: Readonly<Record<string, SpeechFailure>> = {
+  ...FAILURES,
+  ModelNotFound: "unsupported",
+  model_not_found: "unsupported",
+};
+
+/**
+ * Why the vendor closed the socket of a call. Two reasons have one code:
+ * https://help.aliyun.com/zh/model-studio/error-code
+ * https://help.aliyun.com/zh/model-studio/realtime
+ */
+export function closedCall(code: number, reason: string): SpeechFailure | undefined {
+  if (code !== 1007) return undefined;
+  if (reason.startsWith("Model not found")) return "unsupported";
+  return reason.startsWith("Requests rate limit exceeded") ? "quota" : undefined;
+}
+
 /**
  * What a failed task says of itself. Only the code is kept: the sentence that
  * comes with it may repeat what was said.

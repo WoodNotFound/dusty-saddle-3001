@@ -21,7 +21,7 @@ import { modelsIn, OMNI, TRANSCRIPT } from "./data/models";
 import { voicesOf } from "./data/voices";
 import { heardIn, liveTask, recordingRequest } from "./hear";
 import { soundIn, speakingRequest, SPEAKING_FAILURES } from "./speak";
-import { FAILURES, workspaceOf } from "./vendor";
+import { CALL_FAILURES, closedCall, FAILURES, workspaceOf } from "./vendor";
 
 const secret = bearer;
 /** A list that never ends is not read forever. */
@@ -68,12 +68,14 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
   async function offered(account: PluginAccount, signal?: AbortSignal): Promise<Set<unknown>> {
     const ids = new Set<unknown>();
     for (let page = 1; page <= MOST_PAGES; page++) {
-      const response = await api.fetch(target(account, `${MODELS}&page_no=${page}`), {
-        account,
-        secret,
-        ...(signal && { signal }),
-      });
-      if (!response.ok) throw new Error(`models_http_${response.status}`);
+      const response = await answered(
+        api.fetch(target(account, `${MODELS}&page_no=${page}`), {
+          account,
+          secret,
+          ...(signal && { signal }),
+        }),
+        FAILURES,
+      );
       const { models, total } = record(record(await response.json()).output);
       if (!Array.isArray(models)) throw new Error("invalid_model_list");
       for (const { model } of models.map(record)) ids.add(model);
@@ -159,7 +161,10 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
         realtime(call, {
           rate: 16000,
           truncate: false,
-          opening: "item",
+          // It takes no text from the person, only the result of a tool. The
+          // instructions ask for the greeting.
+          opening: [{ type: "response.create" }],
+          failures: CALL_FAILURES,
           settings: {
             modalities: ["text", "audio"],
             instructions: directions(call, false),
@@ -181,6 +186,7 @@ export function createBailianProvider(api: AthenaPluginApi): PluginProvider {
             tools: call.tools.map((tool) => ({ type: "function", function: tool })),
           },
         }),
+        closedCall,
       );
     },
     async hearLive(call) {

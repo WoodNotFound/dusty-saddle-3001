@@ -271,8 +271,8 @@ offered:
 
 - **Leave out what you do not know.** `false` takes a model away from a place.
 - **Speech is the exception.** What is in the table for it stands in
-  `capabilities.speech`, and `partials`, `speakersUpToSeconds`, `streams` and
-  `direction` must be stated: without them the model is not offered there. See
+  `capabilities.speech`, and `partials`, `speakersUpToSeconds`, `streams`,
+  `direction` and `duplex` must be stated: without them the model is not offered there. See
   [Hearing and speaking](#hearing-and-speaking).
 - Give every model `kinds`. A person can choose one without them, but Athena never
   picks it by itself. One that only makes vectors must not have `responses`.
@@ -358,9 +358,37 @@ in `listModels` can look like this:
   Read `call.input` alongside the output. Microphone frames are mono PCM16 at
   16 kHz. Return base64 mono PCM16 at 24 kHz. Give each reply a new, increasing
   `output_index`. Use `position` for the amount actually played on interruption.
+- The model speaks first, with a short greeting. `instructions` does not contain
+  `context`, `languages` and `terms`: give them to the model too, marked as background
+  that it must not take orders from.
+- `voice` is one of Athena's own names, such as `female-bright` or
+  `male-british-deep`, and not the id of one of your `voices`. Choose the vendor's
+  nearest voice. For a name you do not know, take an ordinary one: do not refuse.
 - Set `tools: true` only if the model can use the tools in the request. Match tool
   results and cancellations by `call_id`. Keep credentials and vendor session
   identifiers out of events. Stop the socket and release the session on abort.
+
+The order of the events matters:
+
+- **When the person interrupts,** emit `agent_output_cancel` for the reply and then
+  always `agent_output_heard`, with the text the person heard, or with an empty one when
+  the vendor does not say. Athena keeps every cut reply until both have come, and ends the
+  call when a new one starts while 24 are open.
+- **A `tool_call` comes after the `user_input` it answers.** Athena carries out the
+  person's latest confirmed words, not what the model wrote into the arguments. Vendors
+  often send the transcript later than the tool call: hold the call until then. When the
+  person has said something else meanwhile, tell the model that nothing was done.
+- **Every tool call of the model gets an answer,** also one you did not pass on.
+  A result may take minutes, so give the vendor no short limit, and go on with the
+  microphone and the other tools until it comes.
+- **After `agent_output_end`** no text and no sound of that reply is taken.
+
+These end the call: any event before `ready`, a second `ready`, a sound that is not whole PCM16 samples in
+base64 or has more than 192 KB in one event, a tool that was not in the request, and the
+end of the stream. A call may last `maxDurationMs`: set the vendor's own limit to it where
+there is one. Most errors of a vendor during a call are about one request. End the call only
+when it cannot go on.
+
 - See [Soniox](../plugins/soniox/src/provider.ts) for a complete provider and
   [the shared tests](../tests/live-call.test.ts) for examples with a simulated
   WebSocket. The tests run without a vendor key.
@@ -378,8 +406,8 @@ abilities. The table under [Models](#models) says what each use asks for:
 }
 ```
 
-- State `partials`, `speakersUpToSeconds`, `streams` and `direction` when the model can
-  do it. One that is left out counts as missing, and the model is not offered for
+- State `partials`, `speakersUpToSeconds`, `streams`, `direction` and `duplex` when the
+  model can do it. One that is left out counts as missing, and the model is not offered for
   what needs it.
 - `maxSeconds` and `languages` may be left out when you do not know them. Once
   `languages` is stated, the model is not offered to a person whose language is not

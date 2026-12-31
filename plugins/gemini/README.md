@@ -24,6 +24,8 @@ Some jobs, such as making pictures, may need the paid tier.
 
 Choose a Gemini Live model available to this key. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
 
+Google ends a connection sooner than a long call. Athena then goes on in a new one, for which Google keeps what was said in the call for up to 24 hours. A request that is still being worked on at that moment is cancelled, and you may have to ask again.
+
 ### Cost and data
 
 The paid tier is charged by use, for speech mainly by the length of the sound it hears or makes. The API is only available in [the countries and regions Google lists](https://ai.google.dev/gemini-api/docs/available-regions), which do not include mainland China or Hong Kong, and you must be 18 or older. When you use one of its models, what that job needs, such as your conversation, what you say or the text to be read aloud, is sent directly to Google. **On the free tier, Google uses what you send and what comes back to improve its products, and people may review it, so do not send anything sensitive.** Google says it does not do this on the paid tier, or for users in the European Economic Area, Switzerland or the United Kingdom. On both tiers it keeps logs for a limited time to detect misuse. See Google's [API terms](https://ai.google.dev/gemini-api/terms) and [privacy policy](https://policies.google.com/privacy).

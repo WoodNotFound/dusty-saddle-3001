@@ -1,7 +1,7 @@
 import type { AthenaPluginApi, PluginProvider } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { PartialModelCatalogError } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { openAIRealtime } from "../../../shared/src/data/realtime";
-import { openAICall } from "../../../shared/speech/openai-realtime";
+import { FAILURES, openAICall } from "../../../shared/speech/openai-realtime";
 import { available } from "../../../shared/speech/call-socket";
 import { liveModel } from "../../../shared/speech/live-model";
 import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
@@ -14,7 +14,7 @@ import { answered } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { describeModels } from "../../../shared/vendor-models";
 import { SPEECH_MODELS } from "./data/models";
-import { FAILURES, heardIn, liveSession, liveWire, recordingForm } from "./hear";
+import { heardIn, liveSession, liveWire, recordingForm } from "./hear";
 import { to24kHz } from "./resample";
 
 const base = "https://api.openai.com/v1";
@@ -73,6 +73,7 @@ export function createOpenAIProvider(api: AthenaPluginApi): PluginProvider {
       if (call.probe) {
         const response = await answered(
           api.fetch(base + "/models", { account, secret: bearer, signal }),
+          FAILURES,
         );
         const { data } = record(await response.json());
         if (!Array.isArray(data) || !data.some((m) => record(m).id === model))

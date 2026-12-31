@@ -479,7 +479,7 @@ test("both Eleven Realtime models use one authenticated socket and the selected 
       assert.equal(config.audio.input.turn_detection.type, "semantic_vad");
       assert.deepEqual(config.audio.output.format, { type: "audio/pcm" });
       assert.equal(config.audio.output.speed, undefined);
-      assert.equal(config.audio.input.transcription, undefined);
+      assert.deepEqual(config.audio.input.transcription, { language: "en" });
       assert.equal(config.tools[0].name, "ask_athena");
       assert.match(config.instructions, /River/);
       ws.says({ type: "session.created", session: { model: "eleven_realtime_v1_mini" } });
@@ -542,6 +542,96 @@ test("the realtime model probe sends no chat or audio and opens no paid socket",
     { code: "key_rejected" },
   );
   assert.equal(denied.sockets.length, 0);
+});
+
+async function calling(call: Partial<ReturnType<typeof caller>["session"]> = {}) {
+  const h = setup();
+  const { session, abort } = caller("eleven_realtime_v1_max");
+  const stream = await h.provider.liveCall!({ ...session, ...call, account: h.account });
+  const ws = h.sockets[0]!;
+  ws.open();
+  return { ws, abort, reader: stream.getReader(), config: ws.said[0].session };
+}
+
+test("a call is held in the person's first language, by the vendor's name for it", async () => {
+  for (const [languages, language] of [
+    [["zh-CN", "en-US"], "zh"],
+    [["en-GB"], "en"],
+    [["pt-BR"], "pt-br"],
+    [["pt-PT"], "pt"],
+    [["nb-NO"], "no"],
+    [["tl-PH"], "fil"],
+    // The vendor takes English for a language it is not told, so the next one
+    // that it knows is nearer.
+    [["eo", "de-AT"], "de"],
+    [["eo"], undefined],
+    [[], undefined],
+  ] as const) {
+    const { config, abort } = await calling({ languages });
+    assert.deepEqual(config.audio.input.transcription, language && { language });
+    abort.abort();
+  }
+});
+
+test("the vendor neither gives up on a slow tool nor ends a call before Athena does", async () => {
+  for (const [maxDurationMs, seconds] of [
+    [20 * 60_000, 21 * 60],
+    [1, 61],
+    // The most the vendor takes.
+    [5 * 60 * 60_000, 7200],
+  ] as const) {
+    const { config, abort } = await calling({ maxDurationMs });
+    assert.equal(config.max_duration_seconds, seconds);
+    assert.deepEqual(
+      config.tools.map((tool: any) => [tool.name, tool.response_timeout_secs]),
+      [["ask_athena", -1]],
+    );
+    abort.abort();
+  }
+});
+
+test("a call that the vendor would hold with another model does not start", async () => {
+  const { ws, reader } = await calling();
+  ws.says({ type: "session.created", session: { model: "eleven_realtime_v1_mini" } });
+  ws.says({ type: "session.updated", session: { model: "eleven_realtime_v1_mini" } });
+  await assert.rejects(reader.read(), { name: "SpeechError", code: "unsupported" });
+  assert.equal(ws.readyState, 3);
+  assert.equal(ws.said.length, 1);
+
+  // The vendor need not say which one it is.
+  const silent = await calling();
+  silent.ws.says({ type: "session.updated" });
+  assert.deepEqual((await silent.reader.read()).value, { type: "ready" });
+  silent.abort.abort();
+});
+
+test("why there is no call is told by the vendor's own codes", async () => {
+  for (const [status, detail, code] of [
+    [401, { status: "quota_exceeded" }, "quota"],
+    [401, { code: "invalid_api_key" }, "key_rejected"],
+    [402, { type: "payment_required", code: "insufficient_credits" }, "quota"],
+    [403, { code: "model_access_denied" }, "unsupported"],
+    [403, { code: "feature_not_available" }, "refused"],
+    [404, { code: "model_not_found" }, "unsupported"],
+    [400, { code: "unsupported_model" }, "unsupported"],
+  ] as const) {
+    const h = setup({ answer: () => Response.json({ detail }, { status }) });
+    const model = "eleven_realtime_v1_mini";
+    await assert.rejects(
+      h.provider.liveCall!({ model, account: h.account, probe: true, signal }),
+      { name: "SpeechError", code },
+      JSON.stringify(detail),
+    );
+  }
+  for (const [error, code] of [
+    ["quota_exceeded", "quota"],
+    ["insufficient_credits", "quota"],
+    ["model_access_denied", "unsupported"],
+  ]) {
+    const { ws, reader } = await calling();
+    ws.says({ type: "error", error: { code: error, message: "secret words" } });
+    await assert.rejects(reader.read(), { name: "SpeechError", code });
+  }
 });
 
 test("models are listed with what each can do", async () => {

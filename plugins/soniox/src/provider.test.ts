@@ -125,6 +125,49 @@ test("one interactive session keeps the key on REST, sends background after open
   assert.equal((await out.read()).done, true);
 });
 
+async function started() {
+  const { call, sockets, ...rest } = setup();
+  const out = (await call()).getReader();
+  const socket = sockets[0]!;
+  socket.open();
+  return { ...rest, out, socket };
+}
+
+test("an error of the vendor becomes the reason its status stands for", async () => {
+  for (const [error_code, error_type, code] of [
+    [401, "unauthenticated", "key_rejected"],
+    [403, "permission_denied", "key_rejected"],
+    [402, "organization_balance_exhausted", "quota"],
+    [402, "organization_monthly_budget_exhausted", "quota"],
+    [402, "project_monthly_budget_exhausted", "quota"],
+    [429, "limit_exceeded", "quota"],
+    [500, "internal_error", "unreachable"],
+    [503, "service_unavailable", "unreachable"],
+    [400, "model_not_available", "refused"],
+    [400, "invalid_request", "refused"],
+  ] as const) {
+    const { out, socket } = await started();
+    socket.says({ type: "error", error_code, error_type, error_message: "heard: my secret" });
+    await assert.rejects(out.read(), (error: any) => {
+      assert.equal(error.code, code, error_type);
+      assert.equal(error.detail, error_type);
+      return true;
+    });
+  }
+});
+
+test("a message the vendor drops does not end the call", async () => {
+  const { out, socket, abort } = await started();
+  socket.says({ type: "interaction_ready", interaction_id: "abc" });
+  assert.deepEqual((await out.read()).value, { type: "ready" });
+  socket.says({ type: "message_rejected", reason: "invalid_message", message_type: "position" });
+  socket.says({ type: "state_rejected", reason: "rate_limited", name: "task_status" });
+  socket.says({ type: "event_rejected", reason: "events_disabled" });
+  socket.says({ type: "user_input", text: "Still here?" });
+  assert.deepEqual((await out.read()).value, { type: "user_input", text: "Still here?" });
+  abort.abort();
+});
+
 test("a ticket cannot be sent to a substituted origin or another interaction", async () => {
   for (const url of [link.replace("soniox.com", "wrong.invalid"), link + "2", link + "#fragment"]) {
     const { call, sockets, requests } = setup(url);

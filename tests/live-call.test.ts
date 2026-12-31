@@ -16,7 +16,7 @@ const openai = "gpt-realtime-2.1";
 const endpoint = "https://resource.openai.azure.com";
 const host = "https://test.cn-beijing.maas.aliyuncs.com";
 
-async function connected(plugin: AthenaPlugin, model: string) {
+async function connected(plugin: AthenaPlugin, model: string, changed: object = {}) {
   const { webSocket, sockets } = vendorSockets();
   const { session, abort, send } = caller(model);
   const { api, providers, account } = createTestApi({
@@ -50,6 +50,7 @@ async function connected(plugin: AthenaPlugin, model: string) {
   const ask = async (model: string) =>
     provider.liveCall!({
       ...session,
+      ...changed,
       model,
       account,
       ...(plugin === openAICompatiblePlugin && { instanceId: "chosen" }),
@@ -209,6 +210,56 @@ test("a complete arguments event on a cancelled or superseded turn cannot start 
     });
   } finally {
     abort.abort();
+  }
+});
+
+test("the transcript of a call gets the languages and names, as the model takes them", async () => {
+  const heardBy = async (plugin: AthenaPlugin, model: string, changed: object = {}) => {
+    const { ws, abort } = await connected(plugin, model, changed);
+    abort.abort();
+    return ws.said[0].session.audio.input.transcription;
+  };
+  const asked = { languages: ["en-GB", "zh-CN", "yue"], terms: ["Copernicus", "<b>", " "] };
+  for (const plugin of [openAIPlugin, openAICompatiblePlugin]) {
+    assert.deepEqual(await heardBy(plugin, openai, asked), {
+      model: "gpt-transcribe",
+      languages: ["en", "zh-cn", "yue"],
+      keywords: ["Copernicus"],
+    });
+    assert.deepEqual(await heardBy(plugin, openai, { languages: [], terms: [] }), {
+      model: "gpt-transcribe",
+    });
+  }
+  // Whisper takes one language, and names only as the text before.
+  assert.deepEqual(await heardBy(azureOpenAIPlugin, "my-live", asked), {
+    model: "whisper-1",
+    prompt: "Copernicus",
+  });
+  assert.deepEqual(
+    await heardBy(azureOpenAIPlugin, "my-live", { languages: ["zh-CN"], terms: ["Ada", "Bob"] }),
+    { model: "whisper-1", language: "zh", prompt: "Ada, Bob" },
+  );
+  const long = Array.from({ length: 48 }, (_, i) => "name number " + i);
+  const { prompt } = await heardBy(azureOpenAIPlugin, "my-live", {
+    languages: ["yue"],
+    terms: long,
+  });
+  assert.ok(prompt.length <= 200 && prompt.startsWith("name number 0, name number 1,"));
+});
+
+test("OpenAI's own words for a spent balance end a call that is under way", async () => {
+  for (const [plugin, model] of [
+    [openAIPlugin, openai],
+    [azureOpenAIPlugin, "my-live"],
+  ] as const) {
+    const { ws, next } = await connected(plugin, model);
+    ws.says({ type: "session.updated" });
+    assert.equal((await next())?.type, "ready");
+    ws.says({ type: "error", error: { type: "server_error" } });
+    ws.says({ type: "error", error: { code: "rate_limit_exceeded" } });
+    assert.equal(ws.readyState, 1);
+    ws.says({ type: "error", error: { code: "credit_balance_exhausted" } });
+    await assert.rejects(next(), { code: "quota" });
   }
 });
 
