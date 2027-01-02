@@ -31,6 +31,8 @@ type Turn = {
   /** How often the model was asked to go on after a request was refused, until
    * the person spoke again. */
   prompted: number;
+  /** One of these times the model had spoken, and would mostly say it again. */
+  repeated: boolean;
 };
 /** The tool requests of one response, and the turn it responds to. */
 type Group = {
@@ -40,6 +42,8 @@ type Group = {
   completed: boolean;
   /** The response said something as well. */
   spoke: boolean;
+  /** It was to tell what a tool brought. */
+  brought: boolean;
 };
 type Request = { group: Group; name: string; arguments: string };
 /** Something the model was given and has not answered: a tool's output, or
@@ -56,6 +60,8 @@ type Owed = {
   failed: number;
   /** What a tool brought. */
   output?: string;
+  /** The host's result, not our refusal. */
+  brought?: boolean;
 };
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
@@ -150,6 +156,7 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
     told: false,
     answered: false,
     prompted: 0,
+    repeated: false,
   });
   /** Stands for no words, or for nobody knows which: no request is granted. */
   const nobody = (): Turn => ({ ...newTurn(""), spoken: true, words: "", told: true });
@@ -245,13 +252,20 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
     owed.set(id, { group, known, asked: false, held: false, failed: 0, output });
   }
   /** The model gets an output for every request it made, or it would wait. It
-   * may speak about it, but one that only tries again is not asked for ever,
-   * and one that has spoken would mostly say the same again. */
+   * may speak about it, but one that only tries again is not asked for ever. */
   function refuse(channel: Channel, call_id: string, group: Group, output: string) {
-    // Counted for the person's last words: what follows from several results
-    // at once belongs to no turn, and would be counted from nought each time.
-    const most = group.spoke ? 1 : MOST_PROMPTS;
-    give(channel, call_id, group, output, newest().prompted++ < most);
+    // What follows from several results at once belongs to no turn, and would
+    // be counted from nought each time.
+    const turn = turns.includes(group.turn) ? group.turn : newest();
+    const answer = group.spoke
+      ? !turn.repeated && turn.prompted < MOST_PROMPTS
+      : // A result that was met with silence is still to be told.
+        group.brought || turn.prompted < MOST_PROMPTS;
+    if (answer) {
+      turn.prompted++;
+      turn.repeated ||= group.spoke;
+    }
+    give(channel, call_id, group, output, answer);
   }
   /** Why the host could not take a request, for the model. */
   function flaw({ name, arguments: given }: Request) {
@@ -351,6 +365,7 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
         ended: ignored.has(response),
         completed: false,
         spoke: false,
+        brought: false,
       };
       groups.set(response, group);
       if (groups.size > 64) groups.delete(groups.keys().next().value!);
@@ -395,7 +410,11 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
       current = "";
       asked = "";
       if (completed || status === "incomplete") {
-        for (const [id, one] of owed) if (one.held || one.asked) owed.delete(id);
+        for (const [id, one] of owed) {
+          if (!one.held && !one.asked) continue;
+          group.brought ||= one.brought === true;
+          owed.delete(id);
+        }
       } else {
         for (const one of owed.values()) one.held ||= one.asked;
         missed("asked", false);
@@ -593,6 +612,8 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
           if (config.late && group.turn !== newest())
             channel.send({ type: "conversation.item.create", item: config.late(output) });
           give(channel, call_id, group, output, name !== "end_call" || "error" in frame);
+          const due = owed.get(call_id);
+          if (due) due.brought = true;
           reply(channel);
         }
       }

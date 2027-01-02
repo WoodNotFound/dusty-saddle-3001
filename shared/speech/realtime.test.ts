@@ -820,15 +820,36 @@ test("a model that asks again with every answer does not say the same without en
   h.result("b");
   while (h.answers().length > n && n < 20) answer();
   assert.deepEqual(h.calls(), ["a", "b", "c"]);
-  // One for each time a result came, and one more for a request refused.
-  assert.equal(h.answers().length, 3);
+  // One for each time results came, and one more for what was refused then.
+  assert.equal(h.answers().length, 4);
   assert.equal(h.outputs()["again" + (n - 1)], UNCONFIRMED);
 
   // New words start afresh.
   h.turn("thanks", ["d"]);
+  h.turn("one more thing", ["e"]);
   h.result("d");
   answer();
-  assert.ok(h.answers().length > 3);
+  assert.equal(h.answers().length, 6);
+});
+
+test("a result is told though requests were refused before it", () => {
+  const h = call();
+  for (const id of ["a", "b", "c"]) h.turn(id, [id]);
+  let n = 0;
+  const silent = () => {
+    h.created("r" + n);
+    h.asks("r" + n, "again" + n);
+    h.done("r" + n++);
+  };
+  for (const id of ["c", "a"]) {
+    h.result(id);
+    while (h.answers().length > n && n < 20) silent();
+  }
+  assert.ok(n < 20, "it is not asked for ever");
+  const before = h.answers().length;
+  h.result("b");
+  silent();
+  assert.equal(h.answers().length, before + 2, "nobody has spoken about it yet");
 });
 
 test("a result the model would not see is told with our request for an answer", () => {
