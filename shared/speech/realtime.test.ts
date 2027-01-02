@@ -802,6 +802,35 @@ test("a result the model would not see is brought as well, and lets nothing be d
   assert.equal(other.sent.filter(({ item }) => item?.type === "message").length, 1);
 });
 
+test("a model that asks again with every answer does not say the same without end", () => {
+  const h = call();
+  h.turn("remind me at three", ["a"]);
+  h.turn("any meetings", ["b"]);
+  h.turn("make it four", ["c"]);
+  h.result("a");
+  let n = 0;
+  const answer = () => {
+    h.created("r" + n);
+    h.speaks("r" + n);
+    h.asks("r" + n, "again" + n);
+    h.done("r" + n++);
+  };
+  answer();
+  h.result("c");
+  h.result("b");
+  while (h.answers().length > n && n < 20) answer();
+  assert.deepEqual(h.calls(), ["a", "b", "c"]);
+  // One for each time a result came, and one more for a request refused.
+  assert.equal(h.answers().length, 3);
+  assert.equal(h.outputs()["again" + (n - 1)], UNCONFIRMED);
+
+  // New words start afresh.
+  h.turn("thanks", ["d"]);
+  h.result("d");
+  answer();
+  assert.ok(h.answers().length > 3);
+});
+
 test("a result the model would not see is told with our request for an answer", () => {
   const h = call({ remind: (outputs) => ({ instructions: outputs.join("|") }) });
   h.turn("weather", ["a"], ["b"]);

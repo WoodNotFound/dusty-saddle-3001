@@ -28,11 +28,19 @@ type Turn = {
   told: boolean;
   /** A response began that knew of it. */
   answered: boolean;
-  /** How often the model was asked to go on after a request was refused. */
+  /** How often the model was asked to go on after a request was refused, until
+   * the person spoke again. */
   prompted: number;
 };
 /** The tool requests of one response, and the turn it responds to. */
-type Group = { turn: Turn; open: Set<string>; ended: boolean; completed: boolean };
+type Group = {
+  turn: Turn;
+  open: Set<string>;
+  ended: boolean;
+  completed: boolean;
+  /** The response said something as well. */
+  spoke: boolean;
+};
 type Request = { group: Group; name: string; arguments: string };
 /** Something the model was given and has not answered: a tool's output, or
  * what the person said, when the response to it came to nothing. */
@@ -237,10 +245,13 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
     owed.set(id, { group, known, asked: false, held: false, failed: 0, output });
   }
   /** The model gets an output for every request it made, or it would wait. It
-   * may speak about it, but one that only tries again is not asked for ever. */
+   * may speak about it, but one that only tries again is not asked for ever,
+   * and one that has spoken would mostly say the same again. */
   function refuse(channel: Channel, call_id: string, group: Group, output: string) {
-    const { turn } = group;
-    give(channel, call_id, group, output, turn.prompted++ < MOST_PROMPTS);
+    // Counted for the person's last words: what follows from several results
+    // at once belongs to no turn, and would be counted from nought each time.
+    const most = group.spoke ? 1 : MOST_PROMPTS;
+    give(channel, call_id, group, output, newest().prompted++ < most);
   }
   /** Why the host could not take a request, for the model. */
   function flaw({ name, arguments: given }: Request) {
@@ -339,6 +350,7 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
         open: new Set(),
         ended: ignored.has(response),
         completed: false,
+        spoke: false,
       };
       groups.set(response, group);
       if (groups.size > 64) groups.delete(groups.keys().next().value!);
@@ -520,6 +532,8 @@ export function realtime(session: Session, config: RealtimeConfig): Wire {
           said: 0,
         };
         replies.set(key, out);
+        const group = groups.get(response);
+        if (group) group.spoke = true;
         emit({ type: "agent_output_start", output_index: out.index });
       }
       if (out.cut || out.ended) return;
