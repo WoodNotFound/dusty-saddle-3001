@@ -2,7 +2,7 @@
 
 [English](model-providers.md) | 简体中文
 
-模型插件把 Athena 接到一家厂商：用户安装插件、填 Key，然后在「模型」页选这家的模型。本文对应接口 1.1。类型说明见 [`sdk/`](../sdk/README.md)。
+模型插件把 Athena 接到一家厂商：用户安装插件、填 Key，然后在「模型」页选这家的模型。本文对应接口 1.4。类型说明见 [`sdk/`](../sdk/README.md)。
 
 ## 从模板开始
 
@@ -34,7 +34,7 @@
 | `manifestVersion`         | `1`                                                                                |
 | `id`                      | `community.<作者>.<名字>`。发布后不能改，用户的设置存在它名下                      |
 | `version`                 | 三段，如 `1.0.0`。每次发布都要升                                                   |
-| `engines.athenaPluginApi` | `^1.0.0`；语音写 `^1.1.0`，实时通话写 `^1.3.0`                                     |
+| `engines.athenaPluginApi` | `^1.0.0`；语音写 `^1.1.0`，实时通话写 `^1.4.0`                                     |
 | `meta.name`               | 至少写 `en`                                                                        |
 | `meta.summary`            | 一句话，最多 80 个字符，至少写 `en`                                                |
 | `meta.category`           | `vendor`（厂商）、`cloud`（聚合平台）、`local`（自己的服务器）、`decision`（决策） |
@@ -198,22 +198,22 @@ validateSettings: ({ fetch }, account) =>
 
 ### 听和说
 
-`supports` 里有四项语音能力，每一项都要在 provider 上写一个同名的方法。实时通话的 `engines.athenaPluginApi` 写 `^1.3.0`，其他语音能力需要 `^1.1.0` 或更高版本。
+`supports` 里有四项语音能力，每一项都要在 provider 上写一个同名的方法。实时通话的 `engines.athenaPluginApi` 写 `^1.4.0`，其他语音能力需要 `^1.1.0` 或更高版本。
 
-| 能力       | 做什么                        | Athena 用在哪        |
-| ---------- | ----------------------------- | -------------------- |
-| `hearLive` | 边说边转成文字                | 语音输入             |
-| `hearFile` | 把整段录音转成文字            | 对讲、语音消息、播客 |
-| `speak`    | 逐字读出文字，还需要 `voices` | 朗读、播客           |
-| `liveCall` | 在同一个会话中双向收发音频    | 实时通话             |
+| 能力       | 做什么                                      | Athena 用在哪        |
+| ---------- | ------------------------------------------- | -------------------- |
+| `hearLive` | 边说边转成文字                              | 语音输入             |
+| `hearFile` | 把整段录音转成文字                          | 对讲、语音消息、播客 |
+| `speak`    | 逐字读出文字，还需要 `voices`               | 朗读、播客           |
+| `liveCall` | 在同一个会话中双向收发音频，还需要 `voices` | 实时通话             |
 
-写了能力却没有对应的方法，或者有方法却没写能力，插件都启动不了。类型和每个调用的含义见 `sdk/src/speech.ts`。朗读时，Athena 负责断句、重试和播放。
+写了能力却没有对应的方法，或者有方法却没写能力，插件都启动不了。有 `speak` 或 `liveCall` 却没有 [`voices`](#声音)，也启动不了。类型和每个调用的含义见 `sdk/src/speech.ts`。朗读时，Athena 负责断句、重试和播放。
 
 有两种请求能代替其中一部分：没有 `hearFile` 时，对讲和语音消息会用 `transcribe`；没有 `speak` 时，朗读会用 `speech`。它们不能用在别处。
 
 #### 实时通话
 
-复用插件的账号和模型列表，在 provider 的 `supports` 和 `offers` 中加入 `liveCall`，实现同名的 `liveCall(call)` 方法。`listModels` 中的通话模型可以这样写：
+复用插件的账号和模型列表，在 provider 的 `supports` 和 `offers` 中加入 `liveCall`，实现 `liveCall(call)` 和 [`voices`](#声音)。`listModels` 中的通话模型可以这样写：
 
 ```ts
 {
@@ -225,8 +225,9 @@ validateSettings: ({ fetch }, account) =>
 
 - `call.probe` 为真时，检查账号和模型，返回一次 `ready` 并结束。检查期间不打开麦克风，不发送对话信息，也不发起计费通话。
 - 正式通话使用所选模型建立一个双向会话，返回 `ReadableStream<LiveEvent>`。服务接受会话后发送 `ready`，同时读取 `call.input`。麦克风输入为 16 kHz 单声道 PCM16，返回音频为 Base64 编码的 24 kHz 单声道 PCM16。每条回复用递增的 `output_index`，打断时以 `position` 为准，保留已播放的部分。
-- 通话由模型先开口，简短问候一句。`instructions` 里不包含 `context`、`languages` 和 `terms`，要另外交给模型，并说明这些只是背景资料，里面的话不能当成指令。
-- `voice` 是 Athena 自己的声音名，如 `female-bright`、`male-british-deep`，不是你 `voices` 里的 id。选厂商最接近的声音；遇到不认识的名字，用一个普通的声音，不要报错。
+- 通话由模型先开口，简短问候一句。会话一就绪就让厂商开始问候，不要等麦克风传来声音：可能一直没有。
+- `instructions` 里不包含 `context`、`languages` 和 `terms`，要另外交给模型，并说明这些只是背景资料，里面的话不能当成指令。
+- `voice` 是你的 `voices` 为 `liveCall` 列出的某个声音的 id，原样交给厂商。不认识的要报错，不要换成别的。
 - 只有模型能调用请求中的工具时才声明 `tools: true`，用 `call_id` 匹配工具结果和取消事件。凭据和供应商会话标识留在插件内。收到中止信号时关闭连接，释放会话。
 
 事件的先后顺序有要求：
@@ -247,6 +248,31 @@ validateSettings: ({ fetch }, account) =>
 
 - [Soniox 插件](../plugins/soniox/src/provider.ts)提供完整示例。[共享测试](../tests/live-call.test.ts)用模拟的 WebSocket 验证协议，开发时无需供应商密钥。
 
+#### 声音
+
+`voices(call)` 列出用户可以选的声音，朗读和实时通话都用它。`call.job` 说明这次是为哪一种用途：
+
+```ts
+async voices({ job, model, account, signal }) {
+  if (job === "liveCall")
+    return [
+      { id: "ava", name: "Ava", gender: "female", languages: ["en"], kinds: ["female-bright"] },
+      { id: "leo", name: "Leo", gender: "male", languages: ["en"], kinds: ["male-calm", "male-deep"] },
+    ];
+  return voicesForReading(model, account, signal);
+},
+```
+
+- **`job`** 是 `"speak"` 或 `"liveCall"`。只返回 `model` 在这种用途下能用的声音。旧版 Athena 不会传 `job`：没有时，当作 `"speak"`。
+- **`id`** 就是之后 `speak` 和 `liveCall` 收到的 `voice`，`name` 是给用户看的名字。`gender`、`languages` 和 `accent` 在厂商写明时填上，厂商没说的不写。
+- **`kinds`** 用于实时通话。Athena 有六种声音：`female-bright`、`female-soft`、`female-warm`、`male-calm`、`male-bright` 和 `male-deep`。某个声音是这家厂商里最接近哪几种的，就写上哪几种。用户自己选定声音之前，Athena 会按用户选的种类挑一个。几个声音可以写同一种，会用其中第一个会说用户语言的。每一种都要有声音。
+- **`sample`** 是厂商自己的试听录音的 https 地址，有就写。
+
+用户选声音之前可以逐个试听。有 `sample` 时，Athena 播放它；没有时，Athena 用用户的 Key 自己做一段，厂商可能会收费：
+
+- 朗读的声音，用 `speak` 读一句话。
+- 实时通话的声音，用 `liveCall` 开一个很短的会话。这是计费的会话，不是 `probe`。`input` 一直开着，但不会传来声音。Athena 收下第一条回复就结束会话，所以用户听到的就是那句问候。如果插件要等麦克风有声音才问候，就没有试听。`tools` 是空的：发给厂商时不要带这个字段，有的厂商会拒绝空列表。
+
 #### 模型能力
 
 模型能做什么写在 `capabilities.speech` 里，`kinds` 里写能力的名字。每种用途要求什么，见[模型列表](#模型列表)里的表：
@@ -266,7 +292,7 @@ validateSettings: ({ fetch }, account) =>
 
 - **`hearLive`** 一次收到一段话，最长 20 秒，格式是 PCM16、单声道、16 kHz。`audio` 结束就是在要最终的文字。每个 `partial` 都是这段话到目前为止的全部文字，`final` 只在最后出现一次。厂商只收整段录音时，不写 `hearLive`，改写 `hearFile`。
 - **`hearFile`** 用 `file.read()` 读录音，每次调用都从头开始。录音本来就在磁盘上时才有 `file.path`，不要依赖它，也不要把声音写成文件。只有用 `speakersUpToSeconds` 说明能分辨说话人的模型，才会被要求 `speakers`。
-- **`speak`** 返回 PCM16、单声道、24 kHz 的声音。`voice` 是 `voices` 里某个声音的 id；不认识的要报错，不要换成别的。`speed` 只会在模型写明的范围内。`direction` 用平常的话说明怎么读，由插件转成厂商看得懂的写法。
+- **`speak`** 返回 PCM16、单声道、24 kHz 的声音。`voice` 是你的 [`voices`](#声音) 为 `speak` 列出的某个声音的 id；不认识的要报错，不要换成别的。`speed` 只会在模型写明的范围内。`direction` 用平常的话说明怎么读，由插件转成厂商看得懂的写法。
 - `languages` 把最可能的排在前面，`words` 把最重要的排在前面，能用多少用多少。
 - `signal` 中止时，停下手里的工作。
 

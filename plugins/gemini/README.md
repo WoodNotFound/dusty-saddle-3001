@@ -22,7 +22,7 @@ Some jobs, such as making pictures, may need the paid tier.
 
 ### Live calls
 
-Choose a Gemini Live model available to this key. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
+Choose a Gemini Live model available to this key. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Choose the voice for calls under Settings → Voice. To let you listen to one, Athena holds a short call with the model, which the service bills too. Gemini Live 1 and Gemini 4 Live offer Google's whole library of voices, the other models 30.
 
 Google may end a connection during a longer call, and Athena then goes on in a new one. To make that possible, Google keeps the conversation of every call, with its audio, [for up to 24 hours](https://ai.google.dev/gemini-api/docs/zdr). Athena finishes a request it is still working on at that moment and shows the result in the chat, but may not mention it in the call.
 

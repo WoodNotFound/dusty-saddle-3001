@@ -2,7 +2,8 @@ import type { LiveInput, LiveCall } from "@phi-ai/athena-plugin-sdk/model-provid
 
 export const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-export function caller(model: string) {
+/** `voice`: one of the plugin that is called, where that matters. */
+export function caller(model: string, voice = "a-voice") {
   const abort = new AbortController();
   let input!: ReadableStreamDefaultController<LiveInput>;
   const session: Extract<LiveCall, { probe: false }> = {
@@ -22,7 +23,7 @@ export function caller(model: string) {
     languages: ["en-GB", "zh"],
     terms: ["Copernicus"],
     speed: 0.9,
-    voice: "female-british",
+    voice,
     context: {
       assistant: "River",
       user: "Sunny",

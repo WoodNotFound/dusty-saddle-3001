@@ -201,7 +201,7 @@ test("the three newest stay, and the newest this interface can run", () => {
 });
 
 test("the newest for each version of the interface stays, for an older Athena", () => {
-  assert.deepEqual(API_VERSIONS, ["1.1.0", "1.2.0", "1.3.0"]);
+  assert.deepEqual(API_VERSIONS, ["1.1.0", "1.2.0", "1.3.0", "1.4.0"]);
   const needs = (athenaPluginApi: string) => ({ engines: { athenaPluginApi } });
   const later = needs("^2.0.0");
   const list = (...versions: [string, object][]) =>
@@ -214,10 +214,22 @@ test("the newest for each version of the interface stays, for an older Athena", 
       ["1.2.0", needs("~1.2.0")],
       ["1.3.0", needs("~1.2.0")],
       ["1.4.0", needs("^1.3.0")],
+      ["1.5.0", needs("^1.4.0")],
       ...newest,
     ),
-    ["2.2.0", "2.1.0", "2.0.0", "1.4.0", "1.3.0", "1.1.0"],
+    ["2.2.0", "2.1.0", "2.0.0", "1.5.0", "1.4.0", "1.3.0", "1.1.0"],
   );
+  // One of 1.3.0 is not left without a plugin that has gone on to 1.4.0.
+  const current = (["1.1.0", "1.2.0", "1.3.0"] as const).map((v): [string, object] => [
+    v,
+    needs("^1.4.0"),
+  ]);
+  assert.deepEqual(list(["1.0.0", needs("^1.1.0")], ["1.0.1", needs("^1.1.0")], ...current), [
+    "1.3.0",
+    "1.2.0",
+    "1.1.0",
+    "1.0.1",
+  ]);
 });
 
 test("the list tells a source with its own code from one of a service", () => {

@@ -235,6 +235,28 @@ test("a provider must do the speech it says it does, and no other", () => {
   api.providers.register(provider);
 });
 
+test("a provider for calls alone must say which voices there are", () => {
+  const supports = ["liveCall"] as const;
+  const { api, providers } = createTestApi({
+    manifest: {
+      ...manifest,
+      contributes: {
+        providers: [{ id: "one", name: { en: "One" }, supports }],
+      },
+    },
+    fetch: async () => new Response(),
+  });
+  const provider = {
+    id: "one",
+    supports,
+    call: async () => new Response(),
+    liveCall: async () => new ReadableStream<never>(),
+  };
+  assert.throws(() => api.providers.register(provider), /provider_speech_mismatch/);
+  api.providers.register({ ...provider, voices: async () => [] });
+  assert.ok(providers.has("one"));
+});
+
 test("a key is given to the plugin only where the manifest says so", async () => {
   const sendTo = "https://asr.example.com";
   const { account } = createTestApi({

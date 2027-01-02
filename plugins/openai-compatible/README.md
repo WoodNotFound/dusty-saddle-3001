@@ -17,13 +17,13 @@ Depending on what the service and its models can do:
 - Walkie-talkie and voice messages
 - Reading replies aloud
 
-The voices are the ones the service lists. If it lists none, it picks the voice itself.
+The voices for reading aloud are the ones the service lists. If it lists none, it picks the voice itself.
 
 "OpenAI format" does not mean every feature works. If something fails, check the service's own documentation.
 
 ### Live calls
 
-The service must list a supported GPT Realtime model ID and implement the OpenAI Realtime WebSocket protocol at its configured base URL. A chat endpoint alone cannot take a call. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
+The service must list a supported GPT Realtime model ID and implement the OpenAI Realtime WebSocket protocol at its configured base URL. A chat endpoint alone cannot take a call. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Choose the voice for calls under Settings → Voice. There you find the voices of OpenAI's Realtime models, not those the service lists for reading aloud. To let you listen to one, Athena holds a short call with the model, which the service bills too.
 
 ### Cost and data
 

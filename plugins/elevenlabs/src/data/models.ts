@@ -1,4 +1,4 @@
-import type { SpeechAbilities } from "@phi-ai/athena-plugin-sdk/model-provider";
+import type { SpeechAbilities, Voice } from "@phi-ai/athena-plugin-sdk/model-provider";
 
 // The vendor's list of models has only those that speak, so those that hear are
 // written down here, with the limits its documentation gives (2026-12-24):
@@ -55,16 +55,16 @@ export const CALL_MODELS = [
   { id: "eleven_realtime_v1_max", label: "Eleven Realtime v1 Max" },
 ] as const;
 
-// Infinity voices. Old default voices can be unavailable to newer accounts.
-// https://elevenlabs.io/docs/help-center/product/voices/my-voices/what-are-default-voices
-export const CALL_VOICES = {
-  bright: "g7LVvkPWALzPxOQbF6OE", // Jade
-  soft: "OZ0L6eISlOejga3XjDFt", // Talia
-  warm: "QtY3JBOUKEB5xzrRfOKc", // Maisie
-  calm: "gOupLcAkjEnguROwi4oS", // Darian
-  lively: "ktkP7Nsj67dw2zcplQYt", // Lawrence
-  deep: "8dEUmyPMdDdK91vboYih", // Sawyer
-} as const;
+// The names that a call takes from every account: the vendor listed them on
+// 2026-12-31 when it refused the id of a voice this account could not use.
+export const CALL_VOICES: readonly Voice[] = [
+  { id: "jessica", name: "Jessica", kinds: ["female-bright"] },
+  { id: "sarah", name: "Sarah", kinds: ["female-soft"] },
+  { id: "matilda", name: "Matilda", kinds: ["female-warm"] },
+  { id: "chris", name: "Chris", kinds: ["male-calm"] },
+  { id: "liam", name: "Liam", kinds: ["male-bright"] },
+  { id: "brian", name: "Brian", kinds: ["male-deep"] },
+];
 
 // https://elevenlabs.io/docs/overview/capabilities/eleven-realtime (2026-12-31)
 const CALL_LANGUAGES: readonly string[] = (

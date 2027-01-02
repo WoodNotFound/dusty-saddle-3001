@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   PartialModelCatalogError,
   speechMatches,
+  VOICE_KINDS,
   type RecordedFile,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { harness, KEY, type VendorRequest } from "../../../test-support/harness";
@@ -19,6 +20,7 @@ import { createXaiProvider } from "./provider";
 const base = "https://api.grok.com/v1";
 const HEARS = "grok-voice-transcribe-2.0";
 const SPEAKS = "text-to-speech";
+const CALLS = "grok-voice-3.0";
 const signal = new AbortController().signal;
 const wrongKey = () =>
   Response.json(
@@ -461,22 +463,31 @@ test("what the vendor refuses is told in Athena's words", async () => {
   }
 });
 
-const voicesOf = async (own: () => Response) => {
+const voicesOf = async (own: () => Response, job?: "speak" | "liveCall") => {
   const h = setup({
     answer: ({ url }) => {
       if (url === `${base}/tts/voices`)
         return Response.json({
-          voices: [{ voice_id: "ara", name: "Ara", language: "en" }, { name: "no id" }],
+          voices: [
+            ...["carina", "ara", "eve", "leo", "rex", "sal"].map((voice_id) => ({
+              voice_id,
+              name: voice_id[0]!.toUpperCase() + voice_id.slice(1),
+              language: "en",
+            })),
+            { name: "no id" },
+          ],
         });
       assert.equal(url, `${base}/custom-voices?limit=1000`);
       return own();
     },
   });
-  return h.provider.voices!({ model: SPEAKS, signal, account: h.account });
+  const asked = { model: job === "liveCall" ? CALLS : SPEAKS, signal, account: h.account };
+  // An older Athena does not say what they are for.
+  return h.provider.voices!((job ? { ...asked, job } : asked) as typeof asked & { job: "speak" });
 };
 
 test("the vendor's voices are listed, then those the person made", async () => {
-  const voices = await voicesOf(() =>
+  const own = () =>
     Response.json({
       voices: [
         {
@@ -488,20 +499,39 @@ test("the vendor's voices are listed, then those the person made", async () => {
         },
         { voice_id: "abcdefgh", name: null, gender: "neutral" },
       ],
-    }),
-  );
-  assert.deepEqual(voices, [
+    });
+  const aloud = [
     // Every voice speaks every language, whatever the list says of it.
+    { id: "carina", name: "Carina" },
     { id: "ara", name: "Ara" },
+    { id: "eve", name: "Eve" },
+    { id: "leo", name: "Leo" },
+    { id: "rex", name: "Rex" },
+    { id: "sal", name: "Sal" },
     { id: "nlbqfwie", name: "Narrator", gender: "female" },
     { id: "abcdefgh", name: "abcdefgh" },
-  ]);
+  ];
+  assert.deepEqual(await voicesOf(own), aloud);
+  assert.deepEqual(await voicesOf(own, "speak"), aloud);
+
+  // A call takes the same ones. Each kind is the voice it has been so far.
+  const voices = await voicesOf(own, "liveCall");
+  assert.deepEqual(
+    voices.map(({ id, name, gender }) => ({ id, name, ...(gender && { gender }) })),
+    aloud,
+  );
+  assert.deepEqual(
+    VOICE_KINDS.map((kind) => voices.filter(({ kinds }) => kinds?.includes(kind)).map((v) => v.id)),
+    [["eve"], ["ara"], ["ara"], ["sal"], ["rex"], ["leo"]],
+  );
 });
 
 test("without voices of one's own the vendor's are still there", async () => {
   const refused = (status: number) => () => Response.json({}, { status });
-  for (const status of [403, 404]) assert.equal((await voicesOf(refused(status))).length, 1);
-  await assert.rejects(voicesOf(refused(503)), { code: "unreachable" });
+  for (const job of ["speak", "liveCall"] as const) {
+    for (const status of [403, 404]) assert.equal((await voicesOf(refused(status), job)).length, 6);
+    await assert.rejects(voicesOf(refused(503), job), { code: "unreachable" });
+  }
 });
 
 /** The models listed when the vendor answers `response`. */
@@ -576,7 +606,7 @@ test("a wrong key is told apart from another 400, in a trial and in a call", asy
 test("a call that fails for a reason that is known asks nothing more", async () => {
   const start = async () => {
     const h = setup();
-    const { session, abort } = caller("grok-voice-3.0");
+    const { session, abort } = caller(CALLS, "eve");
     const stream = await h.provider.liveCall!({ ...session, account: h.account });
     return { h, abort, ws: h.sockets[0]!, reader: stream.getReader() };
   };

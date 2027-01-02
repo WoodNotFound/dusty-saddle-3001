@@ -53,6 +53,9 @@ const speaks = { streams: true, speed: { min: 0.5, max: 2 }, direction: true };
 // https://help.aliyun.com/zh/model-studio/realtime
 export const OMNI = "qwen3.8-omni-flash-realtime";
 export const TRANSCRIPT = "qwen3-asr-flash-realtime";
+/** What lists the voices a person had made for `OMNI`:
+ * https://help.aliyun.com/zh/model-studio/qwen-omni-voice-cloning */
+export const OMNI_CLONING = "qwen-voice-enrollment";
 const MODELS: ReadonlyArray<{
   id: string;
   label: string;

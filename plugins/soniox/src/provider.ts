@@ -11,6 +11,7 @@ import { available, callSocket } from "../../../shared/speech/call-socket";
 import { liveModel } from "../../../shared/speech/live-model";
 import { answered } from "../../../shared/speech/failures";
 import { OMNIO } from "./data/models";
+import { CALL_VOICES } from "./data/voices";
 import { request, interaction } from "./interaction";
 
 const catalog = "https://api.soniox.com/v1/interaction-models";
@@ -92,6 +93,8 @@ export function createSonioxProvider(api: AthenaPluginApi): PluginProvider {
         throw error instanceof SpeechError ? error : new SpeechError("unreachable");
       }
     },
+    // It does not read aloud, which is what a call without `job` asks about.
+    voices: async ({ job }) => (job === "liveCall" ? CALL_VOICES : []),
     call: () => Promise.reject(new Error("unsupported_request_kind")),
   };
 }

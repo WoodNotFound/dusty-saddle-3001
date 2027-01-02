@@ -1,6 +1,7 @@
+import type { Voice } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { type Session, callSocket } from "./call-socket";
-import { directions, voiceKind } from "./live-model";
-import { realtime } from "./realtime";
+import { directions } from "./live-model";
+import { greeting, realtime } from "./realtime";
 import type { SpeechFailure } from "./failures";
 import { INPUT_TRANSCRIPT } from "../src/data/realtime";
 
@@ -52,6 +53,24 @@ export const FAILURES: Readonly<Record<string, SpeechFailure>> = {
   unsupported_country_region_territory: "refused",
 };
 
+/** Those of its realtime models, which it has no list of to ask for. It names
+ * them and no more, so neither a gender nor a language is given.
+ * https://developers.openai.com/api/docs/guides/realtime-conversations/
+ * Azure has the same ones:
+ * https://learn.microsoft.com/azure/foundry/openai/concepts/realtime-2 */
+export const CALL_VOICES: readonly Voice[] = [
+  { id: "alloy", name: "Alloy" },
+  { id: "ash", name: "Ash", kinds: ["male-deep"] },
+  { id: "ballad", name: "Ballad" },
+  { id: "coral", name: "Coral", kinds: ["female-bright"] },
+  { id: "echo", name: "Echo" },
+  { id: "sage", name: "Sage" },
+  { id: "shimmer", name: "Shimmer", kinds: ["female-soft"] },
+  { id: "verse", name: "Verse", kinds: ["male-bright"] },
+  { id: "marin", name: "Marin", kinds: ["female-warm"] },
+  { id: "cedar", name: "Cedar", kinds: ["male-calm"] },
+];
+
 // https://developers.openai.com/api/docs/guides/realtime-conversations/
 export function openAICall(
   socket: WebSocket,
@@ -59,14 +78,6 @@ export function openAICall(
   heard: object = transcription(INPUT_TRANSCRIPT, session.languages, session.terms),
 ) {
   const format = { type: "audio/pcm", rate: 24000 };
-  const voice = {
-    bright: "coral",
-    soft: "shimmer",
-    warm: "marin",
-    calm: "cedar",
-    lively: "verse",
-    deep: "ash",
-  }[voiceKind(session.voice)];
   return callSocket(
     socket,
     session,
@@ -74,7 +85,7 @@ export function openAICall(
       rate: 24000,
       truncate: true,
       failures: FAILURES,
-      opening: [{ type: "response.create", response: { tool_choice: "none" } }],
+      opening: greeting(session),
       settings: {
         type: "realtime",
         output_modalities: ["audio"],
@@ -91,9 +102,11 @@ export function openAICall(
               interrupt_response: true,
             },
           },
-          output: { format, voice, speed: session.speed },
+          output: { format, voice: session.voice, speed: session.speed },
         },
-        tools: session.tools.map((tool) => ({ type: "function", ...tool })),
+        ...(session.tools.length > 0 && {
+          tools: session.tools.map((tool) => ({ type: "function", ...tool })),
+        }),
       },
     }),
   );

@@ -56,7 +56,7 @@ export type {
   ToolEffect,
 } from "./manifest-contributions";
 
-export const PLUGIN_API_VERSION = "1.3.0" as const;
+export const PLUGIN_API_VERSION = "1.4.0" as const;
 
 /** What a plugin brings, and it brings one kind only. */
 export type PluginKind = "model" | "source" | "tool" | "im";
@@ -461,18 +461,21 @@ export function parseManifest(
         "invalid_main",
         hasNoCode ? "a source of a service Athena connects to has no main" : "main is required",
       );
-    // An older Athena would choose this version from the list and refuse it.
+    // An older Athena would choose this version from the list and refuse it, or,
+    // before 1.4.0, call it with a kind of voice instead of a voice.
     const { athenaPluginApi } = engines;
     if (
       providers.some(
         (p: PluginContributionManifest) =>
           p.supports.includes("liveCall") || p.offers?.includes("liveCall"),
       ) &&
-      ["1.0.0", "1.1.0", "1.2.0"].some((version) => compatibleApi(athenaPluginApi, version))
+      ["1.0.0", "1.1.0", "1.2.0", "1.3.0"].some((version) =>
+        compatibleApi(athenaPluginApi, version),
+      )
     )
       throw new ManifestError(
         "invalid_engine",
-        "live calls require athenaPluginApi ^1.3.0 or later",
+        "live calls require athenaPluginApi ^1.4.0 or later",
       );
     if (hasOwnSource && compatibleApi(athenaPluginApi, "1.1.0"))
       throw new ManifestError(

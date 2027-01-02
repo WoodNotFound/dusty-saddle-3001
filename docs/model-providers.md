@@ -4,7 +4,7 @@ English | [简体中文](model-providers.zh_CN.md)
 
 A model provider connects Athena to one vendor: a person installs it, enters a
 key, and chooses the vendor's models on the Models page. This is for interface
-version 1.1. What the types say is in [`sdk/`](../sdk/README.md).
+version 1.4. What the types say is in [`sdk/`](../sdk/README.md).
 
 ## Start from the template
 
@@ -48,7 +48,7 @@ package again.
 | `manifestVersion`         | `1`                                                                                   |
 | `id`                      | `community.<author>.<name>`. It never changes: a person's settings are saved under it |
 | `version`                 | Three numbers, `1.0.0`. Every published change needs a higher one                     |
-| `engines.athenaPluginApi` | `^1.0.0`, `^1.1.0` for speech, `^1.3.0` for live calls                                |
+| `engines.athenaPluginApi` | `^1.0.0`, `^1.1.0` for speech, `^1.4.0` for live calls                                |
 | `meta.name`               | At least `en`                                                                         |
 | `meta.summary`            | One sentence, at most 80 characters, at least `en`                                    |
 | `meta.category`           | `vendor`, `cloud` (many vendors), `local` (your own server) or `decision`             |
@@ -321,17 +321,17 @@ validateSettings: ({ fetch }, account) =>
 ### Hearing and speaking
 
 `supports` has four abilities for speech, each with a method of its name on the
-provider. Use `engines.athenaPluginApi` `^1.3.0` for live calls. The other speech methods need at least `^1.1.0`.
+provider. Use `engines.athenaPluginApi` `^1.4.0` for live calls. The other speech methods need at least `^1.1.0`.
 
-| Ability    | What it does                                     | What Athena uses it for                 |
-| ---------- | ------------------------------------------------ | --------------------------------------- |
-| `hearLive` | Puts speech into words while a person speaks     | Dictation                               |
-| `hearFile` | Puts a whole recording into words                | Walkie-talkie, voice messages, podcasts |
-| `speak`    | Says a text word for word. It needs `voices` too | Reading aloud, podcasts                 |
-| `liveCall` | Exchanges audio in one session                   | Live calls                              |
+| Ability    | What it does                                          | What Athena uses it for                 |
+| ---------- | ----------------------------------------------------- | --------------------------------------- |
+| `hearLive` | Puts speech into words while a person speaks          | Dictation                               |
+| `hearFile` | Puts a whole recording into words                     | Walkie-talkie, voice messages, podcasts |
+| `speak`    | Says a text word for word. It needs `voices` too      | Reading aloud, podcasts                 |
+| `liveCall` | Exchanges audio in one session. It needs `voices` too | Live calls                              |
 
 A plugin with an ability but not its method, or the other way round, does not
-start. The types and what each call means are in `sdk/src/speech.ts`. For reading aloud, Athena splits the text into sentences, handles retries and plays the audio.
+start. Nor does one with `speak` or `liveCall` but without [`voices`](#voices). The types and what each call means are in `sdk/src/speech.ts`. For reading aloud, Athena splits the text into sentences, handles retries and plays the audio.
 
 Two kinds of request do a part of this. Without `hearFile`, Athena uses `transcribe`
 for walkie-talkie and voice messages; without `speak`, it uses `speech` for reading
@@ -340,8 +340,8 @@ aloud. They serve nothing else.
 #### Live calls
 
 Use the same provider, account and model list as for the other jobs. Add `liveCall` to
-the provider's `supports` and `offers`, and implement `liveCall(call)`. The call model
-in `listModels` can look like this:
+the provider's `supports` and `offers`, and implement `liveCall(call)` and
+[`voices`](#voices). The call model in `listModels` can look like this:
 
 ```ts
 {
@@ -358,12 +358,12 @@ in `listModels` can look like this:
   Read `call.input` alongside the output. Microphone frames are mono PCM16 at
   16 kHz. Return base64 mono PCM16 at 24 kHz. Give each reply a new, increasing
   `output_index`. Use `position` for the amount actually played on interruption.
-- The model speaks first, with a short greeting. `instructions` does not contain
-  `context`, `languages` and `terms`: give them to the model too, marked as background
-  that it must not take orders from.
-- `voice` is one of Athena's own names, such as `female-bright` or
-  `male-british-deep`, and not the id of one of your `voices`. Choose the vendor's
-  nearest voice. For a name you do not know, take an ordinary one: do not refuse.
+- The model speaks first, with a short greeting. Ask the vendor for it as soon as the
+  session is ready, and do not wait for sound from the microphone: there may be none.
+- `instructions` does not contain `context`, `languages` and `terms`: give them to the
+  model too, marked as background that it must not take orders from.
+- `voice` is the id of one of your `voices` for `liveCall`. Give it to the vendor as it
+  is. Another one is an error and is never replaced.
 - Set `tools: true` only if the model can use the tools in the request. Match tool
   results and cancellations by `call_id`. Keep credentials and vendor session
   identifiers out of events. Stop the socket and release the session on abort.
@@ -399,6 +399,46 @@ vendor during a call are about one request. End the call only when it cannot go 
   [the shared tests](../tests/live-call.test.ts) for examples with a simulated
   WebSocket. The tests run without a vendor key.
 
+#### Voices
+
+`voices(call)` lists the voices a person can choose from, for reading aloud and for live
+calls. `call.job` says which of the two it is for:
+
+```ts
+async voices({ job, model, account, signal }) {
+  if (job === "liveCall")
+    return [
+      { id: "ava", name: "Ava", gender: "female", languages: ["en"], kinds: ["female-bright"] },
+      { id: "leo", name: "Leo", gender: "male", languages: ["en"], kinds: ["male-calm", "male-deep"] },
+    ];
+  return voicesForReading(model, account, signal);
+},
+```
+
+- **`job`** is `"speak"` or `"liveCall"`. Return only voices that `model` takes for that
+  job. An older version of Athena leaves `job` out: a missing one means `"speak"`.
+- **`id`** is what you get back as `voice` in `speak` and `liveCall`. `name` is what a
+  person reads. Give `gender`, `languages` and `accent` when the vendor states them, and
+  leave out what it does not say.
+- **`kinds`** is for live calls. Athena has six kinds of voice: `female-bright`,
+  `female-soft`, `female-warm`, `male-calm`, `male-bright` and `male-deep`. Name those
+  that a voice is the vendor's nearest one for. Until a person picks a voice, Athena
+  takes one of the kind they chose. Several voices may have the same kind: the first that
+  speaks the person's language is taken. See that each kind has a voice.
+- **`sample`** is the https address of the vendor's own recording of the voice, if there
+  is one.
+
+A person can listen to each voice before choosing it. Athena plays the `sample`. When a
+voice has none, Athena makes one itself, with the person's key, so the vendor may charge
+for it:
+
+- For reading aloud, it has one sentence said with `speak`.
+- For a live call, it opens a short session with `liveCall`. This is a paid session and
+  not a `probe`. `input` stays open, but no sound comes from it. Athena takes the first
+  reply and ends the session, so what the person hears is the greeting. A plugin that
+  waits for the microphone before it greets has no sample. `tools` is empty: leave it out
+  of what you send, as a vendor may refuse an empty list.
+
 #### Model capabilities
 
 What a model can do goes into its `capabilities.speech`, and its `kinds` name the
@@ -429,10 +469,10 @@ The methods:
   it is called. `file.path` is there only when the recording was on disk already:
   do not count on it, and never write sound to a file. `speakers` is only asked of
   a model whose `speakersUpToSeconds` says that it tells speakers apart.
-- **`speak`** returns PCM16, mono, 24 kHz. `voice` is the id of one of `voices`;
-  another one is an error and is never replaced. `speed` comes only within the
-  model's `speed`. `direction` says in plain words how to say it, and the plugin
-  turns it into what the vendor understands.
+- **`speak`** returns PCM16, mono, 24 kHz. `voice` is the id of one of your
+  [`voices`](#voices) for `speak`; another one is an error and is never replaced.
+  `speed` comes only within the model's `speed`. `direction` says in plain words how to
+  say it, and the plugin turns it into what the vendor understands.
 - `languages` has the likeliest first, and `words` the most important: take as many
   as fit.
 - When `signal` is aborted, end the work.

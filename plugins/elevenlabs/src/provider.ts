@@ -16,8 +16,8 @@ import { createAtOnce } from "../../../shared/speech/at-once";
 import { answered, type SpeechFailure } from "../../../shared/speech/failures";
 import { hearOverSocket } from "../../../shared/speech/live-socket";
 import { available, callSocket } from "../../../shared/speech/call-socket";
-import { directions, liveModel, voiceKind } from "../../../shared/speech/live-model";
-import { realtime } from "../../../shared/speech/realtime";
+import { directions, liveModel } from "../../../shared/speech/live-model";
+import { greeting, realtime, arrived } from "../../../shared/speech/realtime";
 import {
   callLanguage,
   CALL_MODELS,
@@ -34,10 +34,14 @@ const secret = { key: "apiKey", in: "header", name: "xi-api-key" } as const;
 /** 2000 voices: a list that never ends is not read forever. */
 const MOST_PAGES = 20;
 
+/** The key is right, but the person did not allow it what it was used for. */
+const UNPERMITTED = "missing_permissions";
+
 /** What the statuses of the vendor leave open. */
 const FAILURES: Readonly<Record<string, SpeechFailure>> = {
   // It comes with the status of a wrong key.
   quota_exceeded: "quota",
+  [UNPERMITTED]: "key_rejected",
   voice_not_found: "unsupported",
   text_too_long: "unsupported",
   // They come with the status of a key that may do too little.
@@ -158,13 +162,25 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
       const wire = realtime(call, {
         rate: 24000,
         truncate: false,
-        opening: [{ type: "response.create", response: { tool_choice: "none" } }],
+        opening: greeting(call),
         failures: CALL_FAILURES,
-        transcript: (value) =>
-          value.replace(
-            /\[(?:cheerful|cheerfully|curious|excited|serious|laughs?|chuckles?|sighs?|whispers?|sad|thoughtful|warmly|slowly|quickly|pause|short pause|long pause)\](?!\() */gi,
-            "",
-          ),
+        // Its models mark how a sentence is said, with any words they like:
+        // [calm], [quietly curious]. A link keeps its text.
+        transcript: (value) => value.replace(/\[[^[\]\n]{1,80}\](?!\() */g, ""),
+        // Seen on 2027-01-01, and not in its docs: it takes such an output and
+        // the model goes on without it, or makes one up. It ignores a system
+        // message and a response's own instructions, too. No request of the
+        // model counts as the person's because of this one.
+        late: (output) => ({
+          type: "message",
+          role: "user",
+          content: [
+            {
+              type: "input_text",
+              text: arrived(output),
+            },
+          ],
+        }),
         settings: {
           type: "realtime",
           model,
@@ -184,10 +200,12 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
                 interrupt_response: true,
               },
             },
-            output: { format: { type: "audio/pcm" }, voice: CALL_VOICES[voiceKind(call.voice)] },
+            output: { format: { type: "audio/pcm" }, voice: call.voice },
           },
           // Without a limit: Athena answers every tool, and may take minutes.
-          tools: call.tools.map((t) => ({ type: "function", ...t, response_timeout_secs: -1 })),
+          ...(call.tools.length > 0 && {
+            tools: call.tools.map((t) => ({ type: "function", ...t, response_timeout_secs: -1 })),
+          }),
         },
       });
       return callSocket(new Socket("wss://api.elevenlabs.io/v1/convai/realtime"), call, {
@@ -248,31 +266,62 @@ export function createElevenLabsProvider(api: AthenaPluginApi): PluginProvider {
       return response.body ?? new Blob([]).stream();
     },
 
-    async voices({ account, signal }) {
-      const voices: Voice[] = [];
+    // https://elevenlabs.io/docs/api-reference/voices/search
+    async voices({ account, job, signal }) {
+      const items: Record<string, unknown>[] = [];
       let next = "";
       for (let page = 0; page < MOST_PAGES; page++) {
         const response = await answered(
           ask(account, `/v2/voices?page_size=100${next}`, { signal }),
           FAILURES,
-        );
+        ).catch((error: unknown) => {
+          // Such a key is taken when it is saved, and a call needs no list: the
+          // names every account has are enough for it.
+          const unlisted =
+            error instanceof SpeechError && error.detail?.endsWith(" " + UNPERMITTED);
+          if (job === "liveCall" && unlisted) return undefined;
+          throw error;
+        });
+        if (!response) break;
         const { entries, body } = await modelList(Promise.resolve(response), "voices");
-        voices.push(...entries.flatMap(voiceOf));
+        items.push(...entries);
         const token = body.next_page_token;
         if (body.has_more !== true || typeof token !== "string") break;
         next = `&next_page_token=${encodeURIComponent(token)}`;
       }
-      return voices;
+      return job === "liveCall" ? callVoices(items) : items.flatMap(voiceOf);
     },
 
     validateSettings: ({ fetch }, account) =>
       checkKey(() => fetch(`${base}/v1/user`, { account, secret }), {
         // A person may allow a key less than this question asks for.
-        accepts: (_status, body) => body.includes('"missing_permissions"'),
+        accepts: (_status, body) => body.includes(`"${UNPERMITTED}"`),
       }),
 
     call: () => Promise.reject(new Error("unsupported_request_kind")),
   };
+}
+
+/**
+ * A call takes the account's voices, and some names that every account has. A
+ * name that is also that of a voice in the account is not listed twice: the
+ * vendor's own voice, or else the first, stands for it. It may be called "Brian"
+ * or "Brian - Deep, Resonant".
+ */
+function callVoices(items: readonly Record<string, unknown>[]): Voice[] {
+  const voices = items.flatMap((item) =>
+    voiceOf(item).map((voice) => ({ voice, own: item.category === "premade" })),
+  );
+  const missing: Voice[] = [];
+  for (const known of CALL_VOICES) {
+    const same = voices.filter(
+      ({ voice }) => voice.name.split(/[\s-]/)[0]!.toLowerCase() === known.id,
+    );
+    const { voice } = same.find(({ own }) => own) ?? same[0] ?? {};
+    if (voice) voice.kinds = known.kinds;
+    else missing.push(known);
+  }
+  return [...voices.map(({ voice }) => voice), ...missing];
 }
 
 function voiceOf(item: Record<string, unknown>): Voice[] {

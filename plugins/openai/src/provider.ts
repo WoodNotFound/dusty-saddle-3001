@@ -1,7 +1,7 @@
 import type { AthenaPluginApi, PluginProvider } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { PartialModelCatalogError } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { openAIRealtime } from "../../../shared/src/data/realtime";
-import { FAILURES, openAICall } from "../../../shared/speech/openai-realtime";
+import { CALL_VOICES, FAILURES, openAICall } from "../../../shared/speech/openai-realtime";
 import { available } from "../../../shared/speech/call-socket";
 import { liveModel } from "../../../shared/speech/live-model";
 import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
@@ -85,6 +85,9 @@ export function createOpenAIProvider(api: AthenaPluginApi): PluginProvider {
       signal.throwIfAborted();
       return openAICall(new Socket(url), call);
     },
+
+    // It does not read aloud, which is what a call without `job` asks about.
+    voices: async ({ job }) => (job === "liveCall" ? CALL_VOICES : []),
 
     async hearLive(call) {
       const { account, audio, model, signal } = call;

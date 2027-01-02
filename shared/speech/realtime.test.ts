@@ -765,3 +765,119 @@ test("a tool nobody offered is an error for the model, not the end of the call",
   assert.deepEqual(JSON.parse(h.outputs().t), { error: "unknown_tool" });
   assert.equal(h.answers().length, 1);
 });
+
+test("a result the model would not see is brought as well, and lets nothing be done", () => {
+  const late = (output: string) => ({ type: "message", text: output });
+  const h = call({ late });
+  const items = () => h.sent.flatMap(({ item }) => (item?.text ? [item.text] : []));
+  h.turn("weather", ["a"], ["b"]);
+  h.result("a", "in time");
+  assert.deepEqual(items(), []);
+  h.turn("chat");
+  h.result("b", "too late");
+  assert.deepEqual(items(), ["too late"]);
+  // The output still ends the request, and comes last: it is what the vendor
+  // tells about.
+  assert.deepEqual(
+    h.sent.slice(-3).map(({ type, item }) => item?.type ?? type),
+    ["message", "function_call_output", "response.create"],
+  );
+  assert.deepEqual(h.outputs(), { a: "in time", b: "too late" });
+
+  // Whatever the result says, what the model asks for next is not the person's.
+  h.takes("b");
+  h.created("told");
+  h.asks("told", "c");
+  h.asks("told", "d", "end_call");
+  h.done("told");
+  assert.deepEqual(h.calls(), ["a", "b"]);
+  assert.equal(h.outputs().c, UNCONFIRMED);
+  assert.equal(h.outputs().d, UNCONFIRMED);
+  assert.deepEqual(h.inputs(), ["weather", "chat"]);
+
+  const other = call();
+  other.turn("weather", ["a"]);
+  other.turn("chat");
+  other.result("a");
+  assert.equal(other.sent.filter(({ item }) => item?.type === "message").length, 1);
+});
+
+test("a model that asks again with every answer does not say the same without end", () => {
+  const h = call();
+  h.turn("remind me at three", ["a"]);
+  h.turn("any meetings", ["b"]);
+  h.turn("make it four", ["c"]);
+  h.result("a");
+  let n = 0;
+  const answer = () => {
+    h.created("r" + n);
+    h.speaks("r" + n);
+    h.asks("r" + n, "again" + n);
+    h.done("r" + n++);
+  };
+  answer();
+  h.result("c");
+  h.result("b");
+  while (h.answers().length > n && n < 20) answer();
+  assert.deepEqual(h.calls(), ["a", "b", "c"]);
+  // One for each time results came, and one more for what was refused then.
+  assert.equal(h.answers().length, 4);
+  assert.equal(h.outputs()["again" + (n - 1)], UNCONFIRMED);
+
+  // New words start afresh.
+  h.turn("thanks", ["d"]);
+  h.turn("one more thing", ["e"]);
+  h.result("d");
+  answer();
+  assert.equal(h.answers().length, 6);
+});
+
+test("a result is told though requests were refused before it", () => {
+  const h = call();
+  for (const id of ["a", "b", "c"]) h.turn(id, [id]);
+  let n = 0;
+  const silent = () => {
+    h.created("r" + n);
+    h.asks("r" + n, "again" + n);
+    h.done("r" + n++);
+  };
+  for (const id of ["c", "a"]) {
+    h.result(id);
+    while (h.answers().length > n && n < 20) silent();
+  }
+  assert.ok(n < 20, "it is not asked for ever");
+  const before = h.answers().length;
+  h.result("b");
+  silent();
+  assert.equal(h.answers().length, before + 2, "nobody has spoken about it yet");
+});
+
+test("a result the model would not see is told with our request for an answer", () => {
+  const h = call({ remind: (outputs) => ({ instructions: outputs.join("|") }) });
+  h.turn("weather", ["a"], ["b"]);
+  h.turn("mail", ["c"]);
+  // In time: nothing needs to be told.
+  h.result("c", "none");
+  assert.equal(h.answers().at(-1).response, undefined);
+  h.takes("c");
+  h.created("told");
+  h.result("a", "dry");
+  h.result("b", "cold");
+  h.takes("a");
+  h.takes("b");
+  h.done("told");
+  assert.equal(h.answers().at(-1).response.instructions, "dry|cold");
+
+  // The vendor's own response to newer words knows nothing of them, though it
+  // has them, so they are still told after it.
+  h.starts("chat");
+  h.stops("chat");
+  h.heard("chat", "chat");
+  h.created("r-chat");
+  h.done("r-chat");
+  assert.equal(h.answers().length, 3);
+  assert.equal(h.answers().at(-1).response.instructions, "dry|cold");
+  h.created("again");
+  h.done("again");
+  assert.equal(h.answers().length, 3);
+});

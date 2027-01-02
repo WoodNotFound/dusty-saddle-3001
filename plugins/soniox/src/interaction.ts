@@ -1,20 +1,18 @@
 import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
 import type { Session, Wire } from "../../../shared/speech/call-socket";
 import { failureOf } from "../../../shared/speech/failures";
-import { voiceFor } from "./data/models";
 
 // https://docs.soniox.com/api-reference/interactions/create_interaction
 export function request(session: Session) {
   const {
     model,
+    voice,
     instructions,
     tools,
     terms,
     speed,
     context: { assistant, user, timezone },
   } = session;
-  const voice = voiceFor(session.voice);
-  if (!voice) throw new SpeechError("unsupported");
   const languages = [
     ...new Set(
       session.languages
@@ -27,7 +25,9 @@ export function request(session: Session) {
     voice,
     speed,
     instructions,
-    tools: tools.map((tool) => ({ type: "function", ...tool, timeout_seconds: 180 })),
+    ...(tools.length > 0 && {
+      tools: tools.map((tool) => ({ type: "function", ...tool, timeout_seconds: 180 })),
+    }),
     max_duration_ms: session.maxDurationMs,
     input_audio_format: "pcm_s16le",
     input_sample_rate: 16000,

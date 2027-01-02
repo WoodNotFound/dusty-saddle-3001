@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { VOICE_KINDS, type VoicesCall } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { createTestApi } from "@phi-ai/athena-plugin-sdk/testing";
 import type { AthenaPlugin } from "@phi-ai/athena-plugin-sdk/athena-plugin";
 import { openAIPlugin } from "../plugins/openai/src/index";
@@ -7,8 +8,9 @@ import { azureOpenAIPlugin } from "../plugins/azure-openai/src/index";
 import { openAICompatiblePlugin } from "../plugins/openai-compatible/src/index";
 import { xaiPlugin } from "../plugins/xai/src/index";
 import { bailianPlugin } from "../plugins/bailian/src/index";
+import { elevenLabsPlugin } from "../plugins/elevenlabs/src/index";
 import { geminiPlugin } from "../plugins/gemini/src/index";
-import { vendorSockets } from "../test-support/vendor-socket";
+import { vendorSockets, type VendorSocket } from "../test-support/vendor-socket";
 import { caller, settled } from "../test-support/live-call";
 
 const apiKey = "fake-only-for-tests";
@@ -16,9 +18,9 @@ const openai = "gpt-realtime-2.1";
 const endpoint = "https://resource.openai.azure.com";
 const host = "https://test.cn-beijing.maas.aliyuncs.com";
 
-async function connected(plugin: AthenaPlugin, model: string, changed: object = {}) {
+/** The plugin with an account of its own, and no vendor but the sockets. */
+async function started(plugin: AthenaPlugin) {
   const { webSocket, sockets } = vendorSockets();
-  const { session, abort, send } = caller(model);
   const { api, providers, account } = createTestApi({
     manifest: plugin.manifest,
     settings:
@@ -47,19 +49,26 @@ async function connected(plugin: AthenaPlugin, model: string, changed: object = 
   const [provider] = providers.values();
   assert.ok(provider?.supports.includes("liveCall"));
   assert.deepEqual(provider.supports, plugin.manifest.contributes.providers?.[0]?.supports);
+  const whose = { account, ...(plugin === openAICompatiblePlugin && { instanceId: "chosen" }) };
+  return { provider, sockets, whose };
+}
+
+async function connected(
+  plugin: AthenaPlugin,
+  model: string,
+  changed: object = {},
+  vendor: (ws: VendorSocket) => void = () => {},
+) {
+  const { provider, sockets, whose } = await started(plugin);
+  const { session, abort, send } = caller(model);
   const ask = async (model: string) =>
-    provider.liveCall!({
-      ...session,
-      ...changed,
-      model,
-      account,
-      ...(plugin === openAICompatiblePlugin && { instanceId: "chosen" }),
-    });
+    provider.liveCall!({ ...session, ...changed, model, ...whose });
   await assert.rejects(ask("just-tts"), { code: "unsupported" });
   assert.equal(sockets.length, 0);
   const reader = (await ask(model)).getReader();
   const ws = sockets[0]!;
   assert.equal(sockets.length, 1);
+  vendor(ws);
   ws.open();
   return { ws, reader, send, abort, next: async () => (await reader.read()).value };
 }
@@ -98,6 +107,7 @@ for (const [plugin, model, url] of [
       ws.says({ type: "session.updated" });
       assert.deepEqual(await next(), { type: "ready" });
       assert.equal(ws.said.at(-1).type, "response.create");
+      if (open) assert.deepEqual(ws.said.at(-1).response, { tool_choice: "none" });
       send({ type: "audio", pcm: new Uint8Array(3200) });
       await settled();
       const appended = ws.said.at(-1);
@@ -162,6 +172,116 @@ for (const [plugin, model, url] of [
       assert.equal((await reader.read()).done, true);
     },
   );
+
+/** A vendor that takes the session and gives a reply when it is asked for one. */
+function greets(ws: VendorSocket) {
+  const send = ws.send.bind(ws);
+  const says = (...messages: object[]) =>
+    queueMicrotask(() => messages.forEach((message) => ws.says(message)));
+  ws.send = (data) => {
+    send(data);
+    const { type } = JSON.parse(String(data));
+    if (type === "session.update") says({ type: "session.updated" });
+    if (type === "response.create")
+      says(
+        { type: "response.created", response: { id: "hello" } },
+        { type: "response.output_audio.delta", item_id: "r", delta: "AAA=" },
+        { type: "response.output_audio_transcript.done", item_id: "r", transcript: "Hello." },
+        { type: "response.done", response: { id: "hello", status: "completed" } },
+      );
+  };
+}
+
+for (const [plugin, model, voice] of [
+  [openAIPlugin, openai, "ballad"],
+  [azureOpenAIPlugin, "my-live", "sage"],
+  [openAICompatiblePlugin, openai, "echo"],
+  [xaiPlugin, "grok-voice-3.0", "carina"],
+] as const)
+  test(
+    plugin.manifest.id + " greets in the voice asked for, with a silent microphone",
+    async () => {
+      // One it does not know is the vendor's to refuse: it is not replaced.
+      for (const [asked, end] of [
+        [voice, "stop"],
+        ["not-a-voice", "abort"],
+      ] as const) {
+        const { ws, reader, next, send, abort } = await connected(
+          plugin,
+          model,
+          { voice: asked },
+          greets,
+        );
+        assert.deepEqual(await next(), { type: "ready" });
+        assert.deepEqual(await next(), { type: "agent_output_start", output_index: 0 });
+        assert.deepEqual(await next(), {
+          type: "agent_output_audio",
+          output_index: 0,
+          audio: "AAA=",
+        });
+        assert.deepEqual(await next(), {
+          type: "agent_output_text_end",
+          output_index: 0,
+          text: "Hello.",
+        });
+        assert.deepEqual(await next(), { type: "agent_output_end", output_index: 0 });
+        const { session } = ws.said[0];
+        assert.equal(plugin === xaiPlugin ? session.voice : session.audio.output.voice, asked);
+        assert.equal(ws.said.filter(({ type }) => type === "response.create").length, 1);
+        assert.ok(ws.said.every(({ type }) => type !== "input_audio_buffer.append"));
+        assert.equal(ws.readyState, 1);
+        if (end === "stop") send({ type: "stop" });
+        else abort.abort();
+        assert.equal((await reader.read()).done, true);
+        assert.equal(ws.readyState, 3);
+      }
+    },
+  );
+
+// Soniox takes them in a request, not over the socket: see its own test.
+for (const [plugin, model] of [
+  [openAIPlugin, openai],
+  [azureOpenAIPlugin, "my-live"],
+  [openAICompatiblePlugin, openai],
+  [xaiPlugin, "grok-voice-3.0"],
+  [bailianPlugin, "qwen3.8-omni-flash-realtime"],
+  [elevenLabsPlugin, "eleven_realtime_v1_mini"],
+  [geminiPlugin, "gemini-3.8-live"],
+] as const)
+  test(plugin.manifest.id + " says nothing of tools in a call that has none", async () => {
+    const { ws, next, abort } = await connected(plugin, model, { tools: [] });
+    ws.says(plugin === geminiPlugin ? { setupComplete: {} } : { type: "session.updated" });
+    assert.deepEqual(await next(), { type: "ready" });
+    // The session, and the greeting that is asked for.
+    assert.equal(ws.said.length, plugin === xaiPlugin ? 3 : 2);
+    assert.doesNotMatch(JSON.stringify(ws.said), /tool/i);
+    abort.abort();
+  });
+
+for (const plugin of [openAIPlugin, azureOpenAIPlugin, openAICompatiblePlugin])
+  test(plugin.manifest.id + " tells the voices of a call without asking the vendor", async () => {
+    // `started` fails on any request.
+    const { provider, whose } = await started(plugin);
+    const { signal } = new AbortController();
+    const model = plugin === azureOpenAIPlugin ? "my-live" : openai;
+    const asked = { model, signal, ...whose };
+    const voices = await provider.voices!({ ...asked, job: "liveCall" });
+    assert.deepEqual(
+      voices.map(({ id }) => id),
+      "alloy ash ballad coral echo sage shimmer verse marin cedar".split(" "),
+    );
+    // Each kind is the voice it has been so far.
+    assert.deepEqual(
+      VOICE_KINDS.map((kind) =>
+        voices.filter(({ kinds }) => kinds?.includes(kind)).map((v) => v.id),
+      ),
+      [["coral"], ["shimmer"], ["marin"], ["cedar"], ["verse"], ["ash"]],
+    );
+    if (plugin === openAICompatiblePlugin) return;
+    // It does not read aloud, and a missing `job` means that.
+    assert.deepEqual(await provider.voices!({ ...asked, job: "speak" }), []);
+    assert.deepEqual(await provider.voices!(asked as unknown as VoicesCall & typeof whose), []);
+  });
 
 test("a complete arguments event on a cancelled or superseded turn cannot start a task", async () => {
   const { ws, next, abort } = await connected(openAIPlugin, openai);

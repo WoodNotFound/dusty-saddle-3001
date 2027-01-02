@@ -19,7 +19,7 @@ The voices are those SpaceXSI offers, and the ones made in your account.
 
 ### Live calls
 
-Choose Grok Voice 3.0 with access to the Voice Agent API. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Previews use Phi Cloud, so the actual voice and pace may differ.
+Choose Grok Voice 3.0 with access to the Voice Agent API. Select it under Models → Live calls for the next call. The service receives microphone audio, language and voice preferences, relevant recent messages, names, task context and tool results. The service bills your account. Choose the voice for calls under Settings → Voice. To let you listen to one, Athena holds a short call with the model, which the service bills too.
 
 ### Cost and data
 

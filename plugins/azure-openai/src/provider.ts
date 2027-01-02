@@ -9,7 +9,7 @@ import {
   type ProviderModel,
 } from "@phi-ai/athena-plugin-sdk/model-provider";
 import { openAIRealtime, AZURE_TRANSCRIPT } from "../../../shared/src/data/realtime";
-import { keywords, openAICall } from "../../../shared/speech/openai-realtime";
+import { CALL_VOICES, keywords, openAICall } from "../../../shared/speech/openai-realtime";
 import { available } from "../../../shared/speech/call-socket";
 import { liveModel } from "../../../shared/speech/live-model";
 import { SpeechError } from "@phi-ai/athena-plugin-sdk/model-provider";
@@ -149,6 +149,8 @@ export function createAzureOpenAIProvider(api: AthenaPluginApi): PluginProvider 
         whisper(call.languages, call.terms),
       );
     },
+    // It does not read aloud, which is what a call without `job` asks about.
+    voices: async ({ job }) => (job === "liveCall" ? CALL_VOICES : []),
     async call(request) {
       requireHttps((await request.account.settings.get()).endpoint);
       return call(request);

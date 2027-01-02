@@ -1,5 +1,5 @@
 import { liveModel } from "../../../../shared/speech/live-model";
-import type { ProviderModel } from "@phi-ai/athena-plugin-sdk/model-provider";
+import type { ProviderModel, Voice, VoiceKind } from "@phi-ai/athena-plugin-sdk/model-provider";
 
 // The vendor's list says of no model that it hears or speaks, so those that do
 // are written down here, with what the documentation gives (2026-12-24):
@@ -48,19 +48,73 @@ export const LIVE_MODELS = [
   "gemini-3.8-live",
   "gemini-3.1-flash-live-preview",
 ];
-/** What the accent at the end of a voice's name is called by the vendor.
- * https://aistudio.google.com/docs/live-api/capabilities#supported-languages */
-export const ACCENTS: Readonly<Record<string, string | undefined>> = {
-  british: "en-GB",
-  american: "en-US",
-  zh: "zh-Hans",
-  ja: "ja",
-  ko: "ko",
-  de: "de",
-  fr: "fr",
-  es: "es",
-  pt: "pt-BR",
+/** The two that have the vendor's whole library, and voices replicated from a
+ * recording, but none designed from a description. The others have only
+ * `PRESET_VOICES`.
+ * https://aistudio.google.com/docs/live-api/capabilities#change-voice-and-language */
+export const LIBRARY_MODELS = ["gemini-live-1", "gemini-4-live"];
+
+/** Every model has these 30 (2027-01-01), in whichever language it is told:
+ * https://aistudio.google.com/docs/speech-generation#voices
+ * Whose voice each is, the vendor says on another page:
+ * https://docs.cloud.google.com/text-to-speech/docs/gemini-tts */
+const FEMALE =
+  "Zephyr Kore Leda Aoede Callirrhoe Autonoe Despina Erinome Laomedeia Achernar Gacrux " +
+  "Pulcherrima Vindemiatrix Sulafat";
+const MALE =
+  "Puck Charon Fenrir Orus Enceladus Iapetus Umbriel Algieba Algenib Rasalgethi Alnilam " +
+  "Schedar Achird Zubenelgenubi Sadachbia Sadaltager";
+/** The nearest to Athena's kinds. */
+const KINDS: Readonly<Record<string, readonly VoiceKind[]>> = {
+  Zephyr: ["female-bright"],
+  Aoede: ["female-soft"],
+  Kore: ["female-warm"],
+  Charon: ["male-calm"],
+  Puck: ["male-bright"],
+  Fenrir: ["male-deep"],
 };
+const presets = (names: string, gender: "female" | "male") =>
+  names
+    .split(" ")
+    .map((id): Voice => ({ id, name: id, gender, ...(KINDS[id] && { kinds: KINDS[id] }) }));
+export const PRESET_VOICES: readonly Voice[] = [
+  ...presets(FEMALE, "female"),
+  ...presets(MALE, "male"),
+];
+export const isPreset = (id: unknown) => PRESET_VOICES.some((voice) => voice.id === id);
+
+/** https://aistudio.google.com/docs/live-api/capabilities#supported-languages */
+const CALL_LANGUAGES: readonly string[] = (
+  "af ak am ar as az be bg bn bs ca ceb cs cy da de el en en-AU en-GB en-IN en-NG en-SG " +
+  "en-US es et eu fa fi fil fo fr fy ga gl gu ha he hi hr hu hy id is it ja ka kk km kn " +
+  "ko ku ky lo lt lv mi mk ml mn mr ms mt my nb ne nl no om or pa pl ps pt-BR pt-PT qu " +
+  "rm ro ru rw sd si sk sl so sq sr st sv sw ta te tg th tk tn tr uk ur uz vi wo yo " +
+  "zh-Hans zh-Hant zu"
+).split(" ");
+
+/** The vendor's code for the first of these that it has one for. */
+export function callLanguage(tags: readonly string[]): string | undefined {
+  for (const tag of tags) {
+    let locale: Intl.Locale;
+    try {
+      locale = new Intl.Locale(tag);
+    } catch {
+      // The vendor's list may say something else of a voice.
+      continue;
+    }
+    for (const { language, script, region } of [
+      locale.maximize(),
+      new Intl.Locale(locale.language).maximize(),
+    ]) {
+      const code = [`${language}-${region}`, `${language}-${script}`, language].find((one) =>
+        CALL_LANGUAGES.includes(one),
+      );
+      if (code) return code;
+    }
+  }
+  return undefined;
+}
+
 /** Not among those the vendor says take a language code. */
 export const NO_ACCENT_MODELS = ["gemini-3.1-flash-live-preview"];
 export const SPEECH_MODELS: readonly ProviderModel[] = [
